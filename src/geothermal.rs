@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use ushma::state;
 use ushma::transfer;
 
-/// Geothermal heat flux via Fourier's law of conduction.
+/// Geothermal heat flow through an area via Fourier's law of conduction.
 ///
 /// - `conductivity`: thermal conductivity of rock in W/(m·K)
 /// - `area`: cross-sectional area in m²
@@ -15,7 +15,9 @@ use ushma::transfer;
 /// - `t_surface`: surface temperature in K
 /// - `depth`: depth in metres
 ///
-/// Returns heat flux in watts.
+/// Returns the heat flow in watts (k·A·ΔT/Δz; divide by `area` for the heat
+/// flux density in W/m²), or `None` for inputs ushma rejects (non-finite,
+/// negative conductivity or area, non-positive depth).
 ///
 /// # Examples
 ///
@@ -182,23 +184,34 @@ pub fn volatile_pressure(moles: f64, temperature_k: f64, volume_m3: f64) -> Opti
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum MetamorphicFacies {
-    /// Low T, low P (< 300°C, < 0.4 GPa). Diagenesis to very low-grade.
+    /// Very low grade: T ≤ 200 °C at P ≤ 0.6 GPa (diagenesis to zeolite
+    /// facies).
     Zeolite,
-    /// Low T, moderate P (200-450°C, 0.2-0.8 GPa). Chlorite, epidote stable.
+    /// 200 < T ≤ 450 °C at P ≤ 0.6 GPa. Chlorite, epidote stable.
     Greenschist,
-    /// Moderate T, moderate P (450-700°C, 0.3-1.0 GPa). Amphibole, garnet.
+    /// 450 < T ≤ 500 °C at P ≤ 0.6 GPa, and 500 < T ≤ 700 °C at
+    /// 0.3–1.2 GPa. Amphibole, garnet.
     Amphibolite,
-    /// High T, moderate-high P (> 700°C, 0.3-1.5 GPa). Pyroxene, sillimanite.
+    /// T > 700 °C, 0.3–1.2 GPa. Pyroxene, sillimanite.
     Granulite,
-    /// Low T, high P (200-500°C, > 0.6 GPa). Glaucophane, lawsonite.
+    /// High P, low T: P > 0.6 GPa and T < 500 °C (outside the eclogite
+    /// field). Glaucophane, lawsonite.
     Blueschist,
-    /// Moderate-high T, very high P (> 450°C, > 1.2 GPa). Omphacite, garnet.
+    /// P > 1.2 GPa and T > 450 °C. Omphacite, garnet.
     Eclogite,
-    /// Contact metamorphism. High T, low P (> 500°C, < 0.3 GPa). Hornfels.
+    /// Contact metamorphism: T > 500 °C and P < 0.3 GPa. Hornfels.
     ContactHornfels,
 }
 
 /// Classify metamorphic facies from temperature and pressure.
+///
+/// A simplified partition of P–T space with straight-line boundaries,
+/// tested in the order eclogite, blueschist, contact hornfels, then by
+/// temperature: granulite above 700 °C, amphibolite above 450 °C,
+/// greenschist above 200 °C, else zeolite. Real facies boundaries are
+/// curved reaction zones (e.g. Spear 1993), so expect disagreement near the
+/// edges: for instance 800 °C at 1.3 GPa is high-pressure granulite in most
+/// grids but `Eclogite` here.
 ///
 /// - `temperature_c`: temperature in degrees Celsius
 /// - `pressure_gpa`: pressure in gigapascals
@@ -269,9 +282,63 @@ pub fn facies_at_depth(
     classify_facies(temp_c, pressure_gpa)
 }
 
+/// Error function, Abramowitz & Stegun (1964) 7.1.26: |error| < 1.5 × 10⁻⁷.
+fn erf(x: f64) -> f64 {
+    const P: f64 = 0.327_591_1;
+    const A: [f64; 5] = [
+        0.254_829_592,
+        -0.284_496_736,
+        1.421_413_741,
+        -1.453_152_027,
+        1.061_405_429,
+    ];
+    let ax = x.abs();
+    if ax < 1e-3 {
+        // Maclaurin series: A&S 7.1.26's absolute error (~1e-9 at 0) would
+        // dominate here.
+        return std::f64::consts::FRAC_2_SQRT_PI * x * (1.0 - x * x / 3.0);
+    }
+    let t = 1.0 / (1.0 + P * ax);
+    let poly = t * (A[0] + t * (A[1] + t * (A[2] + t * (A[3] + t * A[4]))));
+    let y = 1.0 - poly * (-ax * ax).exp();
+    y.copysign(x)
+}
+
+/// Inverse of [`erf`] on (0, 1) by Newton iteration from Winitzki's
+/// approximation.
+fn erf_inv(y: f64) -> f64 {
+    const A: f64 = 0.147;
+    if y.abs() < 1e-6 {
+        // erf(x) ≈ 2x/√π; relative error ~y²
+        return y / std::f64::consts::FRAC_2_SQRT_PI;
+    }
+    let ln = (1.0 - y * y).ln();
+    let b = 2.0 / (std::f64::consts::PI * A) + ln / 2.0;
+    let mut x = ((b * b - ln / A).sqrt() - b).sqrt().copysign(y);
+    // Newton converges quadratically from Winitzki's ~1e-3 start: two or
+    // three steps reach machine precision.
+    for _ in 0..4 {
+        let fx = erf(x) - y;
+        let dfx = std::f64::consts::FRAC_2_SQRT_PI * (-x * x).exp();
+        if dfx == 0.0 {
+            break;
+        }
+        let step = fx / dfx;
+        x -= step;
+        if step.abs() <= 1e-15 * x.abs() {
+            break;
+        }
+    }
+    x
+}
+
 /// Temperature of a cooling magma intrusion at its centre after time `t`.
 ///
-/// Uses the 1D conduction cooling model: T(t) = T_country + (T_magma - T_country) · exp(-π²·α·t / R²)
+/// Jaeger's (1964) conductive cooling of a sheet (dike or sill) of
+/// half-width a emplaced instantaneously in country rock of the same
+/// diffusivity κ, without latent heat:
+///
+/// T(t) = T_country + (T_magma − T_country) · erf(a / (2√(κt)))
 ///
 /// - `magma_temp_k`: initial magma temperature in kelvin (e.g., 1473 K for basalt)
 /// - `country_temp_k`: country rock temperature in kelvin
@@ -279,7 +346,10 @@ pub fn facies_at_depth(
 /// - `diffusivity_m2_s`: thermal diffusivity of the intrusion in m²/s
 /// - `time_seconds`: elapsed time since emplacement
 ///
-/// Returns temperature in kelvin at the centre of the intrusion.
+/// Returns temperature in kelvin at the centre of the intrusion
+/// (`magma_temp_k` for t ≤ 0, NaN for non-positive half-width or
+/// diffusivity). A 100 m sheet (a = 50 m, κ = 10⁻⁶ m²/s) loses half its
+/// excess temperature in about 87 years.
 ///
 /// # Examples
 ///
@@ -287,6 +357,9 @@ pub fn facies_at_depth(
 /// # use khanij::*;
 /// let t = intrusion_cooling(1473.0, 573.0, 50.0, 1e-6, 0.0);
 /// assert!((t - 1473.0).abs() < 0.01);
+/// let yr = 365.25 * 86400.0;
+/// let t87 = intrusion_cooling(1473.0, 573.0, 50.0, 1e-6, 87.0 * yr);
+/// assert!((t87 - 1023.0).abs() < 2.0); // halfway to country temperature
 /// ```
 #[must_use]
 pub fn intrusion_cooling(
@@ -296,17 +369,24 @@ pub fn intrusion_cooling(
     diffusivity_m2_s: f64,
     time_seconds: f64,
 ) -> f64 {
-    let decay = (-std::f64::consts::PI.powi(2) * diffusivity_m2_s * time_seconds
-        / half_width_m.powi(2))
-    .exp();
-    country_temp_k + (magma_temp_k - country_temp_k) * decay
+    if !(half_width_m > 0.0 && diffusivity_m2_s > 0.0) {
+        return f64::NAN;
+    }
+    if time_seconds <= 0.0 {
+        return magma_temp_k;
+    }
+    let fraction = erf(half_width_m / (2.0 * (diffusivity_m2_s * time_seconds).sqrt()));
+    country_temp_k + (magma_temp_k - country_temp_k) * fraction
 }
 
 /// Time for a magma intrusion to cool to a target temperature at its centre.
 ///
-/// Inverts the cooling model: t = -R² · ln((T_target - T_country)/(T_magma - T_country)) / (π²·α)
+/// Inverts [`intrusion_cooling`]: t = a² / (4κ · erf⁻¹(θ)²) with
+/// θ = (T_target − T_country)/(T_magma − T_country).
 ///
-/// Returns time in seconds, or `None` if the target is outside the valid range.
+/// Returns time in seconds, or `None` if the target is not strictly between
+/// the country and magma temperatures, or the half-width or diffusivity is
+/// not positive (or any input is NaN).
 ///
 /// # Examples
 ///
@@ -323,17 +403,31 @@ pub fn intrusion_cooling_time(
     half_width_m: f64,
     diffusivity_m2_s: f64,
 ) -> Option<f64> {
-    if target_temp_k <= country_temp_k || target_temp_k >= magma_temp_k {
+    if !(target_temp_k > country_temp_k && target_temp_k < magma_temp_k) {
         return None;
     }
-    let ratio = (target_temp_k - country_temp_k) / (magma_temp_k - country_temp_k);
-    let t = -half_width_m.powi(2) * ratio.ln() / (std::f64::consts::PI.powi(2) * diffusivity_m2_s);
-    Some(t)
+    if !(half_width_m > 0.0 && diffusivity_m2_s > 0.0) {
+        return None;
+    }
+    let theta = (target_temp_k - country_temp_k) / (magma_temp_k - country_temp_k);
+    let x = erf_inv(theta);
+    let t = half_width_m * half_width_m / (4.0 * diffusivity_m2_s * x * x);
+    t.is_finite().then_some(t)
 }
 
-/// Contact aureole temperature at distance from an intrusion.
+/// Peak temperature reached in the contact aureole at a distance from an
+/// intrusion.
 ///
-/// Simple model: T(x) = T_country + (T_magma - T_country) · exp(-x / half_width)
+/// Jaeger's (1964) sheet solution, maximised over time. For a point at
+/// distance d outside a sheet of half-width a the peak occurs when
+/// 1/(2√κt) = u with u² = ln((2a + d)/d) / (4a(a + d)), giving
+///
+/// T_peak = T_country + ΔT/2 · [erf((2a + d)·u) − erf(d·u)]
+///
+/// which is independent of the diffusivity. The contact itself reaches
+/// T_country + ΔT/2; points inside the intrusion (d < 0) return the magma
+/// temperature, and a non-positive half-width returns the country
+/// temperature.
 ///
 /// - `distance_m`: distance from intrusion contact in metres
 /// - `half_width_m`: half-thickness of the intrusion
@@ -344,8 +438,12 @@ pub fn intrusion_cooling_time(
 ///
 /// ```
 /// # use khanij::*;
+/// // The contact peaks halfway between magma and country temperature
 /// let t = contact_aureole_temperature(0.0, 50.0, 1473.0, 573.0);
-/// assert!((t - 1473.0).abs() < 0.01);
+/// assert!((t - 1023.0).abs() < 0.01);
+/// // One half-width out: ~791 K
+/// let t = contact_aureole_temperature(50.0, 50.0, 1473.0, 573.0);
+/// assert!((t - 791.2).abs() < 0.5);
 /// ```
 #[must_use]
 pub fn contact_aureole_temperature(
@@ -354,7 +452,22 @@ pub fn contact_aureole_temperature(
     magma_temp_k: f64,
     country_temp_k: f64,
 ) -> f64 {
-    country_temp_k + (magma_temp_k - country_temp_k) * (-distance_m / half_width_m).exp()
+    let delta = magma_temp_k - country_temp_k;
+    if distance_m.is_nan() || half_width_m.is_nan() {
+        return f64::NAN;
+    }
+    if half_width_m <= 0.0 {
+        return country_temp_k;
+    }
+    if distance_m < 0.0 {
+        return magma_temp_k;
+    }
+    if distance_m == 0.0 {
+        return country_temp_k + 0.5 * delta;
+    }
+    let (a, d) = (half_width_m, distance_m);
+    let u = (((2.0 * a + d) / d).ln() / (4.0 * a * (a + d))).sqrt();
+    country_temp_k + 0.5 * delta * (erf((2.0 * a + d) * u) - erf(d * u))
 }
 
 /// Thermal conductivities of common rock types in W/(m·K).
@@ -512,8 +625,9 @@ mod tests {
 
     #[test]
     fn intrusion_approaches_country_rock() {
-        // After very long time, should approach country rock temp
-        let t = intrusion_cooling(1473.0, 573.0, 50.0, 1e-6, 1e12);
+        // After a very long time it approaches country rock temp; conductive
+        // cooling decays only as a/√(πκt), so this takes ~30 Myr for a = 50 m
+        let t = intrusion_cooling(1473.0, 573.0, 50.0, 1e-6, 1e15);
         assert!((t - 573.0).abs() < 1.0);
     }
 
@@ -535,8 +649,10 @@ mod tests {
 
     #[test]
     fn contact_aureole_at_contact() {
+        // Jaeger: the contact peaks at the mean of magma and country rock
+        // temperature (1.1.0 returned the magma temperature).
         let t = contact_aureole_temperature(0.0, 50.0, 1473.0, 573.0);
-        assert!((t - 1473.0).abs() < 0.01);
+        assert!((t - 1023.0).abs() < 0.01);
     }
 
     #[test]
@@ -545,5 +661,84 @@ mod tests {
         let far = contact_aureole_temperature(100.0, 50.0, 1473.0, 573.0);
         assert!(near > far);
         assert!(far > 573.0);
+    }
+
+    // --- 1.1.1 audit regressions ---
+
+    #[test]
+    fn erf_accuracy() {
+        // Reference values of erf
+        for (x, e) in [
+            (0.0, 0.0),
+            (0.1, 0.112_462_916_018_284_9),
+            (0.5, 0.520_499_877_813_046_5),
+            (1.0, 0.842_700_792_949_714_9),
+            (2.0, 0.995_322_265_018_952_7),
+            (-1.0, -0.842_700_792_949_714_9),
+        ] {
+            assert!((erf(x) - e).abs() < 2e-7, "erf({x})");
+        }
+        for y in [0.01, 0.3, 0.5, 0.9, 0.999] {
+            assert!((erf(erf_inv(y)) - y).abs() < 1e-12, "erf_inv({y})");
+        }
+        assert_eq!(erf(0.0), 0.0);
+        // Tiny arguments stay monotonic and accurate: t ∝ 1/θ²
+        let t9 = intrusion_cooling_time(1473.0, 573.0, 573.0 + 900.0 * 1e-9, 50.0, 1e-6).unwrap();
+        let t12 = intrusion_cooling_time(1473.0, 573.0, 573.0 + 900.0 * 1e-12, 50.0, 1e-6).unwrap();
+        assert!(t12 > t9);
+        assert!((t12 / t9 / 1e6 - 1.0).abs() < 1e-2, "{}", t12 / t9);
+    }
+
+    #[test]
+    fn intrusion_half_cooling_time() {
+        // erf(a/(2√κt)) = 0.5 → t = a²/(4κ·0.476936²): 87 yr for a = 50 m
+        // (1.1.0's exp(−π²κt/a²) gave 5.6 yr).
+        let t = intrusion_cooling_time(1473.0, 573.0, 1023.0, 50.0, 1e-6).unwrap();
+        let years = t / (365.25 * 86400.0);
+        assert!((years - 87.1).abs() < 0.5, "{years}");
+        let back = intrusion_cooling(1473.0, 573.0, 50.0, 1e-6, t);
+        assert!((back - 1023.0).abs() < 1e-3);
+        assert!(intrusion_cooling_time(1473.0, 573.0, 1023.0, 50.0, 0.0).is_none());
+        assert!(intrusion_cooling_time(1473.0, 573.0, f64::NAN, 50.0, 1e-6).is_none());
+        assert!(intrusion_cooling(1473.0, 573.0, 0.0, 1e-6, 1e9).is_nan());
+    }
+
+    #[test]
+    fn aureole_peak_matches_numerical_maximum() {
+        // Maximise Jaeger's T(d, t) over t numerically and compare.
+        let (a, d, tm, tc) = (50.0, 120.0, 1473.0, 573.0);
+        let mut best: f64 = 0.0;
+        let mut u: f64 = 1e-5;
+        while u < 1.0 {
+            let f = 0.5 * (erf((2.0 * a + d) * u) - erf(d * u));
+            best = best.max(f);
+            u *= 1.001;
+        }
+        let peak = contact_aureole_temperature(d, a, tm, tc);
+        assert!((peak - (tc + (tm - tc) * best)).abs() < 0.05, "{peak}");
+        // Monotonic decrease away from the contact
+        assert!(
+            contact_aureole_temperature(10.0, a, tm, tc)
+                > contact_aureole_temperature(200.0, a, tm, tc)
+        );
+        assert_eq!(contact_aureole_temperature(-5.0, a, tm, tc), tm);
+        assert_eq!(contact_aureole_temperature(5.0, 0.0, tm, tc), tc);
+    }
+
+    #[test]
+    fn facies_serde_roundtrip() {
+        for f in [
+            MetamorphicFacies::Zeolite,
+            MetamorphicFacies::Greenschist,
+            MetamorphicFacies::Amphibolite,
+            MetamorphicFacies::Granulite,
+            MetamorphicFacies::Blueschist,
+            MetamorphicFacies::Eclogite,
+            MetamorphicFacies::ContactHornfels,
+        ] {
+            let back: MetamorphicFacies =
+                serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap();
+            assert_eq!(f, back);
+        }
     }
 }

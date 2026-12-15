@@ -6,7 +6,7 @@ to get involved.
 ## Getting Started
 
 1. Fork the repository and clone your fork
-2. Install Rust 1.89+ (see `rust-toolchain.toml`)
+2. Install Rust 1.100+ (see `rust-toolchain.toml`)
 3. Run `make check` to verify your environment
 
 ## Development Workflow

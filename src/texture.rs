@@ -3,6 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Wentworth clay/silt boundary: 1/256 mm (φ = 8).
+const CLAY_SILT_MM: f64 = 1.0 / 256.0;
+
 // ---------------------------------------------------------------------------
 // Wentworth/Udden grain size scale
 // ---------------------------------------------------------------------------
@@ -47,8 +50,8 @@ impl GrainSize {
     #[must_use]
     pub fn range_mm(&self) -> (f64, f64) {
         match self {
-            Self::Clay => (0.0, 0.004),
-            Self::Silt => (0.004, 0.0625),
+            Self::Clay => (0.0, CLAY_SILT_MM),
+            Self::Silt => (CLAY_SILT_MM, 0.0625),
             Self::VeryFineSand => (0.0625, 0.125),
             Self::FineSand => (0.125, 0.25),
             Self::MediumSand => (0.25, 0.5),
@@ -61,8 +64,10 @@ impl GrainSize {
         }
     }
 
-    /// Phi scale value (φ = -log₂(d_mm)).
-    /// Returns the phi value at the boundary between this and the next smaller class.
+    /// Phi scale value (φ = -log₂(d_mm)) of this class's coarse boundary,
+    /// i.e. the boundary with the next coarser class: Clay 8, Silt 4,
+    /// CoarseSand 0, Cobble −8. Boulder has no upper size limit, so its φ is
+    /// −∞.
     ///
     /// # Examples
     ///
@@ -74,11 +79,7 @@ impl GrainSize {
     #[must_use]
     pub fn phi(&self) -> f64 {
         let (_, max) = self.range_mm();
-        if max.is_infinite() {
-            -8.0 // boulder
-        } else {
-            -(max.log2())
-        }
+        -(max.log2()) // log2(∞) = ∞, so Boulder is −∞
     }
 }
 
@@ -94,7 +95,7 @@ impl GrainSize {
 /// ```
 #[must_use]
 pub fn classify_grain_size(diameter_mm: f64) -> GrainSize {
-    if diameter_mm < 0.004 {
+    if diameter_mm < CLAY_SILT_MM {
         GrainSize::Clay
     } else if diameter_mm < 0.0625 {
         GrainSize::Silt
@@ -176,7 +177,8 @@ pub enum Sorting {
     ExtremelyPoorlySorted,
 }
 
-/// Classify sorting from standard deviation in phi units.
+/// Classify sorting from the Folk & Ward (1957) inclusive graphic standard
+/// deviation σ_I in phi units, σ_I = (φ84 − φ16)/4 + (φ95 − φ5)/6.6.
 ///
 /// # Examples
 ///
@@ -253,7 +255,9 @@ pub enum IgneousTexture {
     Glassy,
     /// Contains gas bubble holes (e.g., pumice, scoria).
     Vesicular,
-    /// Interlocking grains, from metamorphism of sediment (e.g., quartzite).
+    /// Interlocking equant grains (e.g., quartzite). This is a metamorphic
+    /// texture, kept here for compatibility; [`classify_igneous_texture`]
+    /// never returns it.
     Granoblastic,
     /// Very coarse-grained (>3cm), from pegmatite.
     Pegmatitic,
@@ -410,5 +414,48 @@ mod tests {
             classify_igneous_texture(50.0, false, false),
             IgneousTexture::Pegmatitic
         );
+    }
+
+    #[test]
+    fn wentworth_clay_boundary_is_one_256th() {
+        assert_eq!(GrainSize::Clay.phi(), 8.0);
+        assert_eq!(GrainSize::Silt.phi(), 4.0);
+        assert_eq!(classify_grain_size(0.0039), GrainSize::Clay);
+        assert_eq!(classify_grain_size(0.00395), GrainSize::Silt);
+    }
+
+    #[test]
+    fn phi_is_coarse_boundary_for_every_class() {
+        assert_eq!(GrainSize::Cobble.phi(), -8.0);
+        assert_eq!(GrainSize::Boulder.phi(), f64::NEG_INFINITY);
+        assert_eq!(GrainSize::Pebble.phi(), -6.0);
+    }
+
+    #[test]
+    fn texture_serde_roundtrip() {
+        for g in [GrainSize::Clay, GrainSize::MediumSand, GrainSize::Boulder] {
+            let back: GrainSize =
+                serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+            assert_eq!(g, back);
+        }
+        for so in [Sorting::VeryWellSorted, Sorting::ExtremelyPoorlySorted] {
+            let back: Sorting = serde_json::from_str(&serde_json::to_string(&so).unwrap()).unwrap();
+            assert_eq!(so, back);
+        }
+        for r in [Roundness::VeryAngular, Roundness::WellRounded] {
+            let back: Roundness =
+                serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+            assert_eq!(r, back);
+        }
+        for t in [IgneousTexture::Phaneritic, IgneousTexture::Pegmatitic] {
+            let back: IgneousTexture =
+                serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+            assert_eq!(t, back);
+        }
+        for f in [MetamorphicFabric::Foliated, MetamorphicFabric::Banded] {
+            let back: MetamorphicFabric =
+                serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap();
+            assert_eq!(f, back);
+        }
     }
 }

@@ -126,7 +126,7 @@ impl UnitCell {
         Self::cubic(5.64)
     }
 
-    /// Quartz (SiO₂) — hexagonal, a = 4.913 Å, c = 5.405 Å.
+    /// α-Quartz (SiO₂) — trigonal (hexagonal lattice), a = 4.913 Å, c = 5.405 Å.
     ///
     /// # Examples
     ///
@@ -247,7 +247,8 @@ impl UnitCell {
             && (self.gamma - 90.0).abs() < tol
     }
 
-    /// Returns `true` if the cell is orthorhombic (a ≠ b ≠ c, all angles ≈ 90°).
+    /// Returns `true` if the cell is orthorhombic (a, b and c all different,
+    /// all angles ≈ 90°).
     ///
     /// # Examples
     ///
@@ -264,6 +265,7 @@ impl UnitCell {
             && (self.gamma - 90.0).abs() < tol
             && (self.a - self.b).abs() >= tol
             && (self.b - self.c).abs() >= tol
+            && (self.a - self.c).abs() >= tol
     }
 }
 
@@ -308,15 +310,21 @@ impl core::fmt::Display for MillerIndex {
     }
 }
 
-/// Interplanar d-spacing for a given unit cell and Miller index.
+/// Interplanar d-spacing (Å) for a given unit cell and Miller index.
 ///
-/// - **Cubic** (a = b = c, 90° angles): d = a / √(h² + k² + l²)
-/// - **Orthorhombic** (90° angles, a ≠ b ≠ c): 1/d² = h²/a² + k²/b² + l²/c²
-/// - Falls back to orthorhombic formula for any cell with all-90° angles.
+/// Uses the general (triclinic) reciprocal-metric expression, so it is
+/// correct for every crystal system:
 ///
-/// # Panics
+/// 1/d² = [h²sin²α/a² + k²sin²β/b² + l²sin²γ/c²
+///         + 2hk(cosα cosβ − cosγ)/(ab) + 2kl(cosβ cosγ − cosα)/(bc)
+///         + 2hl(cosγ cosα − cosβ)/(ac)]
+///        / (1 − cos²α − cos²β − cos²γ + 2 cosα cosβ cosγ)
 ///
-/// Panics if the denominator under the square root is zero (i.e. h = k = l = 0).
+/// which reduces to 1/d² = h²/a² + k²/b² + l²/c² for orthogonal cells and
+/// to 1/d² = 4(h² + hk + k²)/(3a²) + l²/c² for hexagonal cells.
+///
+/// Returns `f64::INFINITY` for the (000) index (no plane), and NaN for a
+/// geometrically impossible cell.
 ///
 /// # Examples
 ///
@@ -326,27 +334,47 @@ impl core::fmt::Display for MillerIndex {
 /// let hkl = MillerIndex::new(2, 0, 0);
 /// let d = d_spacing(&cell, &hkl);
 /// assert!((d - 2.82).abs() < 0.01);
+///
+/// // Quartz (101), the strongest α-quartz reflection: 3.343 Å
+/// let d = d_spacing(&UnitCell::quartz(), &MillerIndex::new(1, 0, 1));
+/// assert!((d - 3.343).abs() < 0.002);
 /// ```
 #[must_use]
 pub fn d_spacing(cell: &UnitCell, hkl: &MillerIndex) -> f64 {
-    let h2 = f64::from(hkl.h * hkl.h);
-    let k2 = f64::from(hkl.k * hkl.k);
-    let l2 = f64::from(hkl.l * hkl.l);
-
-    if cell.is_cubic() {
-        // d = a / √(h² + k² + l²)
-        cell.a / (h2 + k2 + l2).sqrt()
-    } else {
-        // General orthorhombic: 1/d² = h²/a² + k²/b² + l²/c²
-        let inv_d2 = h2 / (cell.a * cell.a) + k2 / (cell.b * cell.b) + l2 / (cell.c * cell.c);
-        1.0 / inv_d2.sqrt()
+    let h = f64::from(hkl.h);
+    let k = f64::from(hkl.k);
+    let l = f64::from(hkl.l);
+    if h == 0.0 && k == 0.0 && l == 0.0 {
+        return f64::INFINITY;
     }
+
+    let right = |deg: f64| (deg - 90.0).abs() < 1e-9;
+    let inv_d2 = if right(cell.alpha) && right(cell.beta) && right(cell.gamma) {
+        // Orthogonal cells (cubic, tetragonal, orthorhombic)
+        h * h / (cell.a * cell.a) + k * k / (cell.b * cell.b) + l * l / (cell.c * cell.c)
+    } else {
+        let ca = cell.alpha.to_radians().cos();
+        let cb = cell.beta.to_radians().cos();
+        let cg = cell.gamma.to_radians().cos();
+        let (a, b, c) = (cell.a, cell.b, cell.c);
+        let factor = 1.0 - ca * ca - cb * cb - cg * cg + 2.0 * ca * cb * cg;
+        // sin² = 1 − cos²: three cosines instead of three sin_cos calls
+        (h * h * (1.0 - ca * ca) / (a * a)
+            + k * k * (1.0 - cb * cb) / (b * b)
+            + l * l * (1.0 - cg * cg) / (c * c)
+            + 2.0 * h * k * (ca * cb - cg) / (a * b)
+            + 2.0 * k * l * (cb * cg - ca) / (b * c)
+            + 2.0 * h * l * (cg * ca - cb) / (a * c))
+            / factor
+    };
+    1.0 / inv_d2.sqrt()
 }
 
 /// Bragg angle θ (in degrees) from Bragg's law: nλ = 2d sin θ.
 ///
 /// Uses first-order diffraction (n = 1). Returns `None` when λ / (2d) > 1
-/// (no diffraction possible).
+/// (no diffraction possible), or when `d_spacing` or `wavelength` is not a
+/// positive finite number.
 ///
 /// # Examples
 ///
@@ -358,8 +386,11 @@ pub fn d_spacing(cell: &UnitCell, hkl: &MillerIndex) -> f64 {
 /// ```
 #[must_use]
 pub fn bragg_angle(d_spacing: f64, wavelength: f64) -> Option<f64> {
+    if !(d_spacing > 0.0 && d_spacing.is_finite() && wavelength > 0.0 && wavelength.is_finite()) {
+        return None;
+    }
     let sin_theta = wavelength / (2.0 * d_spacing);
-    if sin_theta.abs() > 1.0 {
+    if sin_theta > 1.0 {
         None
     } else {
         Some(sin_theta.asin().to_degrees())
@@ -450,6 +481,65 @@ mod tests {
         assert!(approx(d, 2.82, 1e-4));
     }
 
+    #[test]
+    fn quartz_d_spacings_hexagonal() {
+        // α-quartz reference pattern (PDF 46-1045): (100) 4.255, (101) 3.343,
+        // (110) 2.457 Å. 1.1.0 used the orthogonal formula: (101) → 3.636 Å.
+        let q = UnitCell::quartz();
+        let d100 = d_spacing(&q, &MillerIndex::new(1, 0, 0));
+        let d101 = d_spacing(&q, &MillerIndex::new(1, 0, 1));
+        let d110 = d_spacing(&q, &MillerIndex::new(1, 1, 0));
+        assert!(approx(d100, 4.255, 2e-3), "{d100}");
+        assert!(approx(d101, 3.343, 2e-3), "{d101}");
+        assert!(approx(d110, 2.457, 2e-3), "{d110}");
+    }
+
+    #[test]
+    fn calcite_104_d_spacing() {
+        // Calcite's strongest reflection, (104) in the hexagonal setting: 3.035 Å
+        let d = d_spacing(&UnitCell::calcite(), &MillerIndex::new(1, 0, 4));
+        assert!(approx(d, 3.035, 2e-3), "{d}");
+    }
+
+    #[test]
+    fn general_formula_matches_orthogonal_limit() {
+        // A cell with angles a hair off 90° takes the general branch and
+        // must agree with the orthogonal formula.
+        let ortho = UnitCell::orthorhombic(4.0, 5.0, 6.0);
+        let skew = UnitCell::new(4.0, 5.0, 6.0, 90.0 + 1e-7, 90.0, 90.0 - 1e-7);
+        for (h, k, l) in [(1, 0, 0), (1, 1, 1), (2, -1, 3), (0, 0, 2)] {
+            let m = MillerIndex::new(h, k, l);
+            assert!(approx(d_spacing(&ortho, &m), d_spacing(&skew, &m), 1e-6));
+        }
+    }
+
+    #[test]
+    fn monoclinic_d_spacing() {
+        // Monoclinic: 1/d² = (h²/a² + k²sin²β/b² + l²/c² − 2hl cosβ/(ac)) / sin²β
+        let (a, b, c, beta) = (8.56_f64, 12.96_f64, 7.21_f64, 116.1_f64);
+        let cell = UnitCell::new(a, b, c, 90.0, beta, 90.0);
+        let (h, k, l) = (1.0_f64, 3.0_f64, -1.0_f64);
+        let (sb, cb) = beta.to_radians().sin_cos();
+        let inv = (h * h / (a * a) + k * k * sb * sb / (b * b) + l * l / (c * c)
+            - 2.0 * h * l * cb / (a * c))
+            / (sb * sb);
+        let d = d_spacing(&cell, &MillerIndex::new(1, 3, -1));
+        assert!(approx(d, 1.0 / inv.sqrt(), 1e-9), "{d}");
+    }
+
+    #[test]
+    fn d_spacing_degenerate_inputs() {
+        assert!(d_spacing(&UnitCell::halite(), &MillerIndex::new(0, 0, 0)).is_infinite());
+        // Large indices do not overflow i32 when squared
+        let d = d_spacing(&UnitCell::halite(), &MillerIndex::new(i32::MAX, 0, 0));
+        assert!(d > 0.0 && d.is_finite());
+    }
+
+    #[test]
+    fn orthorhombic_requires_three_distinct_edges() {
+        assert!(!UnitCell::orthorhombic(3.0, 4.0, 3.0).is_orthorhombic());
+    }
+
     // ── Bragg angle ──────────────────────────────────────────────────
 
     #[test]
@@ -465,6 +555,10 @@ mod tests {
     fn bragg_angle_returns_none_when_impossible() {
         // Very small d, large wavelength → sin θ > 1
         assert!(bragg_angle(0.5, 1.5406).is_none());
+        assert!(bragg_angle(0.0, 1.5406).is_none());
+        assert!(bragg_angle(-3.0, 1.5406).is_none());
+        assert!(bragg_angle(f64::NAN, 1.5406).is_none());
+        assert!(bragg_angle(3.0, -1.5406).is_none());
     }
 
     // ── Bragg wavelength (roundtrip) ─────────────────────────────────

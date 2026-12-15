@@ -61,14 +61,16 @@ pub mod logging;
 pub use crystal::CrystalSystem;
 pub use crystallography::{MillerIndex, UnitCell, bragg_angle, bragg_wavelength, d_spacing};
 pub use dating::{
-    IsochronPoint, IsotopeSystem, age_from_ratio, c14_age, c14_fraction_remaining,
-    closure_temperature, decay_constant, half_life, isochron_age, parent_remaining,
+    C14_LIBBY_MEAN_LIFE, IsochronPoint, IsotopeSystem, K40_LAMBDA_EC_AR, K40_LAMBDA_TOTAL,
+    age_from_ratio, c14_age, c14_conventional_age, c14_fraction_remaining, closure_temperature,
+    decay_constant, half_life, isochron_age, parent_remaining,
 };
 pub use error::{KhanijError, Result};
 pub use formula::Formula;
 pub use geochemistry::{
-    AsiClassification, MajorOxides, TasClassification, alumina_saturation_index, classify_asi,
-    classify_tas, fractional_crystallization, mg_number,
+    AsiClassification, MajorOxides, TasClassification, alkalinity_index, alumina_saturation_index,
+    classify_asi, classify_shand, classify_tas, fractional_crystallization, mg_number,
+    try_classify_tas,
 };
 pub use glaciology::{
     GlacierType, basal_sliding_velocity, equilibrium_line_altitude, glen_flow_law,
@@ -81,7 +83,7 @@ pub use hydrothermal::{
 };
 pub use mineral::{Luster, Mineral, MohsHardness};
 pub use ore::{
-    DepositType, OreDeposit, ResourceCategory, TonnageGradePoint, cutoff_grade,
+    DepositType, MAX_CUTOFF_STEPS, OreDeposit, ResourceCategory, TonnageGradePoint, cutoff_grade,
     is_economically_viable, net_present_value, tonnage_grade_curve,
 };
 pub use rock::{
@@ -145,20 +147,21 @@ pub use geothermal::{
 // --- Fluids re-exports (pravash) ---
 #[cfg(feature = "fluids")]
 pub use hydrology::{
-    SHIELDS_CRITICAL, TransportRegime, buoyancy_force, cooper_jacob_drawdown, darcy_flow,
-    flow_regime, grain_reynolds_number, hjulstrom_deposition_velocity, hjulstrom_erosion_velocity,
-    is_grain_mobile, radius_of_influence, sediment_drag_force, shields_parameter,
-    stokes_settling_velocity, surface_water_config, terminal_velocity, theis_drawdown,
-    transport_regime, water_particle, well_function,
+    SHIELDS_CRITICAL, TransportRegime, buoyancy_force, cooper_jacob_drawdown,
+    critical_shields_parameter, darcy_flow, flow_regime, grain_reynolds_number,
+    hjulstrom_deposition_velocity, hjulstrom_erosion_velocity, is_grain_mobile,
+    radius_of_influence, sediment_drag_force, shields_parameter, stokes_settling_velocity,
+    surface_water_config, terminal_velocity, theis_drawdown, transport_regime, water_particle,
+    well_function,
 };
 
 // --- Mechanics re-exports (dravya) ---
 #[cfg(feature = "mechanics")]
 pub use rock_mechanics::{
-    FailureMode, basalt_material, brittle_ductile_transition_depth, classify_failure_mode,
-    gneiss_material, granite_material, infinite_slope_safety_factor, limestone_material,
-    marble_material, mohr_coulomb_failure, mohr_coulomb_safety_factor, mohr_coulomb_strength,
-    mohr_coulomb_to_drucker_prager, p_wave_at_temperature, p_wave_velocity,
+    FailureMode, MAX_PROFILE_STEPS, basalt_material, brittle_ductile_transition_depth,
+    classify_failure_mode, gneiss_material, granite_material, infinite_slope_safety_factor,
+    limestone_material, marble_material, mohr_coulomb_failure, mohr_coulomb_safety_factor,
+    mohr_coulomb_strength, mohr_coulomb_to_drucker_prager, p_wave_at_temperature, p_wave_velocity,
     poisson_from_velocities, quartzite_material, s_wave_at_temperature, s_wave_velocity,
     sandstone_material, shale_material, time_to_weathering_failure, velocity_depth_profile,
     vp_vs_ratio, weathered_material,

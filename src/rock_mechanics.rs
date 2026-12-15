@@ -2,6 +2,26 @@
 //! and slope stability powered by the dravya materials science crate.
 //!
 //! Requires the `mechanics` feature.
+//!
+//! # Sign conventions
+//!
+//! Functions that take a dravya [`StressTensor`] use **dravya's convention:
+//! tension positive, compression negative** (so a rock under 100 MPa of
+//! confinement is `StressTensor::hydrostatic_state(-100e6)`), matching
+//! `dravya::yield_criteria::drucker_prager_check`. Functions that take scalar
+//! normal stresses or confining pressures (`mohr_coulomb_strength`,
+//! `classify_failure_mode`) use the geomechanics convention, **compression
+//! positive**.
+//!
+//! # Rock presets
+//!
+//! The `*_material()` presets use static (laboratory) Young's moduli, so
+//! the velocities derived from them run 10–25 % below field seismic values
+//! (dynamic moduli are higher). `yield_strength` holds the uniaxial
+//! compressive strength. `ultimate_tensile_strength` is set just above it
+//! only because dravya's `Material` requires UTS ≥ yield; it is **not** the
+//! rock's tensile strength, which is roughly a tenth of the UCS (granite
+//! ~10 MPa).
 
 use dravya::{Material, StressTensor};
 
@@ -299,38 +319,76 @@ pub fn mohr_coulomb_strength(cohesion: f64, friction_angle_rad: f64, normal_stre
     cohesion + normal_stress * friction_angle_rad.tan()
 }
 
-/// Check if a stress state exceeds Mohr-Coulomb failure criterion.
+/// Greatest and least principal stresses of a dravya (tension-positive)
+/// tensor as compression-positive values: `(σ1, σ3)` with σ1 ≥ σ3.
+#[inline]
+fn compressive_principals(stress: &StressTensor) -> (f64, f64) {
+    let p = stress.principal_stresses(); // tension positive, descending
+    (-p[2], -p[0])
+}
+
+/// Mohr-Coulomb shear strength and applied shear on the critical plane:
+/// `(c·cosφ + σm·sinφ, (σ1 − σ3)/2)` with σm = (σ1 + σ3)/2, compression
+/// positive. The criterion is met when the Mohr circle of radius
+/// (σ1 − σ3)/2 touches the envelope τ = c + σ_n·tanφ.
+#[inline]
+fn mohr_coulomb_radii(stress: &StressTensor, cohesion: f64, friction_angle_rad: f64) -> (f64, f64) {
+    let (s1, s3) = compressive_principals(stress);
+    let (sin_phi, cos_phi) = friction_angle_rad.sin_cos();
+    let strength = cohesion * cos_phi + 0.5 * (s1 + s3) * sin_phi;
+    (strength, 0.5 * (s1 - s3))
+}
+
+/// Check if a stress state exceeds the Mohr-Coulomb failure criterion.
 ///
-/// Uses the maximum shear stress and hydrostatic stress from the tensor.
-/// Returns `true` if the rock has failed.
+/// Uses the principal stresses: failure when
+/// (σ1 − σ3)/2 ≥ c·cosφ + ((σ1 + σ3)/2)·sinφ (compression positive), i.e.
+/// when the Mohr circle crosses the envelope, or when the mean stress is so
+/// tensile that the envelope has no strength left. The tensor follows
+/// dravya's convention, **tension positive** (see the module docs).
+/// Returns `true` if the rock has failed, i.e. exactly when
+/// [`mohr_coulomb_safety_factor`] is below 1.
 ///
 /// # Examples
 ///
 /// ```
 /// # use khanij::*;
 /// # use dravya::StressTensor;
-/// let stress = StressTensor::new(100e6, 0.0, 0.0, 0.0, 0.0, 0.0);
-/// assert!(mohr_coulomb_failure(&stress, 10e6, std::f64::consts::FRAC_PI_6));
+/// use std::f64::consts::FRAC_PI_6;
+/// // 100 MPa uniaxial compression exceeds UCS = 2c·cosφ/(1 − sinφ) = 34.6 MPa
+/// let ucs_test = StressTensor::new(-100e6, 0.0, 0.0, 0.0, 0.0, 0.0);
+/// assert!(mohr_coulomb_failure(&ucs_test, 10e6, FRAC_PI_6));
+/// // The same rock under 100 MPa confinement and 20 MPa extra axial load holds
+/// let confined = StressTensor::new(-120e6, -100e6, -100e6, 0.0, 0.0, 0.0);
+/// assert!(!mohr_coulomb_failure(&confined, 10e6, FRAC_PI_6));
 /// ```
 #[must_use]
 pub fn mohr_coulomb_failure(stress: &StressTensor, cohesion: f64, friction_angle_rad: f64) -> bool {
-    let tau_max = stress.max_shear();
-    let sigma_n = stress.hydrostatic();
-    tau_max > mohr_coulomb_strength(cohesion, friction_angle_rad, sigma_n)
+    // Defined through the factor of safety so the two always agree.
+    mohr_coulomb_safety_factor(stress, cohesion, friction_angle_rad) < 1.0
 }
 
 /// Mohr-Coulomb factor of safety.
 ///
-/// FoS = τ_strength / τ_applied
+/// FoS = (c·cosφ + σm·sinφ) / ((σ1 − σ3)/2): the ratio of the Mohr circle
+/// radius the rock can sustain at its mean stress σm = (σ1 + σ3)/2 to the
+/// applied radius (compression positive). The tensor follows dravya's
+/// convention, **tension positive**. Returns 0 when the available strength
+/// is negative (tension past the envelope's apex, sheared or not) and
+/// `f64::INFINITY` for a hydrostatic state the envelope can sustain.
 ///
 /// # Examples
 ///
 /// ```
 /// # use khanij::*;
 /// # use dravya::StressTensor;
+/// use std::f64::consts::FRAC_PI_6;
 /// let stress = StressTensor::new(5e6, 5e6, 5e6, 0.0, 0.0, 0.0);
-/// let fos = mohr_coulomb_safety_factor(&stress, 10e6, std::f64::consts::FRAC_PI_6);
+/// let fos = mohr_coulomb_safety_factor(&stress, 10e6, FRAC_PI_6);
 /// assert!(fos > 1.0);
+/// let confined = StressTensor::new(-120e6, -100e6, -100e6, 0.0, 0.0, 0.0);
+/// let fos = mohr_coulomb_safety_factor(&confined, 10e6, FRAC_PI_6);
+/// assert!((fos - 6.37).abs() < 0.01);
 /// ```
 #[must_use]
 pub fn mohr_coulomb_safety_factor(
@@ -338,18 +396,25 @@ pub fn mohr_coulomb_safety_factor(
     cohesion: f64,
     friction_angle_rad: f64,
 ) -> f64 {
-    let tau_max = stress.max_shear();
-    if tau_max <= 0.0 {
+    let (strength, tau) = mohr_coulomb_radii(stress, cohesion, friction_angle_rad);
+    if strength < 0.0 {
+        return 0.0;
+    }
+    if tau <= 0.0 {
         return f64::INFINITY;
     }
-    let sigma_n = stress.hydrostatic();
-    mohr_coulomb_strength(cohesion, friction_angle_rad, sigma_n) / tau_max
+    strength / tau
 }
 
 /// Convert Mohr-Coulomb parameters to Drucker-Prager parameters
 /// for use with dravya's `drucker_prager_check`.
 ///
-/// Returns `(alpha, k)` for the Drucker-Prager yield surface.
+/// Returns `(alpha, k)` for the Drucker-Prager yield surface. dravya fits the
+/// **outer cone** (compression meridian): α = 2 sinφ / (√3 (3 − sinφ)),
+/// k = 6c cosφ / (√3 (3 − sinφ)). It matches Mohr-Coulomb in triaxial
+/// compression and overestimates strength elsewhere (φ = 30°, c = 10 MPa:
+/// k = 12.0 MPa vs 8.6 MPa for the extension cone and 8.3 MPa for plane
+/// strain), so it is unconservative outside triaxial compression.
 ///
 /// # Examples
 ///
@@ -378,7 +443,7 @@ pub fn mohr_coulomb_to_drucker_prager(friction_angle_rad: f64, cohesion: f64) ->
 ///     std::f64::consts::FRAC_PI_6, 150e6);
 /// assert_eq!(mode, FailureMode::Brittle);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FailureMode {
     /// Rock fractures along planes (shallow, low confining pressure).
     Brittle,
@@ -388,25 +453,48 @@ pub enum FailureMode {
     Stable,
 }
 
+/// Differential stress σ1 − σ3 at Mohr-Coulomb failure for confining
+/// pressure σ3 (compression positive): 2(c·cosφ + σ3·sinφ)/(1 − sinφ).
+#[inline]
+fn mohr_coulomb_differential_strength(
+    confining_pressure: f64,
+    cohesion: f64,
+    friction_angle_rad: f64,
+) -> f64 {
+    let (sin_phi, cos_phi) = friction_angle_rad.sin_cos();
+    2.0 * (cohesion * cos_phi + confining_pressure * sin_phi) / (1.0 - sin_phi)
+}
+
 /// Classify failure mode based on confining pressure and material properties.
 ///
-/// At low confining pressure, rocks fail in a brittle manner (Mohr-Coulomb).
-/// At high confining pressure, the Mohr-Coulomb strength exceeds the von Mises
-/// yield strength, and rocks deform ductilely.
+/// The rock fails when the differential stress reaches the lower of two
+/// limits: the Mohr-Coulomb (brittle) strength
+/// Δσ_f = 2(c·cosφ + σ3·sinφ)/(1 − sinφ), which grows with confinement, and
+/// the plastic yield strength σ_y. Whichever limit is lower decides the
+/// mode: brittle at low confinement, ductile once Δσ_f exceeds σ_y
+/// (the Goetze / brittle–ductile transition).
 ///
-/// - `confining_pressure`: σ₃ in Pa
+/// - `confining_pressure`: σ₃ in Pa (compression positive)
 /// - `differential_stress`: (σ₁ - σ₃) in Pa
 /// - `cohesion`: Mohr-Coulomb cohesion in Pa
 /// - `friction_angle_rad`: Mohr-Coulomb friction angle in radians
 /// - `yield_strength`: von Mises yield strength in Pa
 ///
+/// NaN inputs give `Stable`.
+///
 /// # Examples
 ///
 /// ```
 /// # use khanij::*;
-/// let mode = classify_failure_mode(50e6, 10e6, 10e6,
-///     std::f64::consts::FRAC_PI_6, 150e6);
+/// use std::f64::consts::FRAC_PI_6;
+/// let mode = classify_failure_mode(50e6, 10e6, 10e6, FRAC_PI_6, 150e6);
 /// assert_eq!(mode, FailureMode::Stable);
+/// // Unconfined: brittle, even though the load also exceeds σ_y
+/// let mode = classify_failure_mode(0.0, 200e6, 10e6, FRAC_PI_6, 150e6);
+/// assert_eq!(mode, FailureMode::Brittle);
+/// // Deep: MC strength (1.03 GPa) exceeds σ_y, so the rock flows
+/// let mode = classify_failure_mode(500e6, 200e6, 10e6, FRAC_PI_6, 150e6);
+/// assert_eq!(mode, FailureMode::Ductile);
 /// ```
 #[must_use]
 pub fn classify_failure_mode(
@@ -416,30 +504,38 @@ pub fn classify_failure_mode(
     friction_angle_rad: f64,
     yield_strength: f64,
 ) -> FailureMode {
-    let mc_strength = mohr_coulomb_strength(cohesion, friction_angle_rad, confining_pressure);
-    let is_brittle_failure = differential_stress / 2.0 > mc_strength;
-    let is_ductile_failure = differential_stress > yield_strength;
-
-    if is_ductile_failure {
-        FailureMode::Ductile
-    } else if is_brittle_failure {
+    let brittle_limit =
+        mohr_coulomb_differential_strength(confining_pressure, cohesion, friction_angle_rad);
+    // `f64::min` would drop a NaN limit, so check for it explicitly.
+    if brittle_limit.is_nan()
+        || yield_strength.is_nan()
+        || differential_stress.is_nan()
+        || differential_stress < brittle_limit.min(yield_strength)
+    {
+        FailureMode::Stable
+    } else if brittle_limit <= yield_strength {
         FailureMode::Brittle
     } else {
-        FailureMode::Stable
+        FailureMode::Ductile
     }
 }
 
 /// Estimate the brittle-ductile transition depth for a given rock type.
 ///
-/// Finds the depth at which the Mohr-Coulomb strength (increasing with
-/// confining pressure) exceeds the von Mises yield strength.
+/// The depth at which the Mohr-Coulomb differential strength, with
+/// lithostatic confinement σ3 = ρ·g·z, reaches the yield strength σ_y:
+///
+/// 2(c·cosφ + ρgz·sinφ)/(1 − sinφ) = σ_y
+/// ⇒ z = (σ_y(1 − sinφ)/2 − c·cosφ) / (ρ·g·sinφ)
 ///
 /// - `material`: rock material properties
 /// - `cohesion`: Mohr-Coulomb c in Pa
 /// - `friction_angle_rad`: Mohr-Coulomb φ in radians
 /// - `gravity`: m/s² (9.81)
 ///
-/// Returns depth in metres.
+/// Returns depth in metres: 0 when the rock is ductile from the surface,
+/// `f64::INFINITY` when its brittle strength never reaches σ_y (φ ≤ 0 or
+/// g ≤ 0 with 2c < σ_y), NaN for NaN input.
 ///
 /// # Examples
 ///
@@ -447,7 +543,7 @@ pub fn classify_failure_mode(
 /// # use khanij::*;
 /// let depth = brittle_ductile_transition_depth(
 ///     &granite_material(), 10e6, std::f64::consts::FRAC_PI_6, 9.81);
-/// assert!(depth > 1000.0 && depth < 10_000.0);
+/// assert!((depth - 2178.0).abs() < 5.0);
 /// ```
 #[must_use]
 pub fn brittle_ductile_transition_depth(
@@ -456,13 +552,17 @@ pub fn brittle_ductile_transition_depth(
     friction_angle_rad: f64,
     gravity: f64,
 ) -> f64 {
-    // At the transition, Mohr-Coulomb strength = yield strength / 2
-    // c + ρ·g·z · tan(φ) = σ_y / 2
-    // z = (σ_y/2 - c) / (ρ·g·tan(φ))
-    let numerator = material.yield_strength / 2.0 - cohesion;
-    let denominator = material.density * gravity * friction_angle_rad.tan();
-    if denominator <= 0.0 || numerator <= 0.0 {
-        return 0.0;
+    let (sin_phi, cos_phi) = friction_angle_rad.sin_cos();
+    let numerator = material.yield_strength * (1.0 - sin_phi) / 2.0 - cohesion * cos_phi;
+    let denominator = material.density * gravity * sin_phi;
+    if numerator.is_nan() || denominator.is_nan() {
+        return f64::NAN;
+    }
+    if numerator <= 0.0 {
+        return 0.0; // yields before it can fracture, even at the surface
+    }
+    if denominator <= 0.0 {
+        return f64::INFINITY; // brittle strength never grows to σ_y
     }
     numerator / denominator
 }
@@ -504,6 +604,10 @@ pub fn infinite_slope_safety_factor(
     let cos_a = slope_angle_rad.cos();
     let driving = unit_weight * depth_m * sin_a * cos_a;
     if driving <= 0.0 {
+        // A cohesionless slope's FoS is tanφ/tanα at any depth
+        if cohesion == 0.0 && sin_a * cos_a > 0.0 {
+            return friction_angle_rad.tan() / slope_angle_rad.tan();
+        }
         return f64::INFINITY;
     }
     let resisting = cohesion + unit_weight * depth_m * cos_a.powi(2) * friction_angle_rad.tan();
@@ -511,7 +615,7 @@ pub fn infinite_slope_safety_factor(
 }
 
 // ---------------------------------------------------------------------------
-// Seismic velocity-depth profile (requires thermodynamics + mechanics)
+// Seismic velocity-depth profile (requires mechanics)
 // ---------------------------------------------------------------------------
 
 /// Seismic P-wave velocity at depth, accounting for temperature effects.
@@ -519,7 +623,9 @@ pub fn infinite_slope_safety_factor(
 /// Velocity decreases with temperature as elastic moduli soften:
 /// Vp(T) = Vp_0 × (1 - α·(T - T_ref))
 ///
-/// where α ≈ 0.0004 per °C (typical for crustal rocks).
+/// where α = 6.5 × 10⁻⁵ per °C: dVp/dT ≈ −0.39 m/s per °C for crustal rocks
+/// (Christensen & Mooney 1995) relative to Vp ≈ 6 km/s. The correction is
+/// floored at 50 % of Vp_0; NaN temperature gives NaN.
 ///
 /// - `material`: rock material properties
 /// - `temperature_c`: temperature at depth in °C
@@ -543,12 +649,14 @@ pub fn p_wave_at_temperature(
     reference_temp_c: f64,
 ) -> f64 {
     let vp0 = p_wave_velocity(material);
-    let alpha = 0.0004; // velocity reduction coefficient per °C
-    let correction = 1.0 - alpha * (temperature_c - reference_temp_c);
-    vp0 * correction.max(0.5) // never reduce below 50% of reference
+    let correction = 1.0 - VP_TEMPERATURE_COEFF * (temperature_c - reference_temp_c);
+    vp0 * nan_aware_floor(correction, 0.5) // never reduce below 50% of reference
 }
 
 /// Seismic S-wave velocity at depth with temperature correction.
+///
+/// Vs(T) = Vs_0 × (1 − α·(T − T_ref)) with α = 8 × 10⁻⁵ per °C
+/// (dVs/dT ≈ −0.2 to −0.4 m/s per °C; Christensen 1979), floored at 50 %.
 ///
 /// # Examples
 ///
@@ -566,20 +674,40 @@ pub fn s_wave_at_temperature(
     reference_temp_c: f64,
 ) -> f64 {
     let vs0 = s_wave_velocity(material);
-    let alpha = 0.0005; // shear modulus more sensitive to temperature
-    let correction = 1.0 - alpha * (temperature_c - reference_temp_c);
-    vs0 * correction.max(0.5)
+    let correction = 1.0 - VS_TEMPERATURE_COEFF * (temperature_c - reference_temp_c);
+    vs0 * nan_aware_floor(correction, 0.5)
+}
+
+/// Relative P-wave velocity change per °C (Christensen & Mooney 1995).
+const VP_TEMPERATURE_COEFF: f64 = 6.5e-5;
+
+/// Relative S-wave velocity change per °C (Christensen 1979).
+const VS_TEMPERATURE_COEFF: f64 = 8.0e-5;
+
+/// Upper limit on `steps` in [`velocity_depth_profile`].
+pub const MAX_PROFILE_STEPS: usize = 100_000;
+
+/// `x.max(floor)`, but NaN stays NaN.
+#[inline]
+fn nan_aware_floor(x: f64, floor: f64) -> f64 {
+    if x.is_nan() { x } else { x.max(floor) }
 }
 
 /// Build a velocity-depth profile.
+///
+/// Includes only the temperature effect. Real crustal velocities increase
+/// with depth in the upper ~10 km as pressure closes cracks, which this
+/// profile does not model, so it is not a substitute for a crustal velocity
+/// model.
 ///
 /// - `material`: rock material properties
 /// - `surface_temp_c`: surface temperature in °C
 /// - `gradient_c_per_km`: geothermal gradient (typical: 25°C/km)
 /// - `max_depth_km`: maximum depth in km
-/// - `steps`: number of depth points
+/// - `steps`: number of depth intervals (capped at [`MAX_PROFILE_STEPS`])
 ///
-/// Returns `Vec<(depth_km, Vp_m_s, Vs_m_s)>`.
+/// Returns `steps + 1` points `(depth_km, Vp_m_s, Vs_m_s)` from the surface
+/// to `max_depth_km`; `steps = 0` gives the surface point only.
 ///
 /// # Examples
 ///
@@ -596,7 +724,12 @@ pub fn velocity_depth_profile(
     max_depth_km: f64,
     steps: usize,
 ) -> Vec<(f64, f64, f64)> {
-    let step_size = max_depth_km / steps as f64;
+    let steps = steps.min(MAX_PROFILE_STEPS);
+    let step_size = if steps == 0 {
+        0.0
+    } else {
+        max_depth_km / steps as f64
+    };
     (0..=steps)
         .map(|i| {
             let depth = step_size * i as f64;
@@ -634,7 +767,8 @@ pub fn weathered_material(material: &Material, weathering_fraction: f64) -> Mate
     Material {
         name: format!("{} (weathered {:.0}%)", material.name, w * 100.0).into(),
         youngs_modulus: material.youngs_modulus * (1.0 - 0.9 * w), // up to 90% reduction
-        poisson_ratio: material.poisson_ratio * (1.0 + 0.3 * w),   // slight increase
+        // slight increase, kept below 0.49 so the bulk modulus stays positive
+        poisson_ratio: (material.poisson_ratio * (1.0 + 0.3 * w)).min(0.49),
         yield_strength: material.yield_strength * (1.0 - 0.95 * w), // nearly total loss
         ultimate_tensile_strength: material.ultimate_tensile_strength * (1.0 - 0.95 * w),
         density: material.density * (1.0 - 0.15 * w), // slight decrease
@@ -670,14 +804,19 @@ pub fn time_to_weathering_failure(
     gravity: f64,
     weathering_rate: f64,
 ) -> Option<f64> {
-    if weathering_rate <= 0.0 {
+    if weathering_rate.is_nan() || weathering_rate <= 0.0 {
         return None;
+    }
+    if material.yield_strength.is_nan() || material.yield_strength <= 0.0 {
+        return Some(0.0); // no strength to lose
     }
     let stress = material.density * gravity * depth_m;
     // Find w where yield_strength * (1 - 0.95w) = stress
     // w = (1 - stress/yield_strength) / 0.95
     let w_fail = (1.0 - stress / material.yield_strength) / 0.95;
-    if w_fail <= 0.0 {
+    if w_fail.is_nan() {
+        None
+    } else if w_fail <= 0.0 {
         Some(0.0) // already failed
     } else if w_fail >= 1.0 {
         None // never fails
@@ -981,5 +1120,169 @@ mod tests {
             time.is_none(),
             "Very shallow rock should never fail under own weight"
         );
+    }
+
+    // --- 1.1.1 audit regressions ---
+
+    #[test]
+    fn mohr_coulomb_uses_dravya_tension_positive_convention() {
+        // 1.1.0 read compression as negative normal stress: this confined,
+        // low-shear state "failed" with FoS −5.16.
+        let confined = StressTensor::new(-120e6, -100e6, -100e6, 0.0, 0.0, 0.0);
+        assert!(!mohr_coulomb_failure(&confined, 10e6, FRAC_PI_6));
+        let fos = mohr_coulomb_safety_factor(&confined, 10e6, FRAC_PI_6);
+        assert!((fos - (10e6 * 0.75_f64.sqrt() + 110e6 * 0.5) / 10e6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn mohr_coulomb_tangent_criterion() {
+        // σ = (120, 120, 20) MPa compression: τ_max = 50, σm = 70,
+        // strength = 8.66 + 35 = 43.66 → FoS 0.873 (1.1.0 said 1.201, stable)
+        let s = StressTensor::new(-120e6, -120e6, -20e6, 0.0, 0.0, 0.0);
+        let fos = mohr_coulomb_safety_factor(&s, 10e6, FRAC_PI_6);
+        assert!((fos - 0.873).abs() < 1e-3, "{fos}");
+        assert!(mohr_coulomb_failure(&s, 10e6, FRAC_PI_6));
+        // Uniaxial compression at exactly the UCS is on the envelope
+        let ucs = 2.0 * 10e6 * FRAC_PI_6.cos() / (1.0 - FRAC_PI_6.sin());
+        let at_ucs = StressTensor::new(-ucs, 0.0, 0.0, 0.0, 0.0, 0.0);
+        assert!((mohr_coulomb_safety_factor(&at_ucs, 10e6, FRAC_PI_6) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn mohr_coulomb_failure_agrees_with_safety_factor() {
+        for (s, c, fails) in [
+            // hydrostatic tension past the apex: no strength left
+            (
+                StressTensor::new(50e6, 50e6, 50e6, 0.0, 0.0, 0.0),
+                10e6,
+                true,
+            ),
+            (
+                StressTensor::new(50.001e6, 50e6, 50e6, 0.0, 0.0, 0.0),
+                10e6,
+                true,
+            ),
+            // unloaded, cohesionless: on the envelope, not failed
+            (StressTensor::new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0), 0.0, false),
+            (
+                StressTensor::new(-120e6, -100e6, -100e6, 0.0, 0.0, 0.0),
+                10e6,
+                false,
+            ),
+            (
+                StressTensor::new(-100e6, 0.0, 0.0, 0.0, 0.0, 0.0),
+                10e6,
+                true,
+            ),
+        ] {
+            let fos = mohr_coulomb_safety_factor(&s, c, FRAC_PI_6);
+            assert_eq!(mohr_coulomb_failure(&s, c, FRAC_PI_6), fails, "{s:?}");
+            assert_eq!(fos < 1.0, fails, "{s:?}: FoS {fos}");
+            assert!(fos >= 0.0);
+        }
+    }
+
+    #[test]
+    fn failure_mode_thresholds() {
+        // Δσ_f at σ3 = 50 MPa is 134.6 MPa (1.1.0 used 77.7)
+        let df = mohr_coulomb_differential_strength(50e6, 10e6, FRAC_PI_6);
+        assert!((df - 134.64e6).abs() < 0.1e6, "{df}");
+        assert_eq!(
+            classify_failure_mode(50e6, 100e6, 10e6, FRAC_PI_6, 150e6),
+            FailureMode::Stable
+        );
+        assert_eq!(
+            classify_failure_mode(50e6, 140e6, 10e6, FRAC_PI_6, 150e6),
+            FailureMode::Brittle
+        );
+        assert_eq!(
+            classify_failure_mode(0.0, 200e6, 10e6, FRAC_PI_6, 150e6),
+            FailureMode::Brittle
+        );
+        assert_eq!(
+            classify_failure_mode(100e6, 160e6, 10e6, FRAC_PI_6, 150e6),
+            FailureMode::Ductile
+        );
+        assert_eq!(
+            classify_failure_mode(f64::NAN, 1e9, 10e6, FRAC_PI_6, 150e6),
+            FailureMode::Stable
+        );
+    }
+
+    #[test]
+    fn transition_depth_consistent_with_failure_mode() {
+        let mat = granite_material();
+        let z = brittle_ductile_transition_depth(&mat, 10e6, FRAC_PI_6, 9.81);
+        let sigma3 = |z: f64| mat.density * 9.81 * z;
+        let df = |z: f64| mohr_coulomb_differential_strength(sigma3(z), 10e6, FRAC_PI_6);
+        assert!((df(z) - mat.yield_strength).abs() < 1.0);
+        assert_eq!(
+            brittle_ductile_transition_depth(&mat, 10e6, 0.0, 9.81),
+            f64::INFINITY
+        );
+        assert_eq!(
+            brittle_ductile_transition_depth(&mat, 10e6, FRAC_PI_6, 0.0),
+            f64::INFINITY
+        );
+        assert_eq!(
+            brittle_ductile_transition_depth(&mat, 500e6, FRAC_PI_6, 9.81),
+            0.0
+        );
+    }
+
+    #[test]
+    fn velocity_temperature_coefficients() {
+        let mat = granite_material();
+        let vp0 = p_wave_velocity(&mat);
+        let vp = p_wave_at_temperature(&mat, 520.0, 20.0);
+        assert!((vp / vp0 - (1.0 - 500.0 * 6.5e-5)).abs() < 1e-12);
+        assert!(p_wave_at_temperature(&mat, f64::NAN, 20.0).is_nan());
+        assert!(s_wave_at_temperature(&mat, f64::NAN, 20.0).is_nan());
+    }
+
+    #[test]
+    fn profile_steps_guards() {
+        let mat = granite_material();
+        let p = velocity_depth_profile(&mat, 15.0, 25.0, 30.0, 0);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].0, 0.0);
+        let p = velocity_depth_profile(&mat, 15.0, 25.0, 30.0, usize::MAX);
+        assert_eq!(p.len(), MAX_PROFILE_STEPS + 1);
+    }
+
+    #[test]
+    fn weathered_poisson_stays_below_half() {
+        let mut soft = granite_material();
+        soft.poisson_ratio = 0.4;
+        let w = weathered_material(&soft, 1.0);
+        assert!(w.poisson_ratio < 0.5);
+        assert!(p_wave_velocity(&w).is_finite());
+    }
+
+    #[test]
+    fn weathering_failure_degenerate_inputs() {
+        let mut mat = granite_material();
+        assert!(time_to_weathering_failure(&mat, 100.0, 9.81, f64::NAN).is_none());
+        mat.yield_strength = 0.0;
+        assert_eq!(time_to_weathering_failure(&mat, 0.0, 9.81, 1e-6), Some(0.0));
+    }
+
+    #[test]
+    fn cohesionless_slope_at_zero_depth() {
+        let fos = infinite_slope_safety_factor(0.0, FRAC_PI_6, 20e3, 0.0, 0.4);
+        assert!((fos - FRAC_PI_6.tan() / 0.4_f64.tan()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn failure_mode_serde_roundtrip() {
+        for m in [
+            FailureMode::Brittle,
+            FailureMode::Ductile,
+            FailureMode::Stable,
+        ] {
+            let back: FailureMode =
+                serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+            assert_eq!(m, back);
+        }
     }
 }

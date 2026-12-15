@@ -25,7 +25,41 @@ Khanij does NOT own:
 | Examples | 4 |
 | CI/CD | Full pipeline |
 
+## 2b. Completed — 1.1.1 (P(-1) hardening)
+
+| Aspect | Detail |
+|--------|--------|
+| Toolchain | MSRV 1.100, edition 2024; kimiya 1.2, pravash 1.3, ushma 1.4, dravya 1.2.1, badal 1.1.1 |
+| Audit | Every module reviewed against its cited sources; ~80 findings, each fixed or recorded below |
+| Accuracy | USDA texture triangle, NRCS pH classes, Le Bas TAS polygons, ICS chart v2026/06, K-Ar branching ratio, IUGS Rb-87 λ, Cuffey & Paterson Glen A, Parsons & Sclater plate model, Jaeger intrusion cooling/aureole, Soulsby–Whitehouse θ_cr, Ferguson–Church settling, Palandri & Kharaka rates, general d-spacing |
+| Robustness | No panics in library code (grid, formula parser depth/overflow, capped allocations); NaN propagates instead of becoming extremes; validated types validate on deserialization |
+| Tests | 838 total — 503 unit, 28 integration, 307 doc-tests; each feature tested alone |
+| Benchmarks | 147 (criterion, `black_box`ed inputs) |
+
 ## 3. Engineering Backlog
+
+### P1 — Deferred from the 1.1.1 audit
+
+- [ ] Magma viscosity: replace the uncalibrated SiO₂–T index with Giordano, Russell & Dingwell (2008) (oxides + H₂O)
+- [ ] Precambrian eras and periods (Ediacaran etc.) in `timescale`; `Era::eon()` is Phanerozoic-only
+- [ ] Error-weighted York regression for isochrons (MSWD, age uncertainty)
+- [ ] `try_*` variants (or documented NaN classes) for the remaining enum classifiers (`classify_grain_size`, `classify_sorting`, `classify_ridge`, `classify_magma`, `classify_alteration`, `classify_facies`, `classify_ph`)
+- [ ] Crustal velocity profile with the pressure (crack-closure) effect; dynamic moduli for the rock presets
+- [ ] Hydrothermal alteration zoning with pH and fluid/rock ratio, not temperature alone
+- [ ] Full RUSLE (R, K, LS, C, P factors) alongside the relative `erosion_rate` index
+- [ ] Shields-based (depth-dependent) erosion threshold as an alternative to the Hjulström fit
+- [ ] `well_function`: O(1) series / continued-fraction evaluation (today ~2000 `exp` calls, accurate to 6e-13)
+- [ ] Rock cycle: transitions currently `None` (sedimentary + weathering, metamorphic + metamorphism, igneous + melting)
+- [ ] Ridge classes: cite boundaries; consider "superfast" naming
+- [ ] Trim dependency features (pravash `shallow` unused; ushma default features)
+
+### P1 — Breaking changes queued for 2.0
+
+- [ ] `#[non_exhaustive]` on `SoilFertility`, `AlterationZone`, `FailureMode`, `TransportRegime`
+- [ ] Private `GeologicGrid::nx`/`ny` with getters; `set` returning `Result`
+- [ ] Owned `TimeInterval::name` (`Cow<'static, str>`) and `WeatheringReaction` fields so both deserialize from any input
+- [ ] `CrystalVisualization::system` as `CrystalSystem` instead of a Debug string
+- [ ] Rename `ice_velocity_depth_integrated` (it is the surface velocity)
 
 ### P1 — Post-V0.1 Hardening
 
@@ -64,18 +98,22 @@ Khanij does NOT own:
 
 ## Cross-Crate Bridges
 
-- [ ] `bridge.rs` module — primitive-value conversions for cross-crate geology
-- [ ] **dravya bridge**: mineral hardness (Mohs) → material yield strength estimate; rock porosity → permeability
-- [ ] **ushma bridge**: depth (m), geothermal gradient (K/km) → subsurface temperature; mineral thermal conductivity → formation heat flow
-- [ ] **kimiya bridge**: mineral composition (element percentages) → chemical formula; ore grade → extraction yield
+- [x] `bridge.rs` module — primitive-value conversions for cross-crate geology (1.1.0)
+- [x] **dravya bridge**: Mohs → Vickers hardness; rock porosity → permeability (Kozeny–Carman); elastic moduli → P-wave velocity
+- [ ] **dravya bridge**: Mohs hardness → yield strength estimate
+- [x] **ushma bridge**: depth (m), geothermal gradient → subsurface temperature; thermal conductivity → heat flow
+- [x] **kimiya bridge**: element weight % → oxide weight % (SiO₂, Al₂O₃); ore grade → extraction yield
+- [ ] **kimiya bridge**: element percentages → chemical formula
 
 ## Soorat Integration
 
-- [ ] `integration/soorat.rs` module — feature-gated `soorat-compat`
-- [ ] **Geologic grid visualization**: `GeologicGrid` layer data (rock type, age, properties) for colored voxel/slice rendering
-- [ ] **Crystal structure**: unit cell vertices, lattice vectors, atom positions for 3D crystal rendering
-- [ ] **Stratigraphic column**: layer sequence with thickness, rock type, age for stacked-bar rendering
-- [ ] **Strike/dip markers**: orientation data at map positions for symbol rendering
+- [x] `integration/soorat.rs` module — feature-gated `soorat-compat` (1.1.0)
+- [x] **Geologic grid visualization**: rock type / age maps from `GeologicGrid`
+- [x] **Crystal structure**: lattice vectors from unit cell parameters
+- [ ] **Crystal structure**: atom positions (the field exists but is always empty)
+- [x] **Stratigraphic column**: layer sequence with thickness, rock type, age
+- [ ] **Stratigraphic column**: build directly from a `StratigraphicColumn` (needs layer ages)
+- [x] **Strike/dip markers**: orientation data at map positions
 
 ## 4. Consumer Crates
 

@@ -20,20 +20,25 @@ const G: f64 = 9.81;
 /// Seconds per year (365.25 days).
 const SECONDS_PER_YEAR: f64 = 365.25 * 24.0 * 3600.0;
 
-/// Reference Glen flow-law parameter A₀ at −10 °C (Pa⁻³ s⁻¹).
-///
-/// This is a widely-used reference value for temperate/cold-ice
-/// calculations with Glen exponent n = 3.
-const A_REF: f64 = 2.4e-24;
+/// Glen flow-law rate factor A* at the reference temperature T* = −10 °C
+/// (Pa⁻³ s⁻¹), Cuffey & Paterson (2010), eq. 3.35 and Table 3.4.
+const A_STAR: f64 = 3.5e-25;
 
-/// Reference temperature for `A_REF` (°C).
-const T_REF_C: f64 = -10.0;
+/// Reference temperature T* for `A_STAR` (K).
+const T_STAR_K: f64 = 263.15;
 
-/// Temperature doubling interval for A (°C).
-///
-/// A doubles for every 10 °C increase (empirical Arrhenius
-/// approximation).
-const DOUBLING_INTERVAL: f64 = 10.0;
+/// Creep activation energy below −10 °C (J/mol), Cuffey & Paterson (2010).
+const Q_COLD: f64 = 6.0e4;
+
+/// Creep activation energy above −10 °C (J/mol), Cuffey & Paterson (2010).
+const Q_WARM: f64 = 11.5e4;
+
+/// Gas constant (J/(mol·K)).
+const R_GAS: f64 = 8.314;
+
+/// Mantle relaxation wavelength used by [`isostatic_rebound_time`] (m):
+/// the ~3000 km scale of a continental ice sheet.
+const ICE_SHEET_WAVELENGTH_M: f64 = 3.0e6;
 
 // ---------------------------------------------------------------------------
 // GlacierType
@@ -67,20 +72,30 @@ pub enum GlacierType {
 // Glen's flow law
 // ---------------------------------------------------------------------------
 
-/// Temperature-dependent flow-law parameter *A* (Pa⁻ⁿ s⁻¹).
+/// Temperature-dependent flow-law rate factor *A* (Pa⁻³ s⁻¹, n = 3).
 ///
-/// Uses an Arrhenius-style doubling rule:
-/// A(T) = A₀ × 2^((T − T_ref) / ΔT_doubling)
+/// Cuffey & Paterson (2010) eq. 3.35:
+/// A = A* · exp(−Q/R · (1/T − 1/T*)), A* = 3.5 × 10⁻²⁵ Pa⁻³ s⁻¹ at
+/// T* = −10 °C, Q = 60 kJ/mol below −10 °C and 115 kJ/mol above (grain-
+/// boundary processes near the melting point). Temperatures above 0 °C are
+/// held at the melting point: A(0 °C) = 2.4 × 10⁻²⁴.
 #[must_use]
 fn flow_parameter_a(temperature_c: f64) -> f64 {
-    let exponent = (temperature_c - T_REF_C) / DOUBLING_INTERVAL;
-    A_REF * f64::exp2(exponent)
+    if temperature_c.is_nan() {
+        return f64::NAN; // `min(0.0)` below would turn it into 0 °C
+    }
+    let t_k = temperature_c.min(0.0) + 273.15;
+    let q = if t_k < T_STAR_K { Q_COLD } else { Q_WARM };
+    A_STAR * (-q / R_GAS * (1.0 / t_k - 1.0 / T_STAR_K)).exp()
 }
 
 /// Glen's flow law — compute the strain rate for a given deviatoric
 /// stress, temperature, and flow-law exponent.
 ///
 /// ε̇ = A(T) × τⁿ
+///
+/// A(T) follows Cuffey & Paterson (2010) and is calibrated for n = 3 (its
+/// units are Pa⁻³ s⁻¹); other exponents need their own rate factor.
 ///
 /// # Arguments
 ///
@@ -225,16 +240,49 @@ pub fn isostatic_depression(ice_thickness_m: f64) -> f64 {
 // Isostatic rebound time
 // ---------------------------------------------------------------------------
 
-/// Simplified isostatic rebound relaxation time.
+/// Viscous relaxation time of a surface load of wavelength λ on a mantle
+/// half-space (Turcotte & Schubert 2014, eq. 6.94):
 ///
-/// τ ≈ η / (ρ_mantle × g × 100)
-///
-/// where 100 m is a characteristic wavelength scaling factor.
+/// τ = 4π·η / (ρ_mantle · g · λ)
 ///
 /// # Arguments
 ///
-/// * `depression_m` — current depression (used only for context; the
-///   relaxation time depends on viscosity and mantle properties).
+/// * `viscosity_pa_s` — mantle viscosity η (Pa·s), typically ~10²¹.
+/// * `wavelength_m` — load wavelength λ (m).
+///
+/// # Returns
+///
+/// Relaxation (e-folding) time in years; NaN for non-positive wavelength.
+///
+/// # Examples
+///
+/// ```
+/// # use khanij::glaciology::isostatic_relaxation_time;
+/// // Fennoscandia: η = 10²¹ Pa·s, λ ≈ 3000 km → ~4 kyr
+/// let t = isostatic_relaxation_time(1e21, 3.0e6);
+/// assert!(t > 3_000.0 && t < 5_000.0);
+/// ```
+#[must_use]
+pub fn isostatic_relaxation_time(viscosity_pa_s: f64, wavelength_m: f64) -> f64 {
+    if wavelength_m.is_nan() || wavelength_m <= 0.0 {
+        return f64::NAN;
+    }
+    let tau_seconds = 4.0 * std::f64::consts::PI * viscosity_pa_s / (RHO_MANTLE * G * wavelength_m);
+    tau_seconds / SECONDS_PER_YEAR
+}
+
+/// Isostatic rebound relaxation time after deglaciation of a continental
+/// ice sheet.
+///
+/// [`isostatic_relaxation_time`] at an ice-sheet wavelength of 3000 km:
+/// τ = 4πη / (ρ_mantle · g · 3000 km), about 4.1 kyr for η = 10²¹ Pa·s,
+/// consistent with the ~4–5 kyr observed for Fennoscandia and Laurentia.
+/// (1.1.0 used η / (ρ g · 100 m), which gave 9.8 Myr.)
+///
+/// # Arguments
+///
+/// * `depression_m` — current depression (unused: the relaxation time of a
+///   linear viscous mantle does not depend on amplitude).
 /// * `viscosity_pa_s` — mantle viscosity η (Pa·s), typically ~10²¹.
 ///
 /// # Returns
@@ -246,22 +294,25 @@ pub fn isostatic_depression(ice_thickness_m: f64) -> f64 {
 /// ```
 /// # use khanij::*;
 /// let t = isostatic_rebound_time(100.0, 1e21);
-/// assert!(t > 0.0);
+/// assert!((t - 4_100.0).abs() < 100.0);
 /// ```
 #[must_use]
 pub fn isostatic_rebound_time(_depression_m: f64, viscosity_pa_s: f64) -> f64 {
-    let tau_seconds = viscosity_pa_s / (RHO_MANTLE * G * 100.0);
-    tau_seconds / SECONDS_PER_YEAR
+    isostatic_relaxation_time(viscosity_pa_s, ICE_SHEET_WAVELENGTH_M)
 }
 
 // ---------------------------------------------------------------------------
 // Depth-integrated ice velocity
 // ---------------------------------------------------------------------------
 
-/// Depth-integrated velocity from Glen's flow law (shallow-ice
-/// approximation).
+/// Surface velocity from internal deformation in the shallow-ice
+/// approximation (the result of integrating Glen's law over depth).
 ///
-/// v = (2 A / (n + 1)) × (ρ g sin α)ⁿ × H^(n+1)
+/// u_s = (2 A / (n + 1)) × (ρ g sin α)ⁿ × H^(n+1)
+///
+/// This is the velocity at the ice surface, excluding basal sliding. The
+/// depth-averaged velocity is (n + 1)/(n + 2) = 0.8 of it, and the ice flux
+/// per unit width is the depth average × H.
 ///
 /// Uses n = 3 and temperature-dependent A.
 ///
@@ -273,7 +324,7 @@ pub fn isostatic_rebound_time(_depression_m: f64, viscosity_pa_s: f64) -> f64 {
 ///
 /// # Returns
 ///
-/// Depth-integrated surface velocity in m/yr.
+/// Surface deformation velocity in m/yr.
 ///
 /// # Examples
 ///
@@ -325,11 +376,11 @@ mod tests {
 
     #[test]
     fn glen_flow_law_reference_value() {
-        // At T = -10 °C and n = 3, A should be exactly A_REF.
+        // At T = -10 °C and n = 3, A should be exactly A*.
         let rate = glen_flow_law(1.0, -10.0, 3.0);
         assert!(
-            (rate - A_REF).abs() < 1e-40,
-            "A(T_ref) × 1^3 should equal A_REF"
+            (rate / A_STAR - 1.0).abs() < 1e-12,
+            "A(T*) × 1^3 should equal A*"
         );
     }
 
@@ -444,5 +495,47 @@ mod tests {
         let json = serde_json::to_string(&gt).unwrap();
         let back: GlacierType = serde_json::from_str(&json).unwrap();
         assert_eq!(gt, back);
+    }
+
+    #[test]
+    fn rate_factor_matches_cuffey_paterson_table() {
+        // Cuffey & Paterson (2010) Table 3.4 (Pa⁻³ s⁻¹); 1.1.0 was 2–58× high.
+        for (t_c, a_ref) in [
+            (0.0, 2.4e-24),
+            (-2.0, 1.7e-24),
+            (-5.0, 9.3e-25),
+            (-10.0, 3.5e-25),
+            (-15.0, 2.1e-25),
+            (-20.0, 1.2e-25),
+            (-30.0, 3.7e-26),
+            (-40.0, 1.0e-26),
+            (-50.0, 2.6e-27),
+        ] {
+            let a = flow_parameter_a(t_c);
+            assert!(
+                (a / a_ref - 1.0).abs() < 0.05,
+                "{t_c} °C: {a:e} vs {a_ref:e}"
+            );
+        }
+        // Held at the melting point above 0 °C
+        assert_eq!(flow_parameter_a(5.0), flow_parameter_a(0.0));
+        assert!(flow_parameter_a(f64::NAN).is_nan());
+        assert!(ice_velocity_depth_integrated(0.05, 500.0, f64::NAN).is_nan());
+    }
+
+    #[test]
+    fn surface_velocity_with_cp_rate_factor() {
+        // 2A/(n+1)·(ρg sinα)³·H⁴ at −10 °C, α = 0.05, H = 500 m → ~31 m/yr
+        let v = ice_velocity_depth_integrated(0.05, 500.0, -10.0);
+        assert!((v - 31.4).abs() < 0.5, "{v}");
+    }
+
+    #[test]
+    fn rebound_time_order_of_kyr() {
+        let t = isostatic_rebound_time(300.0, 1e21);
+        assert!(t > 3_000.0 && t < 6_000.0, "{t}");
+        assert!(isostatic_relaxation_time(1e21, 0.0).is_nan());
+        // Shorter wavelengths relax more slowly
+        assert!(isostatic_relaxation_time(1e21, 1e6) > isostatic_relaxation_time(1e21, 3e6));
     }
 }

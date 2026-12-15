@@ -1,10 +1,15 @@
+[graph]
+# Check the optional chemistry (kimiya), fluids (pravash), mechanics (dravya),
+# thermodynamics (ushma), weather (badal) and logging (tracing-subscriber)
+# trees too.
+all-features = true
+
 [advisories]
 ignore = []
 
 [licenses]
 allow = [
     "Apache-2.0",
-    "GPL-3.0",
     "GPL-3.0-only",
     "MIT",
     "Unicode-3.0",

@@ -14,7 +14,7 @@ use std::f64::consts::PI;
 ///
 /// ```
 /// # use khanij::*;
-/// let st = SeaLevelCycle::classify_systems_tract(0.1);
+/// let st = SeaLevelCycle::classify_systems_tract(0.8);
 /// assert_eq!(st, SystemsTract::LowstandST);
 /// ```
 #[non_exhaustive]
@@ -108,31 +108,59 @@ impl SeaLevelCycle {
         self.amplitude_m * (2.0 * PI * time_years / self.period_years).sin()
     }
 
-    /// Classify the systems tract for a given phase (0.0 – 1.0) within the
-    /// cycle.
+    /// Classify the systems tract for a given phase within the cycle, using
+    /// the same phase convention as [`SeaLevelCycle::sea_level_at`]:
+    /// phase = time / period, sea level = A·sin(2π·phase). Phases outside
+    /// 0–1 wrap around.
     ///
-    /// | Phase range | Systems tract |
-    /// |-------------|---------------|
-    /// | 0.00 – 0.25 | Lowstand      |
-    /// | 0.25 – 0.50 | Transgressive |
-    /// | 0.50 – 0.75 | Highstand     |
-    /// | 0.75 – 1.00 | Falling stage |
+    /// | Phase range | Sea level | Systems tract |
+    /// |-------------|-----------|---------------|
+    /// | 0.25 – 0.75 | falling from highstand peak to lowstand trough | Falling stage |
+    /// | 0.75 – 0.875 | early, slow rise from the trough | Lowstand |
+    /// | 0.875 – 0.125 | fastest rise (rate > cos 45° ≈ 71 % of peak) | Transgressive |
+    /// | 0.125 – 0.25 | late, decelerating rise to the peak | Highstand |
+    ///
+    /// This idealises the Hunt & Tucker (1992) / Catuneanu (2006) tracts
+    /// for a sinusoidal eustatic curve and constant supply; real tract
+    /// boundaries depend on the rate of rise relative to sediment supply.
+    /// NaN gives an unspecified tract.
     ///
     /// # Examples
     ///
     /// ```
     /// # use khanij::*;
-    /// let st = SeaLevelCycle::classify_systems_tract(0.3);
+    /// let st = SeaLevelCycle::classify_systems_tract(0.0);
     /// assert_eq!(st, SystemsTract::TransgressiveST);
+    /// assert_eq!(SeaLevelCycle::classify_systems_tract(0.5), SystemsTract::FallingStageST);
+    /// assert_eq!(SeaLevelCycle::classify_systems_tract(1.2), SystemsTract::HighstandST);
     /// ```
     #[must_use]
     pub fn classify_systems_tract(phase: f64) -> SystemsTract {
-        match phase {
-            p if p < 0.25 => SystemsTract::LowstandST,
-            p if p < 0.50 => SystemsTract::TransgressiveST,
-            p if p < 0.75 => SystemsTract::HighstandST,
-            _ => SystemsTract::FallingStageST,
+        let p = phase.rem_euclid(1.0);
+        if (0.25..0.75).contains(&p) {
+            SystemsTract::FallingStageST
+        } else if (0.75..0.875).contains(&p) {
+            SystemsTract::LowstandST
+        } else if (0.125..0.25).contains(&p) {
+            SystemsTract::HighstandST
+        } else {
+            SystemsTract::TransgressiveST
         }
+    }
+
+    /// Systems tract being deposited at `time_years` in this cycle.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use khanij::*;
+    /// let cycle = SeaLevelCycle { amplitude_m: 50.0, period_years: 100_000.0 };
+    /// // Sea level is falling from the peak at 25 kyr to the trough at 75 kyr
+    /// assert_eq!(cycle.systems_tract_at(50_000.0), SystemsTract::FallingStageST);
+    /// ```
+    #[must_use]
+    pub fn systems_tract_at(&self, time_years: f64) -> SystemsTract {
+        Self::classify_systems_tract(time_years / self.period_years)
     }
 }
 
@@ -140,8 +168,8 @@ impl SeaLevelCycle {
 // Free functions
 // ---------------------------------------------------------------------------
 
-/// Total accommodation space (metres) from sea-level change and tectonic
-/// subsidence.
+/// Change in accommodation space (metres) from a sea-level change and
+/// tectonic subsidence over the same interval.
 ///
 /// `accommodation = sea_level_change + subsidence`
 ///
@@ -163,9 +191,8 @@ pub fn accommodation_space(sea_level_change_m: f64, subsidence_m: f64) -> f64 {
 /// - A/S < 1 → basin is overfilled (supply exceeds accommodation).
 /// - A/S = 1 → balanced fill.
 ///
-/// # Panics
-///
-/// Panics if `sediment_supply` is zero.
+/// Returns ±∞ when `sediment_supply` is zero (NaN if both are zero),
+/// following IEEE division.
 ///
 /// # Examples
 ///
@@ -176,7 +203,6 @@ pub fn accommodation_space(sea_level_change_m: f64, subsidence_m: f64) -> f64 {
 /// ```
 #[must_use]
 pub fn sediment_supply_ratio(accommodation: f64, sediment_supply: f64) -> f64 {
-    assert!(sediment_supply != 0.0, "sediment_supply must be non-zero");
     accommodation / sediment_supply
 }
 
@@ -194,6 +220,7 @@ pub fn sediment_supply_ratio(accommodation: f64, sediment_supply: f64) -> f64 {
 /// let adj = WalthersLaw::lateral_equivalent(DepositionalEnvironment::Shelf);
 /// assert!(adj.contains(&DepositionalEnvironment::DeepMarine));
 /// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WalthersLaw;
 
 impl WalthersLaw {
@@ -214,14 +241,15 @@ impl WalthersLaw {
     ) -> Vec<DepositionalEnvironment> {
         use DepositionalEnvironment::*;
         match environment {
-            Fluvial => vec![Fluvial, Deltaic, Eolian, Lacustrine],
-            Deltaic => vec![Fluvial, Deltaic, Shoreface, Lacustrine],
-            Shoreface => vec![Deltaic, Shoreface, Shelf],
-            Shelf => vec![Shoreface, Shelf, DeepMarine],
+            Fluvial => vec![Fluvial, Deltaic, Eolian, Lacustrine, Glacial],
+            Deltaic => vec![Fluvial, Deltaic, Shoreface, Shelf, Lacustrine],
+            Shoreface => vec![Deltaic, Shoreface, Shelf, Eolian],
+            Shelf => vec![Deltaic, Shoreface, Shelf, DeepMarine, Glacial],
             DeepMarine => vec![Shelf, DeepMarine],
-            Lacustrine => vec![Fluvial, Deltaic, Lacustrine],
-            Eolian => vec![Fluvial, Eolian],
-            Glacial => vec![Glacial, Fluvial, Lacustrine],
+            Lacustrine => vec![Fluvial, Deltaic, Lacustrine, Glacial],
+            Eolian => vec![Fluvial, Shoreface, Eolian],
+            // Proglacial outwash and lakes; glaciomarine shelves
+            Glacial => vec![Glacial, Fluvial, Lacustrine, Shelf],
         }
     }
 }
@@ -306,55 +334,47 @@ mod tests {
     // -- Systems tract classification --------------------------------------
 
     #[test]
-    fn classify_lowstand() {
-        assert_eq!(
-            SeaLevelCycle::classify_systems_tract(0.0),
-            SystemsTract::LowstandST
-        );
-        assert_eq!(
-            SeaLevelCycle::classify_systems_tract(0.1),
-            SystemsTract::LowstandST
-        );
-        assert_eq!(
-            SeaLevelCycle::classify_systems_tract(0.24),
-            SystemsTract::LowstandST
-        );
+    fn systems_tracts_follow_sea_level_curve() {
+        use SystemsTract::*;
+        for (phase, tract) in [
+            (0.0, TransgressiveST),
+            (0.1, TransgressiveST),
+            (0.124, TransgressiveST),
+            (0.125, HighstandST),
+            (0.24, HighstandST),
+            (0.25, FallingStageST),
+            (0.5, FallingStageST),
+            (0.74, FallingStageST),
+            (0.75, LowstandST),
+            (0.85, LowstandST),
+            (0.875, TransgressiveST),
+            (0.99, TransgressiveST),
+            // wraps
+            (1.3, FallingStageST),
+            (-0.1, TransgressiveST),
+            (-0.2, LowstandST),
+        ] {
+            assert_eq!(
+                SeaLevelCycle::classify_systems_tract(phase),
+                tract,
+                "phase {phase}"
+            );
+        }
     }
 
     #[test]
-    fn classify_transgressive() {
-        assert_eq!(
-            SeaLevelCycle::classify_systems_tract(0.25),
-            SystemsTract::TransgressiveST
-        );
-        assert_eq!(
-            SeaLevelCycle::classify_systems_tract(0.49),
-            SystemsTract::TransgressiveST
-        );
-    }
-
-    #[test]
-    fn classify_highstand() {
-        assert_eq!(
-            SeaLevelCycle::classify_systems_tract(0.50),
-            SystemsTract::HighstandST
-        );
-        assert_eq!(
-            SeaLevelCycle::classify_systems_tract(0.74),
-            SystemsTract::HighstandST
-        );
-    }
-
-    #[test]
-    fn classify_falling_stage() {
-        assert_eq!(
-            SeaLevelCycle::classify_systems_tract(0.75),
-            SystemsTract::FallingStageST
-        );
-        assert_eq!(
-            SeaLevelCycle::classify_systems_tract(0.99),
-            SystemsTract::FallingStageST
-        );
+    fn falling_stage_exactly_when_sea_level_falls() {
+        let cycle = SeaLevelCycle {
+            amplitude_m: 40.0,
+            period_years: 100_000.0,
+        };
+        let mut t = 500.0;
+        while t < 200_000.0 {
+            let falling = cycle.sea_level_at(t + 1.0) < cycle.sea_level_at(t);
+            let fsst = cycle.systems_tract_at(t) == SystemsTract::FallingStageST;
+            assert_eq!(falling, fsst, "t = {t}");
+            t += 1000.0;
+        }
     }
 
     // -- Accommodation space -----------------------------------------------
@@ -386,9 +406,10 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "sediment_supply must be non-zero")]
-    fn as_ratio_zero_supply_panics() {
-        let _ = sediment_supply_ratio(10.0, 0.0);
+    fn as_ratio_zero_supply_is_infinite_not_panic() {
+        assert_eq!(sediment_supply_ratio(10.0, 0.0), f64::INFINITY);
+        assert_eq!(sediment_supply_ratio(-10.0, 0.0), f64::NEG_INFINITY);
+        assert!(sediment_supply_ratio(0.0, 0.0).is_nan());
     }
 
     // -- Walther's Law -----------------------------------------------------
@@ -432,5 +453,48 @@ mod tests {
         assert!((back.depth_m - 123.4).abs() < 1e-10);
         assert!((back.age_ma - 65.5).abs() < 1e-10);
         assert!(back.flooding_surface);
+    }
+
+    #[test]
+    fn walther_adjacency_is_symmetric() {
+        use DepositionalEnvironment::*;
+        let all = [
+            Fluvial, Deltaic, Shoreface, Shelf, DeepMarine, Lacustrine, Eolian, Glacial,
+        ];
+        for a in &all {
+            let adj = WalthersLaw::lateral_equivalent(a.clone());
+            assert!(adj.contains(a), "{a:?} adjacent to itself");
+            for b in &adj {
+                assert!(
+                    WalthersLaw::lateral_equivalent(b.clone()).contains(a),
+                    "{a:?} lists {b:?} but not vice versa"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stratigraphy_serde_roundtrip() {
+        for t in [
+            SystemsTract::LowstandST,
+            SystemsTract::TransgressiveST,
+            SystemsTract::HighstandST,
+            SystemsTract::FallingStageST,
+        ] {
+            let back: SystemsTract =
+                serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+            assert_eq!(t, back);
+        }
+        for e in [
+            DepositionalEnvironment::Eolian,
+            DepositionalEnvironment::Glacial,
+        ] {
+            let back: DepositionalEnvironment =
+                serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+            assert_eq!(e, back);
+        }
+        let back: WalthersLaw =
+            serde_json::from_str(&serde_json::to_string(&WalthersLaw).unwrap()).unwrap();
+        assert_eq!(back, WalthersLaw);
     }
 }

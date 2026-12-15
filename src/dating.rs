@@ -32,7 +32,9 @@ pub fn parent_remaining(decay_constant: f64, time_years: f64) -> f64 {
 /// - `decay_constant`: λ in yr⁻¹
 /// - `daughter_parent_ratio`: D*/P (radiogenic daughter / remaining parent)
 ///
-/// Returns age in years.
+/// Returns age in years, or `None` for a non-positive or non-finite λ or a
+/// negative or non-finite ratio. For a branched decay such as ⁴⁰K → ⁴⁰Ar
+/// use [`IsotopeSystem::age`], which applies the branching fraction.
 ///
 /// # Examples
 ///
@@ -44,7 +46,9 @@ pub fn parent_remaining(decay_constant: f64, time_years: f64) -> f64 {
 /// ```
 #[must_use]
 pub fn age_from_ratio(decay_constant: f64, daughter_parent_ratio: f64) -> Option<f64> {
-    if decay_constant <= 0.0 || daughter_parent_ratio < 0.0 {
+    if !(decay_constant > 0.0 && decay_constant.is_finite())
+        || !(daughter_parent_ratio >= 0.0 && daughter_parent_ratio.is_finite())
+    {
         return None;
     }
     Some((1.0 + daughter_parent_ratio).ln() / decay_constant)
@@ -83,6 +87,17 @@ pub fn decay_constant(half_life_years: f64) -> f64 {
 // Isotope systems
 // ---------------------------------------------------------------------------
 
+/// Total ⁴⁰K decay constant (yr⁻¹), Steiger & Jäger (1977).
+pub const K40_LAMBDA_TOTAL: f64 = 5.543e-10;
+
+/// Partial ⁴⁰K decay constant for electron capture to ⁴⁰Ar (yr⁻¹, λₑ + λₑ′),
+/// Steiger & Jäger (1977).
+pub const K40_LAMBDA_EC_AR: f64 = 0.581e-10;
+
+/// Libby mean life of ¹⁴C (years), 5568 yr / ln 2, used for conventional
+/// radiocarbon ages (Stuiver & Polach 1977).
+pub const C14_LIBBY_MEAN_LIFE: f64 = 8033.0;
+
 /// Common radiometric dating isotope system.
 ///
 /// # Examples
@@ -100,9 +115,11 @@ pub enum IsotopeSystem {
     U238Pb206,
     /// ²³⁵U → ²⁰⁷Pb (t½ = 0.7038 Ga)
     U235Pb207,
-    /// ⁴⁰K → ⁴⁰Ar (t½ = 1.248 Ga)
+    /// ⁴⁰K → ⁴⁰Ar (total λ = 5.543 × 10⁻¹⁰ yr⁻¹, t½ = 1.2505 Ga, of which
+    /// 10.48 % is electron capture to ⁴⁰Ar; Steiger & Jäger 1977)
     K40Ar40,
-    /// ⁸⁷Rb → ⁸⁷Sr (t½ = 49.23 Ga)
+    /// ⁸⁷Rb → ⁸⁷Sr (λ = 1.3972 × 10⁻¹¹ yr⁻¹, t½ = 49.61 Ga; Villa et al. 2015,
+    /// IUPAC-IUGS)
     Rb87Sr87,
     /// ¹⁴C → ¹⁴N (t½ = 5730 yr)
     C14,
@@ -127,8 +144,8 @@ impl IsotopeSystem {
         match self {
             Self::U238Pb206 => 1.55125e-10,
             Self::U235Pb207 => 9.8485e-10,
-            Self::K40Ar40 => 5.554e-10,
-            Self::Rb87Sr87 => 1.42e-11,
+            Self::K40Ar40 => K40_LAMBDA_TOTAL,
+            Self::Rb87Sr87 => 1.3972e-11,
             Self::C14 => 1.2097e-4,
             Self::Sm147Nd143 => 6.54e-12,
             Self::Lu176Hf176 => 1.867e-11,
@@ -172,7 +189,32 @@ impl IsotopeSystem {
         }
     }
 
-    /// Calculate age from daughter/parent ratio.
+    /// Fraction of parent decays that produce the measured daughter: λ_d/λ.
+    ///
+    /// 1 for single-branch systems; for ⁴⁰K → ⁴⁰Ar it is λₑ/λ = 0.581/5.543
+    /// = 0.1048, since 89.5 % of ⁴⁰K decays to ⁴⁰Ca instead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use khanij::*;
+    /// assert!((IsotopeSystem::K40Ar40.branching_fraction() - 0.1048).abs() < 1e-4);
+    /// assert_eq!(IsotopeSystem::U238Pb206.branching_fraction(), 1.0);
+    /// ```
+    #[must_use]
+    #[inline]
+    pub fn branching_fraction(&self) -> f64 {
+        match self {
+            Self::K40Ar40 => K40_LAMBDA_EC_AR / K40_LAMBDA_TOTAL,
+            _ => 1.0,
+        }
+    }
+
+    /// Calculate age from the radiogenic daughter / remaining parent ratio.
+    ///
+    /// t = (1/λ)·ln(1 + (λ/λ_d)·D*/P), where λ_d/λ is
+    /// [`branching_fraction`](Self::branching_fraction); for K-Ar this is
+    /// the standard t = (1/λ)·ln(1 + (λ/λₑ)·⁴⁰Ar*/⁴⁰K).
     ///
     /// # Examples
     ///
@@ -181,10 +223,16 @@ impl IsotopeSystem {
     /// let sys = IsotopeSystem::Rb87Sr87;
     /// let age = sys.age(0.01).unwrap();
     /// assert!(age > 0.0);
+    /// // A 100 Ma sample has ⁴⁰Ar*/⁴⁰K = 0.005974
+    /// let t = IsotopeSystem::K40Ar40.age(0.005974).unwrap();
+    /// assert!((t / 1e6 - 100.0).abs() < 0.1);
     /// ```
     #[must_use]
     pub fn age(&self, daughter_parent_ratio: f64) -> Option<f64> {
-        age_from_ratio(self.decay_constant(), daughter_parent_ratio)
+        age_from_ratio(
+            self.decay_constant(),
+            daughter_parent_ratio / self.branching_fraction(),
+        )
     }
 }
 
@@ -192,13 +240,18 @@ impl IsotopeSystem {
 // Carbon-14 specific
 // ---------------------------------------------------------------------------
 
-/// Carbon-14 age from fraction of modern carbon remaining.
+/// Carbon-14 decay age from fraction of modern carbon remaining.
 ///
 /// t = -t½/ln(2) × ln(F)  where F = C14_sample / C14_modern
 ///
+/// Uses the physical (Cambridge) half-life, 5730 yr, so it is the elapsed
+/// decay time. It is neither a conventional radiocarbon age (which by
+/// convention uses the Libby half-life 5568 yr: see
+/// [`c14_conventional_age`]) nor a calibrated calendar age.
+///
 /// - `fraction_modern`: ratio of sample ¹⁴C to modern ¹⁴C (0.0-1.0)
 ///
-/// Returns age in years before present, or `None` if fraction is invalid.
+/// Returns age in years, or `None` if fraction is outside (0, 1] or NaN.
 ///
 /// # Examples
 ///
@@ -210,11 +263,34 @@ impl IsotopeSystem {
 /// ```
 #[must_use]
 pub fn c14_age(fraction_modern: f64) -> Option<f64> {
-    if fraction_modern <= 0.0 || fraction_modern > 1.0 {
+    if !(fraction_modern > 0.0 && fraction_modern <= 1.0) {
         return None;
     }
     let lambda = IsotopeSystem::C14.decay_constant();
     Some(-fraction_modern.ln() / lambda)
+}
+
+/// Conventional radiocarbon age (years BP) from fraction modern:
+/// t = −8033 · ln F (Stuiver & Polach 1977).
+///
+/// This is the quantity radiocarbon labs report; it uses the Libby half-life
+/// (5568 yr) by convention and must be calibrated (e.g. IntCal20) to give a
+/// calendar age.
+///
+/// # Examples
+///
+/// ```
+/// # use khanij::*;
+/// let age = c14_conventional_age(0.5).unwrap();
+/// assert!((age - 5568.0).abs() < 1.0);
+/// assert!(c14_conventional_age(1.2).is_none());
+/// ```
+#[must_use]
+pub fn c14_conventional_age(fraction_modern: f64) -> Option<f64> {
+    if !(fraction_modern > 0.0 && fraction_modern <= 1.0) {
+        return None;
+    }
+    Some(-C14_LIBBY_MEAN_LIFE * fraction_modern.ln())
 }
 
 /// Fraction of modern ¹⁴C remaining at a given age.
@@ -254,9 +330,16 @@ pub struct IsochronPoint {
 
 /// Compute an isochron age from a set of data points using linear regression.
 ///
-/// The slope of the isochron line = e^(λt) - 1, so t = ln(slope + 1) / λ.
+/// The slope of the isochron line = (λ_d/λ)·(e^(λt) − 1), so
+/// t = ln(1 + slope·λ/λ_d) / λ (λ_d/λ is the system's
+/// [`branching_fraction`](IsotopeSystem::branching_fraction), 1 except for
+/// K-Ar). The line is an ordinary least-squares fit with centred sums
+/// (geochronology labs use error-weighted York regression; this fit takes
+/// no uncertainties).
 ///
-/// Returns `(age_years, initial_ratio)` or `None` if insufficient data.
+/// Returns `(age_years, initial_ratio)`, or `None` with fewer than two
+/// points, any non-finite coordinate, x values that do not spread (a
+/// vertical line), or a negative slope.
 ///
 /// # Examples
 ///
@@ -273,28 +356,32 @@ pub struct IsochronPoint {
 /// ```
 #[must_use]
 pub fn isochron_age(system: IsotopeSystem, points: &[IsochronPoint]) -> Option<(f64, f64)> {
-    if points.len() < 2 {
+    if points.len() < 2 || points.iter().any(|p| !(p.x.is_finite() && p.y.is_finite())) {
         return None;
     }
     let n = points.len() as f64;
-    let sum_x: f64 = points.iter().map(|p| p.x).sum();
-    let sum_y: f64 = points.iter().map(|p| p.y).sum();
-    let sum_xy: f64 = points.iter().map(|p| p.x * p.y).sum();
-    let sum_x2: f64 = points.iter().map(|p| p.x * p.x).sum();
-
-    let denom = n * sum_x2 - sum_x * sum_x;
-    if denom.abs() < f64::EPSILON {
+    let mean_x = points.iter().map(|p| p.x).sum::<f64>() / n;
+    let mean_y = points.iter().map(|p| p.y).sum::<f64>() / n;
+    let (mut sxx, mut sxy, mut sum_x2) = (0.0, 0.0, 0.0);
+    for p in points {
+        let dx = p.x - mean_x;
+        sxx += dx * dx;
+        sxy += dx * (p.y - mean_y);
+        sum_x2 += p.x * p.x;
+    }
+    // Centred sums avoid the cancellation of n·Σx² − (Σx)²; the spread must
+    // be significant relative to the magnitude of x, not just above ε.
+    if sxx <= 1e-12 * sum_x2 || sxx == 0.0 {
         return None;
     }
 
-    let slope = (n * sum_xy - sum_x * sum_y) / denom;
-    let intercept = (sum_y - slope * sum_x) / n;
-
-    if slope < 0.0 {
+    let slope = sxy / sxx;
+    let intercept = mean_y - slope * mean_x;
+    if !(slope >= 0.0 && slope.is_finite()) {
         return None;
     }
 
-    let age = (1.0 + slope).ln() / system.decay_constant();
+    let age = (slope / system.branching_fraction()).ln_1p() / system.decay_constant();
     Some((age, intercept))
 }
 
@@ -317,21 +404,29 @@ pub fn isochron_age(system: IsotopeSystem, points: &[IsochronPoint]) -> Option<(
 /// ```
 #[must_use]
 pub fn closure_temperature(system: IsotopeSystem, mineral: &str) -> Option<f64> {
-    match (system, mineral.to_lowercase().as_str()) {
-        (IsotopeSystem::K40Ar40, "hornblende") => Some(530.0),
-        (IsotopeSystem::K40Ar40, "muscovite") => Some(350.0),
-        (IsotopeSystem::K40Ar40, "biotite") => Some(310.0),
-        (IsotopeSystem::K40Ar40, "feldspar") => Some(150.0),
-        (IsotopeSystem::U238Pb206, "zircon") => Some(900.0),
-        (IsotopeSystem::U238Pb206, "monazite") => Some(700.0),
-        (IsotopeSystem::U238Pb206, "titanite") => Some(600.0),
-        (IsotopeSystem::U238Pb206, "apatite") => Some(450.0),
-        (IsotopeSystem::U235Pb207, "zircon") => Some(900.0),
-        (IsotopeSystem::Rb87Sr87, "muscovite") => Some(500.0),
-        (IsotopeSystem::Rb87Sr87, "biotite") => Some(310.0),
-        (IsotopeSystem::Rb87Sr87, "feldspar") => Some(200.0),
-        (IsotopeSystem::Sm147Nd143, "garnet") => Some(700.0),
-        (IsotopeSystem::Lu176Hf176, "garnet") => Some(700.0),
+    use IsotopeSystem::{K40Ar40, Lu176Hf176, Rb87Sr87, Sm147Nd143, U235Pb207, U238Pb206};
+    let is = |names: &[&str]| names.iter().any(|n| mineral.eq_ignore_ascii_case(n));
+    const K_FELDSPAR: &[&str] = &[
+        "feldspar",
+        "k-feldspar",
+        "orthoclase",
+        "microcline",
+        "sanidine",
+    ];
+    match system {
+        K40Ar40 if is(&["hornblende"]) => Some(530.0),
+        K40Ar40 if is(&["muscovite"]) => Some(350.0),
+        K40Ar40 if is(&["biotite"]) => Some(310.0),
+        K40Ar40 if is(K_FELDSPAR) => Some(150.0),
+        // Both uranium chains share the host mineral's Pb diffusion.
+        U238Pb206 | U235Pb207 if is(&["zircon"]) => Some(900.0),
+        U238Pb206 | U235Pb207 if is(&["monazite"]) => Some(700.0),
+        U238Pb206 | U235Pb207 if is(&["titanite", "sphene"]) => Some(600.0),
+        U238Pb206 | U235Pb207 if is(&["apatite"]) => Some(450.0),
+        Rb87Sr87 if is(&["muscovite"]) => Some(500.0),
+        Rb87Sr87 if is(&["biotite"]) => Some(310.0),
+        Rb87Sr87 if is(K_FELDSPAR) => Some(200.0),
+        Sm147Nd143 | Lu176Hf176 if is(&["garnet"]) => Some(700.0),
         _ => None,
     }
 }
@@ -496,6 +591,141 @@ mod tests {
         ] {
             let (min, max) = sys.useful_range();
             assert!(max > min);
+        }
+    }
+
+    #[test]
+    fn k_ar_age_uses_branching_ratio() {
+        // ⁴⁰Ar*/⁴⁰K = (λe/λ)(e^(λt) − 1); 1.1.0 dropped λe/λ and returned
+        // ~10.7 Ma for a 100 Ma sample.
+        let sys = IsotopeSystem::K40Ar40;
+        for t_ma in [1.0, 100.0, 1000.0, 3000.0] {
+            let t = t_ma * 1e6;
+            let ratio = sys.branching_fraction() * (K40_LAMBDA_TOTAL * t).exp_m1();
+            let age = sys.age(ratio).unwrap();
+            assert!((age - t).abs() / t < 1e-9, "{t_ma} Ma -> {}", age / 1e6);
+        }
+    }
+
+    #[test]
+    fn k_ar_isochron_uses_branching_ratio() {
+        let t = 250e6;
+        let slope = IsotopeSystem::K40Ar40.branching_fraction() * (K40_LAMBDA_TOTAL * t).exp_m1();
+        let pts: Vec<_> = [0.0, 1000.0, 5000.0, 20000.0]
+            .iter()
+            .map(|&x| IsochronPoint {
+                x,
+                y: 295.5 + slope * x,
+            })
+            .collect();
+        let (age, init) = isochron_age(IsotopeSystem::K40Ar40, &pts).unwrap();
+        assert!((age - t).abs() / t < 1e-9);
+        assert!((init - 295.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn isochron_rejects_vertical_and_nan() {
+        // 1.1.0 returned 48.8 Ga for all-equal x.
+        let vertical: Vec<_> = [0.704, 0.705, 0.706]
+            .iter()
+            .map(|&y| IsochronPoint { x: 0.7, y })
+            .collect();
+        assert!(isochron_age(IsotopeSystem::Rb87Sr87, &vertical).is_none());
+        let big: Vec<_> = [0.704, 0.705]
+            .iter()
+            .map(|&y| IsochronPoint { x: 1000.1, y })
+            .collect();
+        assert!(isochron_age(IsotopeSystem::Rb87Sr87, &big).is_none());
+        let nan = [
+            IsochronPoint { x: 0.1, y: 0.705 },
+            IsochronPoint {
+                x: f64::NAN,
+                y: 0.71,
+            },
+        ];
+        assert!(isochron_age(IsotopeSystem::Rb87Sr87, &nan).is_none());
+    }
+
+    #[test]
+    fn isochron_recovers_known_rb_sr_age() {
+        let sys = IsotopeSystem::Rb87Sr87;
+        let t = 1.0e9;
+        let slope = (sys.decay_constant() * t).exp_m1();
+        let pts: Vec<_> = [0.1, 0.8, 2.5, 6.0]
+            .iter()
+            .map(|&x| IsochronPoint {
+                x,
+                y: 0.7035 + slope * x,
+            })
+            .collect();
+        let (age, init) = isochron_age(sys, &pts).unwrap();
+        assert!((age - t).abs() / t < 1e-9);
+        assert!((init - 0.7035).abs() < 1e-12);
+    }
+
+    #[test]
+    fn rb87_iugs_half_life() {
+        let t = IsotopeSystem::Rb87Sr87.half_life_years();
+        assert!((t / 1e9 - 49.61).abs() < 0.01, "{t}");
+    }
+
+    #[test]
+    fn conventional_vs_decay_c14_age() {
+        let f = 0.3;
+        let conv = c14_conventional_age(f).unwrap();
+        let decay = c14_age(f).unwrap();
+        // Libby/Cambridge = 5568/5730
+        assert!((conv / decay - 5568.0 / 5730.0).abs() < 2e-3);
+        assert!(c14_conventional_age(f64::NAN).is_none());
+        assert!(c14_age(f64::NAN).is_none());
+    }
+
+    #[test]
+    fn age_from_ratio_rejects_non_finite() {
+        assert!(age_from_ratio(1e-10, f64::NAN).is_none());
+        assert!(age_from_ratio(f64::NAN, 0.1).is_none());
+        assert!(age_from_ratio(1e-10, f64::INFINITY).is_none());
+    }
+
+    #[test]
+    fn closure_temperature_both_u_chains_and_aliases() {
+        assert_eq!(
+            closure_temperature(IsotopeSystem::U235Pb207, "Monazite"),
+            Some(700.0)
+        );
+        assert_eq!(
+            closure_temperature(IsotopeSystem::U238Pb206, "sphene"),
+            Some(600.0)
+        );
+        assert_eq!(
+            closure_temperature(IsotopeSystem::K40Ar40, "K-feldspar"),
+            Some(150.0)
+        );
+        assert_eq!(
+            closure_temperature(IsotopeSystem::K40Ar40, "SANIDINE"),
+            Some(150.0)
+        );
+        assert_eq!(
+            closure_temperature(IsotopeSystem::Rb87Sr87, "orthoclase"),
+            Some(200.0)
+        );
+        assert_eq!(closure_temperature(IsotopeSystem::C14, "zircon"), None);
+    }
+
+    #[test]
+    fn isotope_system_serde_roundtrip() {
+        for sys in [
+            IsotopeSystem::U238Pb206,
+            IsotopeSystem::U235Pb207,
+            IsotopeSystem::K40Ar40,
+            IsotopeSystem::Rb87Sr87,
+            IsotopeSystem::C14,
+            IsotopeSystem::Sm147Nd143,
+            IsotopeSystem::Lu176Hf176,
+        ] {
+            let back: IsotopeSystem =
+                serde_json::from_str(&serde_json::to_string(&sys).unwrap()).unwrap();
+            assert_eq!(sys, back);
         }
     }
 }

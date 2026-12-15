@@ -68,7 +68,7 @@ pub struct SedimentSink {
 /// let result = compute_budget(&sources, 1500.0, &sinks);
 /// assert!((result.total_production - 1000.0).abs() < 0.01);
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct BudgetResult {
     /// Total sediment produced (tonnes).
     pub total_production: f64,
@@ -100,7 +100,7 @@ pub const GRAIN_CLASSES: [&str; 5] = ["clay", "silt", "fine_sand", "coarse_sand"
 /// assert!(GRAIN_DIAMETERS[4] > GRAIN_DIAMETERS[0]);
 /// assert_eq!(GRAIN_DIAMETERS.len(), 5);
 /// ```
-pub const GRAIN_DIAMETERS: [f64; 5] = [0.000_005, 0.000_03, 0.000_2, 0.001, 0.01];
+pub const GRAIN_DIAMETERS: [f64; 5] = [0.000_001, 0.000_03, 0.000_2, 0.001, 0.01];
 
 /// Compute sediment production from weathering rate and area.
 ///
@@ -135,7 +135,8 @@ pub fn sediment_production(
 ///
 /// - `discharge_m3_s`: water discharge in m³/s
 /// - `slope`: channel slope (dimensionless, e.g., 0.01 = 1%)
-/// - `k`: transport coefficient (typical: 0.001-0.01)
+/// - `k`: transport coefficient in units that make `k·Q^a·S^b` a mass flux
+///   in kg/s (typical: 0.001-0.01)
 /// - `a`: discharge exponent (typical: 1.5)
 /// - `b`: slope exponent (typical: 1.0)
 ///
@@ -185,10 +186,13 @@ pub fn compute_budget(
     transport_cap: f64,
     sinks: &[SedimentSink],
 ) -> BudgetResult {
+    // Negative capacities count as zero; NaN propagates instead of being
+    // dropped by `f64::min` (which would treat it as unlimited).
+    let non_negative = |x: f64| if x.is_nan() { x } else { x.max(0.0) };
     let total_production: f64 = sources.iter().map(|s| s.production_rate).sum();
-    let transportable = total_production.min(transport_cap);
-    let total_sink_capacity: f64 = sinks.iter().map(|s| s.capacity).sum();
-    let total_deposition = transportable.min(total_sink_capacity);
+    let transportable = nan_aware_min(total_production, non_negative(transport_cap));
+    let total_sink_capacity: f64 = sinks.iter().map(|s| non_negative(s.capacity)).sum();
+    let total_deposition = nan_aware_min(transportable, total_sink_capacity);
     let total_export = transportable - total_deposition;
 
     BudgetResult {
@@ -199,11 +203,22 @@ pub fn compute_budget(
     }
 }
 
+/// `a.min(b)`, but NaN if either is NaN.
+#[inline]
+fn nan_aware_min(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.min(b)
+    }
+}
+
 /// Sediment delivery ratio: fraction of eroded sediment that reaches a sink.
 ///
 /// SDR decreases with catchment area (larger catchments store more sediment).
 ///
-/// SDR ≈ 0.42 · A^(-0.125) (Vanoni, 1975)
+/// SDR ≈ 0.4724 · A^(-0.125), A in km² (Vanoni 1975, ASCE Manual 54; the
+/// often-quoted 0.42 · A^(-0.125) takes A in square miles)
 ///
 /// - `catchment_area_km2`: catchment area in km²
 ///
@@ -222,7 +237,7 @@ pub fn sediment_delivery_ratio(catchment_area_km2: f64) -> f64 {
     if catchment_area_km2 <= 0.0 {
         return 1.0;
     }
-    (0.42 * catchment_area_km2.powf(-0.125)).clamp(0.0, 1.0)
+    (0.4724 * catchment_area_km2.powf(-0.125)).clamp(0.0, 1.0)
 }
 
 /// Denudation rate: average surface lowering in mm/year from sediment export.
@@ -344,5 +359,66 @@ mod tests {
     fn zero_export_zero_denudation() {
         let d = denudation_rate(0.0, 1e9, 2700.0);
         assert!(d.abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn sdr_km2_coefficient() {
+        // 0.42 · A_mi² ^ −0.125 expressed in km²: 0.42 · 2.59^0.125 = 0.473;
+        // ASCE Manual 54 tabulates the km² coefficient as 0.4724
+        let sdr = sediment_delivery_ratio(100.0);
+        let from_miles = 0.42 * (100.0_f64 / 2.589_988).powf(-0.125);
+        assert!((sdr - from_miles).abs() < 1e-3, "{sdr} vs {from_miles}");
+    }
+
+    #[test]
+    fn clay_representative_diameter_is_clay() {
+        // USDA clay < 2 µm, Wentworth clay < 3.9 µm
+        const { assert!(GRAIN_DIAMETERS[0] < 2e-6) };
+    }
+
+    #[test]
+    fn budget_rejects_negative_and_nan_capacity() {
+        let sources = vec![SedimentSource {
+            name: "s".into(),
+            production_rate: 1000.0,
+            grain_fractions: [0.2; 5],
+        }];
+        let sinks = vec![SedimentSink {
+            name: "k".into(),
+            capacity: -50.0,
+            accumulated: 0.0,
+        }];
+        let r = compute_budget(&sources, 500.0, &sinks);
+        assert_eq!(r.total_deposition, 0.0);
+        assert!((r.total_export - 500.0).abs() < 1e-9);
+        let r = compute_budget(&sources, -10.0, &sinks);
+        assert_eq!(r.total_deposition, 0.0);
+        assert_eq!(r.total_export, 0.0);
+        // 1.1.0 treated a NaN transport capacity as unlimited
+        let r = compute_budget(&sources, f64::NAN, &sinks);
+        assert!(r.total_deposition.is_nan());
+    }
+
+    #[test]
+    fn sediment_serde_roundtrip() {
+        let src = SedimentSource {
+            name: "Hillslope".into(),
+            production_rate: 12.5,
+            grain_fractions: [0.1, 0.2, 0.3, 0.3, 0.1],
+        };
+        let back: SedimentSource =
+            serde_json::from_str(&serde_json::to_string(&src).unwrap()).unwrap();
+        assert_eq!(back.grain_fractions, src.grain_fractions);
+        let sink = SedimentSink {
+            name: "Delta".into(),
+            capacity: 99.0,
+            accumulated: 3.0,
+        };
+        let back: SedimentSink =
+            serde_json::from_str(&serde_json::to_string(&sink).unwrap()).unwrap();
+        assert_eq!(back.capacity, sink.capacity);
+        let r = compute_budget(&[src], 5.0, &[sink]);
+        let back: BudgetResult = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(back, r);
     }
 }

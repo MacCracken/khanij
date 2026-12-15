@@ -15,7 +15,7 @@ Add khanij to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-khanij = "0.1"
+khanij = "1.1"
 ```
 
 ```rust
@@ -35,8 +35,10 @@ let next = rock_cycle_next(RockType::Igneous, GeologicalProcess::Weathering);
 assert_eq!(next, Some(RockType::Sedimentary));
 
 // Radiometric dating
-let age = c14_age(0.5); // 50% modern carbon remaining
-assert!((age - 5730.0).abs() < 1.0); // ~one half-life
+let age = c14_age(0.5).unwrap(); // 50% modern carbon remaining
+assert!((age - 5730.0).abs() < 1.0); // one half-life
+let k_ar = IsotopeSystem::K40Ar40.age(0.005974).unwrap(); // ⁴⁰Ar*/⁴⁰K
+assert!((k_ar / 1e6 - 100.0).abs() < 0.1); // 100 Ma, branching ratio applied
 
 // Geologic timescale
 assert_eq!(period_at_age(150.0), Some(Period::Jurassic));
@@ -53,11 +55,12 @@ Enable optional integrations with other AGNOS crates:
 | `fluids` | [pravash](https://crates.io/crates/pravash) | Groundwater flow, sediment transport, Hjulstrom curves, Shields parameter |
 | `mechanics` | [dravya](https://crates.io/crates/dravya) | Mohr-Coulomb failure, seismic velocities, slope stability |
 | `weather` | [badal](https://crates.io/crates/badal) | Climate-driven weathering and erosion |
+| `soorat-compat` | — | Visualization data for soorat (grid maps, unit cells, strat columns, strike/dip) |
 | `logging` | tracing-subscriber | Runtime logging via `KHANIJ_LOG` env filter |
 
 ```toml
 [dependencies]
-khanij = { version = "0.1", features = ["chemistry", "fluids"] }
+khanij = { version = "1.1", features = ["chemistry", "fluids"] }
 ```
 
 ## Modules
@@ -67,11 +70,11 @@ khanij = { version = "0.1", features = ["chemistry", "fluids"] }
 | `mineral` | Mineral properties, Mohs/Vickers/Knoop hardness |
 | `crystal` | Crystal system classification (7 systems) |
 | `crystallography` | Unit cells, Miller indices, Bragg diffraction |
-| `formula` | Chemical formula parser (Unicode, hydrates, solid solutions) |
+| `formula` | Chemical formula parser (Unicode, hydrates, solid solutions, element-validated) |
 | `rock` | Rock types, bulk density, porosity, rock cycle |
 | `soil` | USDA texture classification, horizons, fertility, hydraulic conductivity |
 | `texture` | Wentworth grain size, phi scale, sorting, igneous/metamorphic fabrics |
-| `geochemistry` | TAS classification, ASI, Mg#, Rayleigh fractionation |
+| `geochemistry` | TAS classification (Le Bas 1986 fields), Shand ASI/A-NK, Mg#, Rayleigh fractionation |
 | `volcanic` | VEI, magma viscosity, eruption columns, pyroclastic flows |
 | `weathering` | Physical/chemical weathering rates, erosion |
 | `sediment` | Sediment production, transport capacity, budgets |
@@ -80,18 +83,20 @@ khanij = { version = "0.1", features = ["chemistry", "fluids"] }
 | `glaciology` | Glen's flow law, mass balance, isostatic rebound |
 | `hydrothermal` | Alteration zones, metal solubility, ore grade estimation |
 | `ore` | Deposit classification, cutoff grade, NPV, tonnage-grade curves |
-| `timescale` | Geologic time (eons, eras, periods, epochs), age classification |
+| `timescale` | Geologic time (eons, eras, periods, epochs; ICS chart v2026/06), age classification |
 | `dating` | Radiometric dating (U-Pb, K-Ar, Rb-Sr, C-14, Sm-Nd, Lu-Hf), isochrons |
 | `grid` | 2D geologic grids, stratigraphic columns |
 | `stability` | Gibbs energy, phase stability, reaction spontaneity *(chemistry)* |
 | `geothermal` | Heat flux, metamorphic facies, intrusion cooling *(thermodynamics)* |
 | `hydrology` | Darcy flow, Theis/Cooper-Jacob, Shields parameter *(fluids)* |
 | `rock_mechanics` | Mohr-Coulomb, seismic velocities, slope stability *(mechanics)* |
+| `bridge` | Primitive-value conversions to/from dravya, ushma, kimiya quantities |
+| `integration::soorat` | Visualization data structures *(soorat-compat)* |
 
 ## Requirements
 
-- **Rust**: 1.89+ (edition 2024)
-- **MSRV**: 1.89
+- **Rust**: 1.100+ (edition 2024)
+- **MSRV**: 1.100
 
 ## License
 

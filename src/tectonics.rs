@@ -215,7 +215,10 @@ impl SubductionZone {
 
     /// Estimated slab dip from plate age (older plates dip steeper).
     ///
-    /// Empirical: dip ≈ 30° + 0.3 × age_Ma (capped at 80°).
+    /// Toy heuristic: dip ≈ 30° + 0.3 × age_Ma, capped at 80°. Observed slab
+    /// dips correlate only weakly with plate age (Lallemand et al. 2005), so
+    /// use this for illustration, not prediction. Negative ages give 30°;
+    /// NaN gives NaN.
     ///
     /// # Examples
     ///
@@ -226,7 +229,10 @@ impl SubductionZone {
     /// ```
     #[must_use]
     pub fn estimated_dip_from_age(plate_age_ma: f64) -> f64 {
-        (30.0 + 0.3 * plate_age_ma).min(80.0)
+        if plate_age_ma.is_nan() {
+            return f64::NAN; // `f64::min` would turn NaN into 80°
+        }
+        (30.0 + 0.3 * plate_age_ma.max(0.0)).min(80.0)
     }
 }
 
@@ -258,7 +264,12 @@ pub fn ocean_floor_age(distance_km: f64, half_rate_mm_yr: f64) -> f64 {
 
 /// Lithosphere thickness from plate age (cooling half-space model).
 ///
-/// h ≈ 10 × √(age_Ma) km (Parsons & Sclater, 1977)
+/// h ≈ 10 × √(age_Ma) km: the depth of the ~1100 °C isotherm (θ ≈ 0.8 of
+/// the mantle temperature) in a half-space with κ = 10⁻⁶ m²/s,
+/// h = 2·erfc⁻¹(1 − θ)·√(κt) ≈ 1.9·√(κt). Turcotte & Schubert's thermal
+/// lithosphere, the 0.9 isotherm 2.32·√(κt), is 13·√(age_Ma) km. Neither
+/// flattens with age; the Parsons & Sclater (1977) plate model limits the
+/// lithosphere to about 125 km.
 ///
 /// Returns thickness in km.
 ///
@@ -277,9 +288,13 @@ pub fn lithosphere_thickness(age_ma: f64) -> f64 {
     10.0 * age_ma.sqrt()
 }
 
-/// Ocean depth from plate age (cooling half-space model).
+/// Ocean depth from plate age (Parsons & Sclater, 1977).
 ///
-/// d ≈ 2500 + 350 × √(age_Ma) metres (Parsons & Sclater, 1977)
+/// d = 2500 + 350 × √(age_Ma) m up to 70 Ma (cooling half-space), and
+/// d = 6400 − 3200 × e^(−age_Ma / 62.8) m beyond, where the plate model
+/// flattens towards 6400 m (the half-space depth would keep growing:
+/// +250 m too deep at 100 Ma, +980 m at 180 Ma). The published fits differ
+/// by 78 m at 70 Ma.
 ///
 /// Returns depth in metres.
 ///
@@ -295,7 +310,11 @@ pub fn ocean_depth_m(age_ma: f64) -> f64 {
     if age_ma <= 0.0 {
         return 2500.0; // ridge crest depth
     }
-    2500.0 + 350.0 * age_ma.sqrt()
+    if age_ma <= 70.0 {
+        2500.0 + 350.0 * age_ma.sqrt()
+    } else {
+        6400.0 - 3200.0 * (-age_ma / 62.8).exp()
+    }
 }
 
 #[cfg(test)]
@@ -402,5 +421,40 @@ mod tests {
         let old = ocean_depth_m(100.0);
         assert!(old > ridge);
         assert!((ridge - 2500.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn ocean_depth_flattens_for_old_crust() {
+        // Parsons & Sclater (1977) plate-model branch beyond 70 Ma
+        let d100 = ocean_depth_m(100.0);
+        assert!((d100 - (6400.0 - 3200.0 * (-100.0_f64 / 62.8).exp())).abs() < 1e-9);
+        assert!(ocean_depth_m(180.0) < 6400.0);
+        assert!(ocean_depth_m(180.0) > ocean_depth_m(100.0));
+        // Half-space branch unchanged
+        assert!((ocean_depth_m(25.0) - 4250.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn dip_from_age_guards() {
+        assert!(SubductionZone::estimated_dip_from_age(f64::NAN).is_nan());
+        assert_eq!(SubductionZone::estimated_dip_from_age(-500.0), 30.0);
+        assert_eq!(SubductionZone::estimated_dip_from_age(1000.0), 80.0);
+    }
+
+    #[test]
+    fn tectonics_serde_roundtrip() {
+        for r in [RidgeType::UltraSlow, RidgeType::Fast, RidgeType::UltraFast] {
+            let back: RidgeType =
+                serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+            assert_eq!(r, back);
+        }
+        let sz = SubductionZone {
+            dip_deg: 45.0,
+            convergence_rate_mm_yr: 80.0,
+            plate_age_ma: 100.0,
+        };
+        let back: SubductionZone =
+            serde_json::from_str(&serde_json::to_string(&sz).unwrap()).unwrap();
+        assert_eq!(back.dip_deg, sz.dip_deg);
     }
 }

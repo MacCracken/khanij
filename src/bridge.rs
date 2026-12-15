@@ -13,17 +13,20 @@
 
 // ── Dravya bridges (material science) ──────────────────────────────────────
 
-/// Convert Mohs hardness (1–10) to approximate Vickers hardness (HV).
+/// Convert Mohs hardness (1–10) to approximate Vickers hardness (HV, kgf/mm²).
 ///
-/// Empirical power-law fit: HV ≈ 3 × Mohs^3.3 (good approximation across
-/// the Mohs range: talc ~30 HV, quartz ~1000 HV, diamond ~10000 HV).
+/// Same reference-mineral interpolation as
+/// [`MohsHardness::to_vickers`](crate::MohsHardness::to_vickers): talc 27 HV,
+/// quartz 1120 HV, corundum 2060 HV, diamond 10000 HV. Values in (0, 1) are
+/// treated as talc and values above 10 as diamond; zero or negative input
+/// returns 0 and NaN returns NaN.
 #[must_use]
 #[inline]
 pub fn mohs_to_vickers(mohs: f64) -> f64 {
     if mohs <= 0.0 {
         return 0.0;
     }
-    3.0 * mohs.clamp(1.0, 10.0).powf(3.3)
+    crate::mineral::mohs_to_vickers_interp(mohs)
 }
 
 /// Convert rock porosity (fraction 0–1) to estimated permeability (m²)
@@ -75,7 +78,8 @@ pub fn depth_to_temperature(
 /// Convert mineral thermal conductivity (W/(m·K)) and temperature gradient
 /// (°C/m) to heat flow (W/m²).
 ///
-/// q = -k × dT/dz (Fourier's law, positive upward for positive gradient).
+/// q = k × dT/dz with z positive downward: Fourier's law q_z = −k dT/dz
+/// gives an upward heat flow of k·dT/dz when temperature rises with depth.
 #[must_use]
 #[inline]
 pub fn conductivity_to_heat_flow(conductivity_w_per_m_k: f64, gradient_c_per_m: f64) -> f64 {
@@ -92,10 +96,10 @@ pub fn conductivity_to_heat_flow(conductivity_w_per_m_k: f64, gradient_c_per_m: 
 #[must_use]
 #[inline]
 pub fn element_to_oxide_pct(si_pct: f64, al_pct: f64) -> (f64, f64) {
-    // Si → SiO₂: multiply by (28.086 + 2×16) / 28.086 = 60.086/28.086 = 2.139
-    // Al → Al₂O₃: multiply by (2×26.982 + 3×16) / (2×26.982) = 101.964/53.964 = 1.889
-    let sio2 = si_pct * 2.139;
-    let al2o3 = al_pct * 1.889;
+    // Si → SiO₂: 60.084 / 28.085 = 2.1393
+    // Al → Al₂O₃: 101.961 / (2 × 26.982) = 1.8895
+    let sio2 = si_pct * 2.1393;
+    let al2o3 = al_pct * 1.8895;
     (sio2, al2o3)
 }
 
@@ -117,9 +121,20 @@ mod tests {
 
     #[test]
     fn mohs_to_vickers_quartz() {
-        // Quartz (Mohs 7) ≈ HV ~1000
+        // Quartz (Mohs 7) ≈ 1120 HV (1.1.0's 3·M^3.3 gave 1843)
         let hv = mohs_to_vickers(7.0);
-        assert!(hv > 500.0 && hv < 2000.0, "quartz HV: {hv}");
+        assert!((hv - 1120.0).abs() < 1e-9, "quartz HV: {hv}");
+    }
+
+    #[test]
+    fn mohs_to_vickers_matches_mineral() {
+        for m in [1.0, 2.5, 5.0, 7.3, 9.5, 10.0] {
+            let h = crate::MohsHardness::new(m).unwrap();
+            assert_eq!(mohs_to_vickers(m), h.to_vickers());
+        }
+        assert!((mohs_to_vickers(0.5) - 27.0).abs() < 1e-9);
+        assert!((mohs_to_vickers(12.0) - 10_000.0).abs() < 1e-9);
+        assert!(mohs_to_vickers(f64::NAN).is_nan());
     }
 
     #[test]
@@ -184,9 +199,19 @@ mod tests {
 
     #[test]
     fn element_to_oxide_silicon() {
-        let (sio2, _) = element_to_oxide_pct(46.7, 0.0);
-        // Earth's crust Si ≈ 46.7% → SiO₂ ≈ 99.9%
-        assert!((sio2 - 99.9).abs() < 1.0);
+        // Pure silica: 46.74 wt% Si → 100 wt% SiO₂
+        let (sio2, _) = element_to_oxide_pct(46.74, 0.0);
+        assert!((sio2 - 100.0).abs() < 0.1);
+        // Continental crust Si ≈ 28.2 wt% → SiO₂ ≈ 60.3 wt%
+        let (sio2, _) = element_to_oxide_pct(28.2, 0.0);
+        assert!((sio2 - 60.3).abs() < 0.2);
+    }
+
+    #[test]
+    fn element_to_oxide_corundum() {
+        // Corundum Al₂O₃: 52.93 wt% Al → 100 wt% Al₂O₃
+        let (_, al2o3) = element_to_oxide_pct(0.0, 52.93);
+        assert!((al2o3 - 100.0).abs() < 0.1);
     }
 
     #[test]

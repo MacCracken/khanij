@@ -1,7 +1,16 @@
 //! Hydrothermal ore formation model — combines geothermal cooling, fluid flow,
 //! and mineral stability to model where ore deposits form around intrusions.
 //!
-//! Requires the `thermodynamics`, `fluids`, and `chemistry` features.
+//! Always available (no feature flags): the inputs are plain temperatures,
+//! fluxes and porosities, which the `thermodynamics` and `fluids` modules can
+//! supply.
+//!
+//! Alteration zoning here is temperature-only. In porphyry systems zoning
+//! also depends on fluid pH and fluid/rock ratio (Seedorff et al. 2005;
+//! Sillitoe 2010), so treat [`classify_alteration`] as a first-order
+//! thermal guide.
+
+use serde::{Deserialize, Serialize};
 
 /// Temperature-pressure conditions at a point in a hydrothermal system.
 ///
@@ -17,7 +26,7 @@
 /// };
 /// assert!((cond.temperature_k - 573.15).abs() < 1e-10);
 /// ```
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct HydrothermalConditions {
     /// Temperature in kelvin.
     pub temperature_k: f64,
@@ -25,7 +34,7 @@ pub struct HydrothermalConditions {
     pub pressure_pa: f64,
     /// Distance from intrusion contact in metres.
     pub distance_m: f64,
-    /// Fluid flow rate in m³/s (from Darcy flow).
+    /// Darcy flux (specific discharge) in m/s.
     pub flow_rate: f64,
 }
 
@@ -38,7 +47,7 @@ pub struct HydrothermalConditions {
 /// let zone = classify_alteration(400.0);
 /// assert_eq!(zone, AlterationZone::Phyllic);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AlterationZone {
     /// > 500°C — potassic alteration (K-feldspar, biotite).
     Potassic,
@@ -141,7 +150,8 @@ pub fn precipitation_rate(temperature_c: f64, precipitation_temp_c: f64) -> f64 
 /// - `porosity`: host rock porosity (0.0-1.0)
 /// - `background_grade`: regional background grade (fraction)
 ///
-/// Returns estimated ore grade (fraction).
+/// Returns estimated ore grade (fraction, 0–1). Negative flux, porosity
+/// or background grade count as zero; any NaN input gives NaN.
 ///
 /// # Examples
 ///
@@ -149,6 +159,7 @@ pub fn precipitation_rate(temperature_c: f64, precipitation_temp_c: f64) -> f64 
 /// # use khanij::*;
 /// let grade = estimated_ore_grade(1e-6, 300.0, 300.0, 0.1, 0.001);
 /// assert!(grade > 0.001);
+/// assert!(estimated_ore_grade(f64::NAN, 300.0, 300.0, 0.1, 0.001).is_nan());
 /// ```
 #[must_use]
 pub fn estimated_ore_grade(
@@ -158,11 +169,23 @@ pub fn estimated_ore_grade(
     porosity: f64,
     background_grade: f64,
 ) -> f64 {
+    let inputs = [
+        fluid_flux,
+        temperature_c,
+        precipitation_temp_c,
+        porosity,
+        background_grade,
+    ];
+    // `f64::min` would turn a NaN into its other operand (1.1.0 returned a
+    // 100 % grade for a NaN temperature).
+    if inputs.iter().any(|x| x.is_nan()) {
+        return f64::NAN;
+    }
     let precip = precipitation_rate(temperature_c, precipitation_temp_c);
-    let flux_factor = (fluid_flux / 1e-6).min(10.0); // normalise to typical Darcy flux
-    let trap_factor = porosity * 5.0; // more porous = more trapping
+    let flux_factor = (fluid_flux.max(0.0) / 1e-6).min(10.0); // normalise to typical Darcy flux
+    let trap_factor = porosity.clamp(0.0, 1.0) * 5.0; // more porous = more trapping
     let enhancement = precip * flux_factor * trap_factor;
-    (background_grade * (1.0 + enhancement)).min(1.0)
+    (background_grade.max(0.0) * (1.0 + enhancement)).min(1.0)
 }
 
 /// Typical precipitation temperatures for common ore metals (°C).
@@ -244,5 +267,40 @@ mod tests {
     #[test]
     fn gold_precipitates_at_300c() {
         assert!((precipitation_temps::GOLD - 300.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn ore_grade_nan_and_negative_inputs() {
+        // 1.1.0: a NaN temperature gave grade 1.0; negative flux gave −2.49.
+        assert!(estimated_ore_grade(1e-6, f64::NAN, 300.0, 0.1, 0.01).is_nan());
+        assert!(estimated_ore_grade(f64::NAN, 300.0, 300.0, 0.1, 0.01).is_nan());
+        let g = estimated_ore_grade(-1e-4, 300.0, 300.0, 0.5, 0.01);
+        assert!((g - 0.01).abs() < 1e-12, "{g}");
+        let g = estimated_ore_grade(1e-6, 300.0, 300.0, -0.5, 0.01);
+        assert!((g - 0.01).abs() < 1e-12);
+        assert!(estimated_ore_grade(1e-3, 300.0, 300.0, 1.0, 0.5) <= 1.0);
+    }
+
+    #[test]
+    fn hydrothermal_serde_roundtrip() {
+        for z in [
+            AlterationZone::Potassic,
+            AlterationZone::Phyllic,
+            AlterationZone::Argillic,
+            AlterationZone::Propylitic,
+        ] {
+            let back: AlterationZone =
+                serde_json::from_str(&serde_json::to_string(&z).unwrap()).unwrap();
+            assert_eq!(z, back);
+        }
+        let c = HydrothermalConditions {
+            temperature_k: 573.15,
+            pressure_pa: 1e8,
+            distance_m: 50.0,
+            flow_rate: 1e-4,
+        };
+        let back: HydrothermalConditions =
+            serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(c, back);
     }
 }

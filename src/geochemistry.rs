@@ -12,6 +12,8 @@ const MW_NA2O: f64 = 61.979;
 const MW_K2O: f64 = 94.196;
 const MW_MGO: f64 = 40.304;
 const MW_FEO: f64 = 71.844;
+/// FeO equivalent of Fe₂O₃ by mass: 2·M(FeO)/M(Fe₂O₃) = 2·71.844/159.688.
+const FE2O3_TO_FEO: f64 = 0.8998;
 
 // ---------------------------------------------------------------------------
 // MajorOxides
@@ -116,6 +118,10 @@ impl MajorOxides {
 
     /// Classify this analysis on the Total Alkali-Silica diagram.
     ///
+    /// Le Bas et al. (1986) plot analyses recalculated to 100 % on a
+    /// volatile-free basis, so SiO₂ and Na₂O + K₂O are scaled by
+    /// 100 / (total − H₂O) first (unscaled if that sum is not positive).
+    ///
     /// # Examples
     ///
     /// ```
@@ -129,10 +135,20 @@ impl MajorOxides {
     /// ```
     #[must_use]
     pub fn tas_classification(&self) -> TasClassification {
-        classify_tas(self.sio2, self.total_alkali())
+        let anhydrous = self.total() - self.h2o;
+        let scale = if anhydrous > 0.0 && anhydrous.is_finite() {
+            100.0 / anhydrous
+        } else {
+            1.0
+        };
+        classify_tas(self.sio2 * scale, self.total_alkali() * scale)
     }
 
     /// Mg-number computed from FeO and MgO of this analysis.
+    ///
+    /// Uses `feo` as the ferrous iron only; for analyses that report all
+    /// iron as Fe₂O₃ (or split it unreliably) use
+    /// [`MajorOxides::mg_number_total_iron`].
     ///
     /// # Examples
     ///
@@ -149,6 +165,45 @@ impl MajorOxides {
     #[must_use]
     pub fn mg_number(&self) -> f64 {
         mg_number(self.feo, self.mgo)
+    }
+
+    /// Mg-number with all iron as FeO: FeOᵀ = FeO + 0.8998·Fe₂O₃.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use khanij::*;
+    /// let ox = MajorOxides {
+    ///     sio2: 49.5, tio2: 1.5, al2o3: 15.5, fe2o3: 11.1,
+    ///     feo: 0.0, mno: 0.17, mgo: 8.0, cao: 11.0,
+    ///     na2o: 2.5, k2o: 0.5, p2o5: 0.2, h2o: 0.5,
+    /// };
+    /// assert_eq!(ox.mg_number(), 1.0); // no FeO reported
+    /// let mg = ox.mg_number_total_iron();
+    /// assert!(mg > 0.5 && mg < 0.65);
+    /// ```
+    #[must_use]
+    pub fn mg_number_total_iron(&self) -> f64 {
+        mg_number(self.feo + FE2O3_TO_FEO * self.fe2o3, self.mgo)
+    }
+
+    /// Shand's alumina-saturation class of this analysis (see
+    /// [`classify_shand`]).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use khanij::*;
+    /// let comendite = MajorOxides {
+    ///     sio2: 72.0, tio2: 0.2, al2o3: 10.0, fe2o3: 2.0,
+    ///     feo: 2.0, mno: 0.1, mgo: 0.1, cao: 0.3,
+    ///     na2o: 5.5, k2o: 4.5, p2o5: 0.02, h2o: 0.5,
+    /// };
+    /// assert_eq!(comendite.shand_classification(), AsiClassification::Peralkaline);
+    /// ```
+    #[must_use]
+    pub fn shand_classification(&self) -> AsiClassification {
+        classify_shand(self.al2o3, self.cao, self.na2o, self.k2o)
     }
 
     /// Alumina saturation index for this analysis.
@@ -206,8 +261,191 @@ pub enum TasClassification {
     Foidite,
 }
 
-/// Classify a volcanic rock on the Total Alkali-Silica diagram using
-/// simplified field boundaries after Le Bas et al. (1986).
+/// TAS field polygons, (SiO₂, Na₂O + K₂O) in wt%, after Le Bas et al. (1986)
+/// / Le Maitre (2002), vertices as in pyrolite's TAS model. Basalt merges
+/// pyrolite's alkalic/subalkalic halves and Trachyte its trachyte /
+/// trachydacite halves (Le Bas separates those by the norm, not the
+/// diagram). The open-ended fields are closed at 35 and 87.5 wt% SiO₂ and
+/// 18 wt% alkalis.
+const TAS_FIELDS: &[(TasClassification, &[(f64, f64)])] = &[
+    (
+        TasClassification::Picrobasalt,
+        &[(41.0, 3.0), (45.0, 3.0), (45.0, 0.0), (41.0, 0.0)],
+    ),
+    (
+        TasClassification::Basalt,
+        &[(45.0, 0.0), (45.0, 5.0), (52.0, 5.0), (52.0, 0.0)],
+    ),
+    (
+        TasClassification::BasalticAndesite,
+        &[(52.0, 0.0), (52.0, 5.0), (57.0, 5.9), (57.0, 0.0)],
+    ),
+    (
+        TasClassification::Andesite,
+        &[(57.0, 0.0), (57.0, 5.9), (63.0, 7.0), (63.0, 0.0)],
+    ),
+    (
+        TasClassification::Dacite,
+        &[(63.0, 0.0), (63.0, 7.0), (69.0, 8.0), (77.3, 0.0)],
+    ),
+    (
+        TasClassification::Rhyolite,
+        &[
+            (69.0, 8.0),
+            (71.8, 13.5),
+            (85.9, 6.8),
+            (87.5, 4.7),
+            (77.3, 0.0),
+        ],
+    ),
+    (
+        TasClassification::Trachybasalt,
+        &[(45.0, 5.0), (49.4, 7.3), (52.0, 5.0)],
+    ),
+    (
+        TasClassification::BasalticTrachyandesite,
+        &[(49.4, 7.3), (53.0, 9.3), (57.0, 5.9), (52.0, 5.0)],
+    ),
+    (
+        TasClassification::Trachyandesite,
+        &[
+            (53.0, 9.3),
+            (57.6, 11.7),
+            (61.0, 8.6),
+            (63.0, 7.0),
+            (57.0, 5.9),
+        ],
+    ),
+    (
+        TasClassification::Trachyte,
+        &[
+            (57.6, 11.7),
+            (61.0, 13.5),
+            (63.0, 16.2),
+            (71.8, 13.5),
+            (69.0, 8.0),
+            (63.0, 7.0),
+            (61.0, 8.6),
+        ],
+    ),
+    (
+        TasClassification::Tephrite,
+        &[
+            (41.0, 3.0),
+            (41.0, 7.0),
+            (45.0, 9.4),
+            (49.4, 7.3),
+            (45.0, 5.0),
+            (45.0, 3.0),
+        ],
+    ),
+    (
+        TasClassification::Phonotephrite,
+        &[(45.0, 9.4), (48.4, 11.5), (53.0, 9.3), (49.4, 7.3)],
+    ),
+    (
+        TasClassification::Tephriphonolite,
+        &[(48.4, 11.5), (52.5, 14.0), (57.6, 11.7), (53.0, 9.3)],
+    ),
+    (
+        TasClassification::Phonolite,
+        &[
+            (52.5, 14.0),
+            (52.5, 18.0),
+            (57.0, 18.0),
+            (63.0, 16.2),
+            (61.0, 13.5),
+            (57.6, 11.7),
+        ],
+    ),
+    (
+        TasClassification::Foidite,
+        &[
+            (35.0, 9.0),
+            (37.0, 14.0),
+            (52.5, 18.0),
+            (52.5, 14.0),
+            (48.4, 11.5),
+            (45.0, 9.4),
+            (41.0, 7.0),
+            (41.0, 3.0),
+            (37.0, 3.0),
+        ],
+    ),
+];
+
+/// Even-odd ray-casting point-in-polygon test.
+fn point_in_polygon(x: f64, y: f64, poly: &[(f64, f64)]) -> bool {
+    let mut inside = false;
+    let mut j = poly.len() - 1;
+    for i in 0..poly.len() {
+        let (xi, yi) = poly[i];
+        let (xj, yj) = poly[j];
+        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// Squared distance from a point to a polygon's boundary.
+fn polygon_distance_sq(x: f64, y: f64, poly: &[(f64, f64)]) -> f64 {
+    let mut best = f64::INFINITY;
+    let mut j = poly.len() - 1;
+    for i in 0..poly.len() {
+        let (ax, ay) = poly[j];
+        let (bx, by) = poly[i];
+        let (dx, dy) = (bx - ax, by - ay);
+        let len2 = dx * dx + dy * dy;
+        let t = if len2 > 0.0 {
+            (((x - ax) * dx + (y - ay) * dy) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (px, py) = (ax + t * dx - x, ay + t * dy - y);
+        best = best.min(px * px + py * py);
+        j = i;
+    }
+    best
+}
+
+/// Classify a volcanic rock on the Total Alkali-Silica diagram, or `None`
+/// if the point lies outside every field (or either value is NaN).
+///
+/// Same fields as [`classify_tas`], without its fallback for points off the
+/// diagram.
+///
+/// # Examples
+///
+/// ```
+/// # use khanij::*;
+/// assert_eq!(try_classify_tas(50.0, 3.0), Some(TasClassification::Basalt));
+/// assert_eq!(try_classify_tas(30.0, 1.0), None);
+/// assert_eq!(try_classify_tas(f64::NAN, 5.0), None);
+/// ```
+#[must_use]
+pub fn try_classify_tas(sio2: f64, total_alkali: f64) -> Option<TasClassification> {
+    TAS_FIELDS
+        .iter()
+        .find(|(_, poly)| point_in_polygon(sio2, total_alkali, poly))
+        .map(|&(class, _)| class)
+}
+
+/// Classify a volcanic rock on the Total Alkali-Silica diagram (Le Bas et
+/// al. 1986).
+///
+/// Uses the Le Bas field polygons (vertices as in Le Maitre 2002 /
+/// pyrolite). `Tephrite` stands for the tephrite/basanite field and
+/// `Trachyte` for trachyte/trachydacite: Le Bas splits each by the CIPW
+/// norm (basanite: olivine > 10 %; trachydacite: quartz > 20 %), which
+/// alkalis and silica alone cannot do. Analyses should be recalculated to
+/// 100 % volatile-free first ([`MajorOxides::tas_classification`] does).
+///
+/// Points off the diagram are assigned as follows: SiO₂ < 41 wt% with
+/// alkalis < 3 wt% (ultramafic, below the diagram) is `Picrite`; any other
+/// point outside every field goes to the nearest field. NaN input gives an
+/// unspecified class; use [`try_classify_tas`] to detect it.
 ///
 /// * `sio2` -- SiO2 in weight-percent
 /// * `total_alkali` -- Na2O + K2O in weight-percent
@@ -219,96 +457,26 @@ pub enum TasClassification {
 /// assert_eq!(classify_tas(50.0, 3.0), TasClassification::Basalt);
 /// assert_eq!(classify_tas(73.0, 8.5), TasClassification::Rhyolite);
 /// assert_eq!(classify_tas(58.0, 4.0), TasClassification::Andesite);
+/// // The dacite/rhyolite boundary slopes from (69, 8) to (77.3, 0)
+/// assert_eq!(classify_tas(72.0, 2.0), TasClassification::Dacite);
+/// assert_eq!(classify_tas(60.0, 7.0), TasClassification::Trachyandesite);
 /// ```
 #[must_use]
 pub fn classify_tas(sio2: f64, total_alkali: f64) -> TasClassification {
-    // Ultra-alkaline / foidite field
-    if total_alkali > sio2 - 25.0 && sio2 < 41.0 {
-        return TasClassification::Foidite;
+    if let Some(class) = try_classify_tas(sio2, total_alkali) {
+        return class;
     }
-
-    // Highly alkaline, low-silica
-    if sio2 < 41.0 {
-        if total_alkali >= 3.0 {
-            return TasClassification::Foidite;
-        }
+    if sio2 < 41.0 && total_alkali < 3.0 {
         return TasClassification::Picrite;
     }
-
-    // Main classification grid — approximate polygon boundaries.
-    // The alkaline/sub-alkaline divide runs roughly along
-    //   total_alkali = 0.37 * sio2 - 14.43  (Irvine & Baragar, 1971)
-    let alkaline_boundary = 0.37 * sio2 - 14.43;
-    let is_alkaline = total_alkali > alkaline_boundary;
-
-    match sio2 {
-        s if s < 45.0 => {
-            if is_alkaline {
-                if total_alkali >= 9.0 {
-                    TasClassification::Phonotephrite
-                } else {
-                    TasClassification::Tephrite
-                }
-            } else if total_alkali < 2.0 {
-                TasClassification::Picrite
-            } else {
-                TasClassification::Picrobasalt
-            }
-        }
-        s if s < 52.0 => {
-            if is_alkaline {
-                if total_alkali >= 9.5 {
-                    TasClassification::Tephriphonolite
-                } else if total_alkali >= 5.0 {
-                    TasClassification::Trachybasalt
-                } else {
-                    TasClassification::Basalt
-                }
-            } else {
-                TasClassification::Basalt
-            }
-        }
-        s if s < 57.0 => {
-            if is_alkaline {
-                if total_alkali >= 11.0 {
-                    TasClassification::Phonolite
-                } else if total_alkali >= 7.0 {
-                    TasClassification::BasalticTrachyandesite
-                } else {
-                    TasClassification::BasalticAndesite
-                }
-            } else {
-                TasClassification::BasalticAndesite
-            }
-        }
-        s if s < 63.0 => {
-            if is_alkaline {
-                if total_alkali >= 11.5 {
-                    TasClassification::Phonolite
-                } else if total_alkali >= 7.5 {
-                    TasClassification::Trachyandesite
-                } else {
-                    TasClassification::Andesite
-                }
-            } else {
-                TasClassification::Andesite
-            }
-        }
-        s if s < 69.0 => {
-            if total_alkali >= 11.0 {
-                TasClassification::Trachyte
-            } else {
-                TasClassification::Dacite
-            }
-        }
-        _ => {
-            if total_alkali >= 12.0 {
-                TasClassification::Trachyte
-            } else {
-                TasClassification::Rhyolite
-            }
+    let mut best = (f64::INFINITY, TasClassification::Foidite);
+    for &(class, poly) in TAS_FIELDS {
+        let d = polygon_distance_sq(sio2, total_alkali, poly);
+        if d < best.0 {
+            best = (d, class);
         }
     }
+    best.1
 }
 
 // ---------------------------------------------------------------------------
@@ -349,7 +517,8 @@ pub fn mg_number(feo: f64, mgo: f64) -> f64 {
 /// proportions (Shand, 1943).
 ///
 /// * ASI > 1 -- peraluminous
-/// * ASI < 1 -- metaluminous (or peralkaline when Na+K > Al)
+/// * ASI < 1 -- metaluminous, or peralkaline when also Na+K > Al (see
+///   [`classify_shand`])
 ///
 /// Returns `f64::INFINITY` when the denominator is zero.
 ///
@@ -391,11 +560,16 @@ pub enum AsiClassification {
     Peralkaline,
 }
 
-/// Classify a rock by its Alumina Saturation Index.
+/// Classify a rock by its Alumina Saturation Index alone.
 ///
 /// * ASI > 1.0 -- `Peraluminous`
-/// * 0.5 <= ASI <= 1.0 -- `Metaluminous`
-/// * ASI < 0.5 -- `Peralkaline`
+/// * ASI ≤ 1.0 -- `Metaluminous`
+///
+/// Shand's peralkaline class is defined by molar Al₂O₃ < Na₂O + K₂O
+/// (A/NK < 1), which the ASI (A/CNK) cannot decide: a Ca-rich basalt can
+/// have ASI 0.35 and be metaluminous while a comendite at ASI 0.69 is
+/// peralkaline. This function therefore never returns `Peralkaline`; use
+/// [`classify_shand`] with the oxides.
 ///
 /// # Examples
 ///
@@ -403,16 +577,60 @@ pub enum AsiClassification {
 /// # use khanij::*;
 /// assert_eq!(classify_asi(1.5), AsiClassification::Peraluminous);
 /// assert_eq!(classify_asi(0.8), AsiClassification::Metaluminous);
-/// assert_eq!(classify_asi(0.3), AsiClassification::Peralkaline);
+/// assert_eq!(classify_asi(0.3), AsiClassification::Metaluminous);
 /// ```
 #[must_use]
 pub fn classify_asi(asi: f64) -> AsiClassification {
     if asi > 1.0 {
         AsiClassification::Peraluminous
-    } else if asi >= 0.5 {
-        AsiClassification::Metaluminous
     } else {
+        AsiClassification::Metaluminous
+    }
+}
+
+/// Alkalinity index A/NK = molar Al₂O₃ / (Na₂O + K₂O); below 1 the rock is
+/// peralkaline. Returns `f64::INFINITY` when Na₂O + K₂O is zero.
+///
+/// # Examples
+///
+/// ```
+/// # use khanij::*;
+/// let a_nk = alkalinity_index(10.0, 5.5, 4.5);
+/// assert!((a_nk - 0.718).abs() < 0.001); // peralkaline
+/// ```
+#[must_use]
+pub fn alkalinity_index(al2o3: f64, na2o: f64, k2o: f64) -> f64 {
+    let denom = na2o / MW_NA2O + k2o / MW_K2O;
+    if denom <= 0.0 {
+        return f64::INFINITY;
+    }
+    (al2o3 / MW_AL2O3) / denom
+}
+
+/// Shand (1943) alumina-saturation classes from oxide weight percents:
+///
+/// * A/CNK > 1 -- `Peraluminous`
+/// * A/NK < 1 -- `Peralkaline`
+/// * otherwise -- `Metaluminous` (A/NK ≥ 1 ≥ A/CNK)
+///
+/// # Examples
+///
+/// ```
+/// # use khanij::*;
+/// // Comendite: ASI 0.69, A/NK 0.72
+/// assert_eq!(classify_shand(10.0, 0.3, 5.5, 4.5), AsiClassification::Peralkaline);
+/// // Ca-rich mafic rock: ASI 0.35, A/NK 3.05
+/// assert_eq!(classify_shand(10.0, 14.0, 1.8, 0.3), AsiClassification::Metaluminous);
+/// assert_eq!(classify_shand(16.0, 1.0, 3.0, 4.0), AsiClassification::Peraluminous);
+/// ```
+#[must_use]
+pub fn classify_shand(al2o3: f64, cao: f64, na2o: f64, k2o: f64) -> AsiClassification {
+    if alumina_saturation_index(al2o3, cao, na2o, k2o) > 1.0 {
+        AsiClassification::Peraluminous
+    } else if alkalinity_index(al2o3, na2o, k2o) < 1.0 {
         AsiClassification::Peralkaline
+    } else {
+        AsiClassification::Metaluminous
     }
 }
 
@@ -445,7 +663,7 @@ pub fn classify_asi(asi: f64) -> AsiClassification {
 /// ```
 #[must_use]
 pub fn fractional_crystallization(c0: f64, f_remaining: f64, partition_coeff: f64) -> Option<f64> {
-    if f_remaining <= 0.0 || f_remaining > 1.0 {
+    if !(f_remaining > 0.0 && f_remaining <= 1.0) {
         return None;
     }
     Some(c0 * f_remaining.powf(partition_coeff - 1.0))
@@ -645,5 +863,134 @@ mod tests {
         let json = serde_json::to_string(&cls).unwrap();
         let deser: TasClassification = serde_json::from_str(&json).unwrap();
         assert_eq!(cls, deser);
+    }
+
+    /// Points inside each Le Bas field, well away from its edges (several
+    /// of these were misclassified by the 1.1.0 rectangle grid).
+    #[test]
+    fn tas_le_bas_field_interiors() {
+        use TasClassification::*;
+        for (sio2, alk, class) in [
+            (43.0, 1.5, Picrobasalt),
+            (48.0, 2.5, Basalt),
+            (54.5, 2.5, BasalticAndesite),
+            (60.0, 3.0, Andesite),
+            (66.0, 3.0, Dacite),
+            (72.0, 2.0, Dacite),
+            (75.0, 6.0, Rhyolite),
+            (49.0, 6.0, Trachybasalt),
+            (53.0, 7.0, BasalticTrachyandesite),
+            (55.0, 6.0, BasalticTrachyandesite),
+            (55.0, 4.0, BasalticAndesite),
+            (57.0, 8.5, Trachyandesite),
+            (60.0, 7.0, Trachyandesite),
+            (63.0, 11.0, Trachyte),
+            (66.0, 10.0, Trachyte),
+            (60.0, 10.5, Trachyte),
+            (44.0, 6.0, Tephrite),
+            (48.0, 9.0, Phonotephrite),
+            (50.0, 8.0, Phonotephrite),
+            (52.0, 11.5, Tephriphonolite),
+            (55.0, 11.5, Tephriphonolite),
+            (57.0, 14.0, Phonolite),
+            (43.0, 9.5, Foidite),
+            (40.0, 10.0, Foidite),
+        ] {
+            assert_eq!(classify_tas(sio2, alk), class, "({sio2}, {alk})");
+            assert_eq!(try_classify_tas(sio2, alk), Some(class), "({sio2}, {alk})");
+        }
+    }
+
+    #[test]
+    fn tas_fields_do_not_overlap() {
+        // Sample a grid; each interior point (off the shared edges) must fall
+        // in at most one polygon.
+        let mut x = 35.05;
+        while x < 87.5 {
+            let mut y = 0.05;
+            while y < 18.0 {
+                let hits = TAS_FIELDS
+                    .iter()
+                    .filter(|(_, p)| point_in_polygon(x, y, p))
+                    .count();
+                assert!(hits <= 1, "({x}, {y}) in {hits} fields");
+                y += 0.1;
+            }
+            x += 0.1;
+        }
+    }
+
+    #[test]
+    fn tas_off_diagram_fallbacks() {
+        assert_eq!(classify_tas(38.0, 1.0), TasClassification::Picrite);
+        assert_eq!(classify_tas(38.0, 3.5), TasClassification::Foidite);
+        assert_eq!(classify_tas(55.0, 20.0), TasClassification::Phonolite);
+        assert_eq!(classify_tas(90.0, 1.0), TasClassification::Rhyolite);
+        assert_eq!(try_classify_tas(38.0, 1.0), None);
+    }
+
+    #[test]
+    fn tas_uses_volatile_free_basis() {
+        // 50.0 wt% SiO₂ with 4 % H₂O: anhydrous SiO₂ = 52.2 → basaltic andesite
+        let ox = MajorOxides {
+            sio2: 50.0,
+            tio2: 1.0,
+            al2o3: 16.0,
+            fe2o3: 2.0,
+            feo: 7.0,
+            mno: 0.2,
+            mgo: 6.0,
+            cao: 9.8,
+            na2o: 3.0,
+            k2o: 1.0,
+            p2o5: 0.0,
+            h2o: 4.0,
+        };
+        assert_eq!(
+            classify_tas(ox.sio2, ox.total_alkali()),
+            TasClassification::Basalt
+        );
+        assert_eq!(ox.tas_classification(), TasClassification::BasalticAndesite);
+    }
+
+    #[test]
+    fn shand_needs_a_nk() {
+        assert_eq!(
+            classify_shand(10.0, 0.3, 5.5, 4.5),
+            AsiClassification::Peralkaline
+        );
+        assert_eq!(
+            classify_shand(10.0, 14.0, 1.8, 0.3),
+            AsiClassification::Metaluminous
+        );
+        // ASI alone never claims peralkaline
+        assert_eq!(classify_asi(0.348), AsiClassification::Metaluminous);
+    }
+
+    #[test]
+    fn fractional_crystallization_rejects_nan() {
+        assert!(fractional_crystallization(100.0, f64::NAN, 0.5).is_none());
+    }
+
+    #[test]
+    fn geochem_serde_roundtrip() {
+        for c in [
+            TasClassification::Basalt,
+            TasClassification::Foidite,
+            TasClassification::Picrite,
+        ] {
+            let back: TasClassification =
+                serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+            assert_eq!(c, back);
+        }
+        for c in [
+            AsiClassification::Peraluminous,
+            AsiClassification::Metaluminous,
+            AsiClassification::Peralkaline,
+        ] {
+            let back: AsiClassification =
+                serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+            assert_eq!(c, back);
+        }
     }
 }

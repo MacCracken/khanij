@@ -4,7 +4,8 @@
 //! Requires the `chemistry` feature.
 
 /// Gibbs free energy of formation for a mineral formula at standard conditions
-/// (298.15 K, 1 atm) from kimiya's thermochemistry database.
+/// (298.15 K, 1 bar) from kimiya's thermochemistry database (NIST-JANAF /
+/// CODATA standard state, which kimiya 1.2 uses).
 ///
 /// Returns ΔG°_f in kJ/mol, or `None` if the formula is not in the database.
 ///
@@ -74,10 +75,15 @@ pub fn gibbs_at_temperature(delta_h_kj: f64, delta_s_j_per_k: f64, temperature_k
     delta_h_kj - temperature_k * delta_s_j_per_k / 1000.0
 }
 
-/// Determine which of two polymorphs is stable at a given temperature.
+/// Determine which of two polymorphs (or phases of one compound) is stable
+/// at a given temperature.
 ///
-/// Compares two mineral phases by their ΔG(T) = ΔH°_f - T·ΔS°. The phase
-/// with the more negative (lower) Gibbs energy is the stable one.
+/// Compares the phases by G(T) ≈ ΔH°_f − T·S°, using each phase's absolute
+/// standard entropy S°. For two phases of the **same composition** the
+/// elements' entropies cancel, so the difference of these values equals the
+/// difference of the true ΔG_f(T) (with ΔH and S taken at 298 K): the phase
+/// with the lower value is stable. For phases of different composition the
+/// comparison is meaningless.
 ///
 /// Returns the formula of the stable phase, or `None` if either phase is
 /// not in the thermochemistry database.
@@ -86,8 +92,9 @@ pub fn gibbs_at_temperature(delta_h_kj: f64, delta_s_j_per_k: f64, temperature_k
 ///
 /// ```
 /// # use khanij::*;
-/// let phase = stable_polymorph("SiO2(s)", "CaCO3(s)", 298.15);
-/// assert!(phase.is_some());
+/// // Liquid water is stable at room temperature, vapour above ~370 K
+/// assert_eq!(stable_polymorph("H2O(l)", "H2O(g)", 298.15), Some("H2O(l)"));
+/// assert_eq!(stable_polymorph("H2O(l)", "H2O(g)", 400.0), Some("H2O(g)"));
 /// ```
 #[must_use]
 pub fn stable_polymorph<'a>(

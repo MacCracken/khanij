@@ -1,34 +1,45 @@
-use hisab::calc;
 #[cfg(feature = "chemistry")]
 use serde::{Deserialize, Serialize};
 
 /// Rate of physical weathering (relative scale 0-1).
-/// Uses numerical integration over a temperature-moisture interaction model.
+///
+/// Freeze-thaw damage grows with the square of the thermal cycling range:
+/// the model integrates (t/ΔT)²·m over 0..ΔT, which is m·ΔT/3, and
+/// normalises by its value at ΔT = 50 °C, m = 1, giving m·ΔT/50 clamped
+/// to 0–1. Non-positive range or moisture gives 0; NaN gives NaN.
 ///
 /// # Examples
 ///
 /// ```
 /// # use khanij::*;
 /// let rate = physical_weathering_rate(20.0, 0.5);
-/// assert!(rate > 0.0 && rate <= 1.0);
+/// assert!((rate - 0.2).abs() < 1e-12);
 /// ```
 #[must_use]
+#[inline]
 pub fn physical_weathering_rate(temp_range_celsius: f64, moisture_fraction: f64) -> f64 {
     let tr = temp_range_celsius;
     let mf = moisture_fraction;
+    if tr.is_nan() || mf.is_nan() {
+        return f64::NAN;
+    }
     if tr <= 0.0 || mf <= 0.0 {
         return 0.0;
     }
-    // Integrate the freeze-thaw contribution over the temperature range.
-    // The integrand models increasing damage with wider thermal cycling.
-    let rate = calc::integral_simpson(|t| (t / tr).powi(2) * mf, 0.0, tr, 20).unwrap_or(0.0);
-    // Normalise: max rate at temp_range=50, moisture=1 → integral ≈ 50/3 ≈ 16.67
-    let normalised = rate / (50.0 / 3.0);
-    normalised.clamp(0.0, 1.0)
+    (tr * mf / 50.0).clamp(0.0, 1.0)
 }
 
-/// Rate of chemical weathering. Uses Arrhenius-style exponential temperature
-/// dependence combined with rainfall, computed via hisab calculus.
+/// Exponential temperature-sensitivity coefficient of the chemical
+/// weathering index (1/°C): e^(0.07·10) ≈ 2, the rate doubles per 10 °C.
+const CHEM_TEMP_COEFF: f64 = 0.07;
+
+/// Rate of chemical weathering (relative scale 0-1).
+///
+/// Combines an exponential temperature dependence (doubling per ~10 °C)
+/// with a linear rainfall factor saturating at 2000 mm/yr. The temperature
+/// term is the integral of e^(0.07·t) over 0..(T + 10) °C, (e^(0.07·x) − 1)
+/// / 0.07 with x clamped to 0–50, normalised by its value at x = 50
+/// (T = 40 °C). NaN input gives NaN.
 ///
 /// # Examples
 ///
@@ -36,28 +47,28 @@ pub fn physical_weathering_rate(temp_range_celsius: f64, moisture_fraction: f64)
 /// # use khanij::*;
 /// let rate = chemical_weathering_rate(25.0, 1500.0);
 /// assert!(rate > 0.0 && rate <= 1.0);
+/// // Warm climates keep weathering faster up to 40 °C
+/// assert!(chemical_weathering_rate(30.0, 2000.0) > chemical_weathering_rate(20.0, 2000.0));
+/// assert!((chemical_weathering_rate(40.0, 2000.0) - 1.0).abs() < 1e-12);
 /// ```
 #[must_use]
+#[inline]
 pub fn chemical_weathering_rate(mean_temp_celsius: f64, annual_rainfall_mm: f64) -> f64 {
-    let temp = mean_temp_celsius;
-    let rain = annual_rainfall_mm;
-    // Arrhenius-like: rate doubles per ~10°C increase.
-    // Integrate the exponential curve from 0 to temp+10 and normalise.
-    let temp_factor = calc::integral_simpson(
-        |t| (0.07 * t).exp(),
-        0.0,
-        (temp + 10.0).clamp(0.0, 50.0),
-        20,
-    )
-    .unwrap_or(0.0);
-    // Normalise against max (50°C → integral of exp(0.07t) from 0..50 ≈ 47.2)
-    let temp_norm = (temp_factor / 47.2).min(1.0);
-    let rain_factor = (rain / 2000.0).clamp(0.0, 1.0);
+    let x = (mean_temp_celsius + 10.0).clamp(0.0, 50.0);
+    // (e^(kx) − 1)/k ÷ (e^(50k) − 1)/k; exp_m1 keeps precision near x = 0.
+    let temp_norm = (CHEM_TEMP_COEFF * x).exp_m1() / (CHEM_TEMP_COEFF * 50.0).exp_m1();
+    let rain_factor = (annual_rainfall_mm / 2000.0).clamp(0.0, 1.0);
     temp_norm * rain_factor
 }
 
-/// Erosion rate estimate (Revised Universal Soil Loss Equation, improved).
-/// Uses hisab lerp for smooth interpolation of cover factor.
+/// Relative erosion index inspired by the Revised Universal Soil Loss
+/// Equation (RUSLE): rainfall intensity × slope term × cover term.
+///
+/// This is a dimensionless index for comparing sites, not a calibrated soil
+/// loss in t/ha/yr: the slope term is sin θ (RUSLE's S factor is
+/// 10.8·sin θ + 0.03 below 9 % slope and 16.8·sin θ − 0.50 above), and the
+/// cover term 1 + c·(e^(−3c) − 1) falls from 1 (bare) to ≈ 0.05 (c = 1).
+/// `vegetation_cover` is clamped to 0–1 and negative rainfall to 0.
 ///
 /// # Examples
 ///
@@ -66,16 +77,15 @@ pub fn chemical_weathering_rate(mean_temp_celsius: f64, annual_rainfall_mm: f64)
 /// let bare = erosion_rate(50.0, 15.0, 0.0);
 /// let covered = erosion_rate(50.0, 15.0, 0.9);
 /// assert!(covered < bare);
+/// assert!(erosion_rate(50.0, 15.0, 1.5) >= 0.0);
 /// ```
 #[must_use]
 pub fn erosion_rate(rainfall_intensity: f64, slope_degrees: f64, vegetation_cover: f64) -> f64 {
-    let slope_rad = slope_degrees.to_radians();
-    // RUSLE slope factor: sin(θ) gives a more realistic nonlinear response than linear θ/45
-    let slope_factor = slope_rad.sin().clamp(0.0, 1.0);
-    // Cover factor: exponential decay — dense cover is much more effective than sparse
-    let cover = vegetation_cover;
-    let cover_factor = calc::lerp(1.0, (-3.0_f64 * cover).exp(), cover);
-    rainfall_intensity * slope_factor * cover_factor
+    let slope_factor = slope_degrees.to_radians().sin().clamp(0.0, 1.0);
+    // Exponential decay — dense cover is much more effective than sparse
+    let cover = vegetation_cover.clamp(0.0, 1.0);
+    let cover_factor = hisab::calc::lerp(1.0, (-3.0_f64 * cover).exp(), cover);
+    rainfall_intensity.max(0.0) * slope_factor * cover_factor
 }
 
 #[cfg(test)]
@@ -119,6 +129,48 @@ mod tests {
     fn max_conditions_high_rate() {
         let rate = physical_weathering_rate(50.0, 1.0);
         assert!(rate > 0.9);
+    }
+
+    #[test]
+    fn physical_matches_integral_model() {
+        // ∫₀^ΔT (t/ΔT)²·m dt / (50/3) = m·ΔT/50
+        for (tr, mf) in [(10.0, 0.3), (25.0, 0.6), (49.0, 1.0)] {
+            assert!((physical_weathering_rate(tr, mf) - tr * mf / 50.0).abs() < 1e-12);
+        }
+        assert!(physical_weathering_rate(f64::NAN, 0.5).is_nan());
+    }
+
+    #[test]
+    fn chemical_keeps_rising_past_11c() {
+        // 1.1.0 normalised by 47.2 instead of (e^3.5 − 1)/0.07 = 458.8, so
+        // the temperature term saturated at 10.85 °C.
+        let r11 = chemical_weathering_rate(11.0, 2000.0);
+        let r25 = chemical_weathering_rate(25.0, 2000.0);
+        let r40 = chemical_weathering_rate(40.0, 2000.0);
+        assert!(r11 < r25 && r25 < r40, "{r11} {r25} {r40}");
+        let expected25 = ((0.07_f64 * 35.0).exp() - 1.0) / ((0.07_f64 * 50.0).exp() - 1.0);
+        assert!((r25 - expected25).abs() < 1e-12);
+        assert!((r40 - 1.0).abs() < 1e-12);
+        assert_eq!(chemical_weathering_rate(-20.0, 2000.0), 0.0);
+        // Above 40 °C the index stays at its maximum
+        assert!((chemical_weathering_rate(60.0, 2000.0) - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn chemical_nan_propagates() {
+        // 1.1.0: NaN temperature gave the maximum temperature factor.
+        assert!(chemical_weathering_rate(f64::NAN, 1000.0).is_nan());
+        assert!(chemical_weathering_rate(20.0, f64::NAN).is_nan());
+    }
+
+    #[test]
+    fn erosion_never_negative() {
+        // 1.1.0: cover 1.5 gave a negative cover factor (−0.483).
+        for cover in [-1.0, 0.0, 0.5, 1.0, 1.5, 10.0] {
+            assert!(erosion_rate(50.0, 15.0, cover) >= 0.0, "cover {cover}");
+        }
+        assert_eq!(erosion_rate(-5.0, 15.0, 0.0), 0.0);
+        assert_eq!(erosion_rate(50.0, 15.0, 1.5), erosion_rate(50.0, 15.0, 1.0));
     }
 }
 
@@ -165,8 +217,11 @@ pub fn remaining_mineral_fraction(initial: f64, rate_constant: f64, time_seconds
 }
 
 /// A weathering reaction: what a mineral weathers into.
+///
+/// Serializable for export; it borrows `'static` data, so it is not
+/// deserializable.
 #[cfg(feature = "chemistry")]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct WeatheringReaction {
     /// Parent mineral name.
     pub parent: &'static str,
@@ -178,7 +233,8 @@ pub struct WeatheringReaction {
     pub dissolved_ions: &'static [&'static str],
     /// Type of weathering that drives this reaction.
     pub weathering_type: WeatheringType,
-    /// Typical activation energy in J/mol for Arrhenius rate.
+    /// Activation energy in J/mol for the Arrhenius rate: the neutral-
+    /// mechanism value of Palandri & Kharaka (2004).
     pub activation_energy_j: f64,
 }
 
@@ -207,7 +263,7 @@ pub const WEATHERING_REACTIONS: &[WeatheringReaction] = &[
         solid_products: &["Kaolinite (clay)", "Quartz"],
         dissolved_ions: &["K⁺", "HCO₃⁻"],
         weathering_type: WeatheringType::Hydrolysis,
-        activation_energy_j: 67_000.0,
+        activation_energy_j: 38_000.0,
     },
     // Calcite + CO₂ + H₂O → Ca²⁺ + 2HCO₃⁻
     WeatheringReaction {
@@ -216,7 +272,7 @@ pub const WEATHERING_REACTIONS: &[WeatheringReaction] = &[
         solid_products: &[],
         dissolved_ions: &["Ca²⁺", "HCO₃⁻"],
         weathering_type: WeatheringType::Carbonation,
-        activation_energy_j: 35_000.0,
+        activation_energy_j: 23_500.0,
     },
     // Pyrite + O₂ + H₂O → Fe₂O₃ + H₂SO₄
     WeatheringReaction {
@@ -225,7 +281,7 @@ pub const WEATHERING_REACTIONS: &[WeatheringReaction] = &[
         solid_products: &["Limonite (iron oxide)"],
         dissolved_ions: &["Fe²⁺", "SO₄²⁻", "H⁺"],
         weathering_type: WeatheringType::Oxidation,
-        activation_energy_j: 55_000.0,
+        activation_energy_j: 56_900.0,
     },
     // Olivine + H₂O + CO₂ → Serpentine + Mg²⁺ + HCO₃⁻ + SiO₂
     WeatheringReaction {
@@ -243,7 +299,7 @@ pub const WEATHERING_REACTIONS: &[WeatheringReaction] = &[
         solid_products: &[],
         dissolved_ions: &["Na⁺", "Cl⁻"],
         weathering_type: WeatheringType::Dissolution,
-        activation_energy_j: 20_000.0,
+        activation_energy_j: 7_400.0,
     },
     // Gypsum → Ca²⁺ + SO₄²⁻ + 2H₂O
     WeatheringReaction {
@@ -252,7 +308,7 @@ pub const WEATHERING_REACTIONS: &[WeatheringReaction] = &[
         solid_products: &[],
         dissolved_ions: &["Ca²⁺", "SO₄²⁻"],
         weathering_type: WeatheringType::Dissolution,
-        activation_energy_j: 25_000.0,
+        activation_energy_j: 0.0,
     },
 ];
 
@@ -265,20 +321,61 @@ pub fn weathering_reaction(mineral_name: &str) -> Option<&'static WeatheringReac
         .find(|r| r.parent.eq_ignore_ascii_case(mineral_name))
 }
 
-/// Weathering rate constant for a specific mineral at a given temperature,
-/// using the mineral's characteristic activation energy.
+/// log₁₀ of the far-from-equilibrium neutral-mechanism dissolution rate at
+/// 25 °C (mol m⁻² s⁻¹), Palandri & Kharaka (2004), USGS OFR 2004-1068:
+/// K-feldspar, calcite, pyrite, forsterite, halite, gypsum.
+#[cfg(feature = "chemistry")]
+fn log_k25(parent: &str) -> Option<f64> {
+    Some(match parent {
+        "Feldspar" => -12.41,
+        "Calcite" => -5.81,
+        "Pyrite" => -4.55, // at unit O₂ activity, order 0.5 in O₂
+        "Olivine" => -10.64,
+        "Halite" => -0.21,
+        "Gypsum" => -2.79,
+        _ => return None,
+    })
+}
+
+/// Far-from-equilibrium dissolution rate of a mineral at a given
+/// temperature, in **mol m⁻² s⁻¹** (per unit reactive surface area).
+///
+/// r(T) = k₂₅ · exp(−Eₐ/R · (1/T − 1/298.15 K)), with the neutral-mechanism
+/// k₂₅ and Eₐ of Palandri & Kharaka (2004): K-feldspar 10^−12.41,
+/// forsterite (olivine) 10^−10.64, calcite 10^−5.81, gypsum 10^−2.79,
+/// halite 10^−0.21; pyrite 10^−4.55 is for unit O₂ activity (scale by
+/// a_O₂^0.5). Multiply by the reactive surface area per mole of mineral
+/// (m²/mol) to get a first-order rate constant in s⁻¹.
+///
+/// The ordering follows the Goldich series: olivine dissolves ~60× faster
+/// than K-feldspar at 25 °C. (1.1.0 used made-up pre-exponential factors
+/// that gave feldspar a 38-second half-life and ranked it 127× faster than
+/// olivine.)
+///
+/// Returns `None` for an unknown mineral or a non-positive or NaN
+/// temperature.
+///
+/// # Examples
+///
+/// ```
+/// # use khanij::*;
+/// let ol = mineral_weathering_rate("Olivine", 298.15).unwrap();
+/// let kfs = mineral_weathering_rate("Feldspar", 298.15).unwrap();
+/// assert!((ol.log10() + 10.64).abs() < 1e-9);
+/// assert!(ol > kfs);
+/// ```
 #[cfg(feature = "chemistry")]
 #[must_use]
 pub fn mineral_weathering_rate(mineral_name: &str, temperature_k: f64) -> Option<f64> {
+    const R: f64 = 8.314_462_618;
+    const T_REF: f64 = 298.15;
+    if temperature_k.is_nan() || temperature_k <= 0.0 {
+        return None;
+    }
     let rxn = weathering_reaction(mineral_name)?;
-    // Use a standard pre-exponential factor (varies by mineral, ~1e10 for silicates)
-    let pre_exp = match rxn.weathering_type {
-        WeatheringType::Dissolution => 1e8,
-        WeatheringType::Carbonation => 1e9,
-        WeatheringType::Hydrolysis => 1e10,
-        WeatheringType::Oxidation => 1e11,
-    };
-    arrhenius_weathering_rate(pre_exp, rxn.activation_energy_j, temperature_k)
+    let k25 = 10f64.powf(log_k25(rxn.parent)?);
+    let arrhenius = (-rxn.activation_energy_j / R * (1.0 / temperature_k - 1.0 / T_REF)).exp();
+    Some(k25 * arrhenius)
 }
 
 #[cfg(all(test, feature = "chemistry"))]
@@ -353,6 +450,29 @@ mod chemistry_tests {
         let warm = mineral_weathering_rate("Olivine", 313.15).unwrap();
         assert!(warm > cold);
     }
+
+    #[test]
+    fn palandri_kharaka_rates_and_goldich_order() {
+        let r = |m: &str| mineral_weathering_rate(m, 298.15).unwrap();
+        assert!((r("Feldspar").log10() + 12.41).abs() < 1e-9);
+        assert!((r("Calcite").log10() + 5.81).abs() < 1e-9);
+        // Olivine weathers faster than feldspar (Goldich); evaporites fastest
+        assert!(r("Olivine") > r("Feldspar"));
+        assert!(r("Halite") > r("Gypsum") && r("Gypsum") > r("Calcite"));
+        // Gypsum has no temperature dependence (Eₐ = 0)
+        assert_eq!(
+            mineral_weathering_rate("Gypsum", 280.0),
+            mineral_weathering_rate("Gypsum", 320.0)
+        );
+        assert!(mineral_weathering_rate("Olivine", 0.0).is_none());
+        assert!(mineral_weathering_rate("Olivine", f64::NAN).is_none());
+    }
+
+    #[test]
+    fn weathering_reaction_serializes() {
+        let json = serde_json::to_string(weathering_reaction("Calcite").unwrap()).unwrap();
+        assert!(json.contains("\"parent\":\"Calcite\""));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -361,16 +481,17 @@ mod chemistry_tests {
 
 /// Physical weathering rate driven by atmospheric conditions.
 ///
-/// Uses temperature and humidity from a badal `AtmosphericState` to compute
-/// the freeze-thaw weathering potential. Assumes the diurnal temperature range
-/// is roughly proportional to the deviation from dew point.
+/// Uses humidity from a badal `AtmosphericState` to compute the freeze-thaw
+/// weathering potential: the diurnal temperature range is estimated as
+/// 5 + 20·(1 − RH) °C (25 °C in dry air, 5 °C when saturated) and the
+/// moisture fraction as RH.
 ///
 /// Requires the `weather` feature.
 #[cfg(feature = "weather")]
 #[must_use]
 pub fn physical_weathering_from_climate(state: &badal::AtmosphericState) -> f64 {
     let rh = state.humidity_percent();
-    // Estimate diurnal range: drier air → bigger daily swing (arid ~20°C, humid ~5°C)
+    // Estimate diurnal range: drier air → bigger daily swing (dry 25 °C, saturated 5 °C)
     let temp_range = 20.0 * (1.0 - rh / 100.0) + 5.0;
     let moisture = rh / 100.0;
     physical_weathering_rate(temp_range, moisture)
@@ -378,8 +499,9 @@ pub fn physical_weathering_from_climate(state: &badal::AtmosphericState) -> f64 
 
 /// Chemical weathering rate driven by atmospheric conditions.
 ///
-/// Uses temperature and humidity to estimate annual rainfall proxy, then
-/// computes the chemical weathering rate.
+/// Uses temperature and humidity to estimate an annual rainfall proxy,
+/// 2500 mm × RH (375 mm at 15 % RH, 2125 mm at 85 %), then computes the
+/// chemical weathering rate.
 ///
 /// Requires the `weather` feature.
 #[cfg(feature = "weather")]
@@ -387,15 +509,15 @@ pub fn physical_weathering_from_climate(state: &badal::AtmosphericState) -> f64 
 pub fn chemical_weathering_from_climate(state: &badal::AtmosphericState) -> f64 {
     let temp_c = state.temperature_celsius();
     let rh = state.humidity_percent();
-    // Estimate annual rainfall from humidity: tropical humid ~2000mm, arid ~100mm
+    // Rainfall proxy from humidity: 2500 mm × RH
     let rainfall_mm = (rh / 100.0) * 2500.0;
     chemical_weathering_rate(temp_c, rainfall_mm)
 }
 
 /// Erosion rate driven by atmospheric conditions.
 ///
-/// Uses wind speed (from Beaufort scale estimate based on stability) and
-/// precipitation intensity proxy from atmospheric state.
+/// Uses a rainfall-intensity proxy from the atmospheric state's humidity,
+/// 60 mm/h × RH, with [`erosion_rate`]. Wind is not considered.
 ///
 /// - `slope_degrees`: terrain slope
 /// - `vegetation_cover`: vegetation cover fraction (0.0-1.0)

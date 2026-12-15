@@ -46,12 +46,45 @@ pub enum GeologicalProcess {
 /// assert!(rock.density > 0.0);
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "RockRaw")]
 pub struct Rock {
     pub name: String,
     pub rock_type: RockType,
     pub density: f64,  // g/cm³
     pub porosity: f64, // 0.0-1.0
     pub primary_minerals: Vec<String>,
+}
+
+/// Unvalidated wire form of [`Rock`]; deserialization goes through
+/// [`Rock::new`].
+#[derive(Deserialize)]
+#[serde(rename = "Rock")]
+struct RockRaw {
+    name: String,
+    rock_type: RockType,
+    density: f64,
+    porosity: f64,
+    primary_minerals: Vec<String>,
+}
+
+impl TryFrom<RockRaw> for Rock {
+    type Error = crate::KhanijError;
+
+    fn try_from(raw: RockRaw) -> Result<Self, Self::Error> {
+        let (density, porosity) = (raw.density, raw.porosity);
+        Self::new(
+            raw.name,
+            raw.rock_type,
+            density,
+            porosity,
+            raw.primary_minerals,
+        )
+        .ok_or_else(|| {
+            crate::KhanijError::InvalidComposition(format!(
+                "rock density {density} must be finite and > 0, porosity {porosity} in 0-1"
+            ))
+        })
+    }
 }
 
 impl Rock {
@@ -71,9 +104,10 @@ impl Rock {
     /// );
     /// assert!(rock.is_some());
     ///
-    /// // Invalid density is rejected
+    /// // Invalid density is rejected (so are NaN and infinity)
     /// let bad = Rock::new("Bad", RockType::Igneous, -1.0, 0.5, vec![]);
     /// assert!(bad.is_none());
+    /// assert!(Rock::new("Bad", RockType::Igneous, f64::NAN, 0.5, vec![]).is_none());
     /// ```
     #[must_use]
     pub fn new(
@@ -83,7 +117,7 @@ impl Rock {
         porosity: f64,
         primary_minerals: Vec<String>,
     ) -> Option<Self> {
-        if density <= 0.0 || !(0.0..=1.0).contains(&porosity) {
+        if !(density > 0.0 && density.is_finite()) || !(0.0..=1.0).contains(&porosity) {
             return None;
         }
         Some(Self {
@@ -436,5 +470,45 @@ mod tests {
         let bd = bulk_density(grain, phi, 0.001); // air-filled
         let recovered = porosity_from_density(bd, grain);
         assert!((recovered - phi).abs() < 0.01);
+    }
+
+    #[test]
+    fn rock_rejects_non_finite_density() {
+        assert!(Rock::new("x", RockType::Igneous, f64::INFINITY, 0.1, vec![]).is_none());
+        assert!(Rock::new("x", RockType::Igneous, 2.7, f64::NAN, vec![]).is_none());
+    }
+
+    #[test]
+    fn rock_deserialize_validates() {
+        let granite = Rock::granite();
+        let json = serde_json::to_string(&granite).unwrap();
+        let back: Rock = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.name, granite.name);
+        assert!((back.density - granite.density).abs() < 1e-12);
+        let bad = json.replace("\"porosity\":", "\"porosity\":7.0,\"x\":");
+        assert!(serde_json::from_str::<Rock>(&bad).is_err());
+        let neg = r#"{"name":"x","rock_type":"Igneous","density":-2.0,"porosity":0.1,"primary_minerals":[]}"#;
+        assert!(serde_json::from_str::<Rock>(neg).is_err());
+    }
+
+    #[test]
+    fn rock_enums_serde_roundtrip() {
+        for t in [
+            RockType::Igneous,
+            RockType::Sedimentary,
+            RockType::Metamorphic,
+        ] {
+            let back: RockType = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+            assert_eq!(t, back);
+        }
+        for p in [
+            GeologicalProcess::Weathering,
+            GeologicalProcess::Melting,
+            GeologicalProcess::Metamorphism,
+        ] {
+            let back: GeologicalProcess =
+                serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+            assert_eq!(p, back);
+        }
     }
 }

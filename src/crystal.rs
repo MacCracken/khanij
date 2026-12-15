@@ -25,7 +25,8 @@ pub enum CrystalSystem {
 }
 
 impl CrystalSystem {
-    /// Number of symmetry elements.
+    /// Order of the system's holohedral (highest-symmetry) point group:
+    /// m3̄m 48, 6/mmm 24, 4/mmm 16, 3̄m 12, mmm 8, 2/m 4, 1̄ 2.
     ///
     /// # Examples
     ///

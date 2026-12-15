@@ -1,5 +1,13 @@
 //! Geologic timescale — eons, eras, periods, and epochs with absolute age
 //! ranges in millions of years ago (Ma).
+//!
+//! Boundary ages follow the ICS International Chronostratigraphic Chart
+//! v2026/06 (unchanged from v2024/12 for these units): e.g. base Cretaceous
+//! 143.1 Ma, base Devonian 419.62 Ma, base Ordovician 486.85 Ma, base
+//! Archean 4031 Ma, base Hadean 4567 Ma.
+//!
+//! An age exactly on a boundary belongs to the younger unit, whose base the
+//! boundary defines (66.0 Ma is Paleogene); 0 Ma is the Holocene.
 
 use serde::{Deserialize, Serialize};
 
@@ -28,14 +36,18 @@ impl TimeInterval {
     /// ```
     /// # use khanij::*;
     /// let dur = Period::Jurassic.interval().duration_ma();
-    /// assert!((dur - 56.4).abs() < 0.1);
+    /// assert!((dur - 58.3).abs() < 0.1);
     /// ```
     #[must_use]
     pub fn duration_ma(&self) -> f64 {
         self.start_ma - self.end_ma
     }
 
-    /// Check if an age (in Ma) falls within this interval.
+    /// Check if an age (in Ma) falls within this interval: `(end, start]`.
+    ///
+    /// The older boundary is the interval's base (its GSSP or GSSA), so it
+    /// belongs to the interval; the younger boundary belongs to the next
+    /// interval. An interval ending at the present (0 Ma) also contains 0.
     ///
     /// # Examples
     ///
@@ -43,11 +55,13 @@ impl TimeInterval {
     /// # use khanij::*;
     /// let jurassic = Period::Jurassic.interval();
     /// assert!(jurassic.contains_age(150.0));
+    /// assert!(jurassic.contains_age(201.4)); // its base
+    /// assert!(!jurassic.contains_age(143.1)); // base of the Cretaceous
     /// assert!(!jurassic.contains_age(50.0));
     /// ```
     #[must_use]
     pub fn contains_age(&self, age_ma: f64) -> bool {
-        age_ma >= self.end_ma && age_ma < self.start_ma
+        age_ma <= self.start_ma && (age_ma > self.end_ma || (self.end_ma == 0.0 && age_ma == 0.0))
     }
 }
 
@@ -82,19 +96,19 @@ impl Eon {
     /// ```
     /// # use khanij::*;
     /// let archean = Eon::Archean.interval();
-    /// assert!((archean.start_ma - 4000.0).abs() < 0.1);
+    /// assert!((archean.start_ma - 4031.0).abs() < 0.1);
     /// ```
     #[must_use]
     pub fn interval(&self) -> TimeInterval {
         match self {
             Self::Hadean => TimeInterval {
                 name: "Hadean",
-                start_ma: 4600.0,
-                end_ma: 4000.0,
+                start_ma: 4567.0,
+                end_ma: 4031.0,
             },
             Self::Archean => TimeInterval {
                 name: "Archean",
-                start_ma: 4000.0,
+                start_ma: 4031.0,
                 end_ma: 2500.0,
             },
             Self::Proterozoic => TimeInterval {
@@ -158,11 +172,11 @@ impl Era {
             Self::Paleozoic => TimeInterval {
                 name: "Paleozoic",
                 start_ma: 538.8,
-                end_ma: 251.9,
+                end_ma: 251.902,
             },
             Self::Mesozoic => TimeInterval {
                 name: "Mesozoic",
-                start_ma: 251.9,
+                start_ma: 251.902,
                 end_ma: 66.0,
             },
             Self::Cenozoic => TimeInterval {
@@ -232,7 +246,7 @@ impl Period {
     /// ```
     /// # use khanij::*;
     /// let cretaceous = Period::Cretaceous.interval();
-    /// assert!((cretaceous.start_ma - 145.0).abs() < 0.1);
+    /// assert!((cretaceous.start_ma - 143.1).abs() < 0.1);
     /// ```
     #[must_use]
     pub fn interval(&self) -> TimeInterval {
@@ -240,56 +254,56 @@ impl Period {
             Self::Cambrian => TimeInterval {
                 name: "Cambrian",
                 start_ma: 538.8,
-                end_ma: 485.4,
+                end_ma: 486.85,
             },
             Self::Ordovician => TimeInterval {
                 name: "Ordovician",
-                start_ma: 485.4,
-                end_ma: 443.8,
+                start_ma: 486.85,
+                end_ma: 443.1,
             },
             Self::Silurian => TimeInterval {
                 name: "Silurian",
-                start_ma: 443.8,
-                end_ma: 419.2,
+                start_ma: 443.1,
+                end_ma: 419.62,
             },
             Self::Devonian => TimeInterval {
                 name: "Devonian",
-                start_ma: 419.2,
-                end_ma: 358.9,
+                start_ma: 419.62,
+                end_ma: 358.86,
             },
             Self::Carboniferous => TimeInterval {
                 name: "Carboniferous",
-                start_ma: 358.9,
+                start_ma: 358.86,
                 end_ma: 298.9,
             },
             Self::Permian => TimeInterval {
                 name: "Permian",
                 start_ma: 298.9,
-                end_ma: 251.9,
+                end_ma: 251.902,
             },
             Self::Triassic => TimeInterval {
                 name: "Triassic",
-                start_ma: 251.9,
+                start_ma: 251.902,
                 end_ma: 201.4,
             },
             Self::Jurassic => TimeInterval {
                 name: "Jurassic",
                 start_ma: 201.4,
-                end_ma: 145.0,
+                end_ma: 143.1,
             },
             Self::Cretaceous => TimeInterval {
                 name: "Cretaceous",
-                start_ma: 145.0,
+                start_ma: 143.1,
                 end_ma: 66.0,
             },
             Self::Paleogene => TimeInterval {
                 name: "Paleogene",
                 start_ma: 66.0,
-                end_ma: 23.03,
+                end_ma: 23.04,
             },
             Self::Neogene => TimeInterval {
                 name: "Neogene",
-                start_ma: 23.03,
+                start_ma: 23.04,
                 end_ma: 2.58,
             },
             Self::Quaternary => TimeInterval {
@@ -395,16 +409,16 @@ impl Epoch {
             Self::Oligocene => TimeInterval {
                 name: "Oligocene",
                 start_ma: 33.9,
-                end_ma: 23.03,
+                end_ma: 23.04,
             },
             Self::Miocene => TimeInterval {
                 name: "Miocene",
-                start_ma: 23.03,
-                end_ma: 5.33,
+                start_ma: 23.04,
+                end_ma: 5.333,
             },
             Self::Pliocene => TimeInterval {
                 name: "Pliocene",
-                start_ma: 5.33,
+                start_ma: 5.333,
                 end_ma: 2.58,
             },
             Self::Pleistocene => TimeInterval {
@@ -533,7 +547,7 @@ pub fn epoch_at_age(age_ma: f64) -> Option<Epoch> {
 /// assert_eq!(pos.period, Some(Period::Jurassic));
 /// assert_eq!(pos.epoch, None); // pre-Cenozoic
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct StratigraphicPosition {
     pub age_ma: f64,
     pub eon: Option<Eon>,
@@ -670,7 +684,7 @@ mod tests {
 
     #[test]
     fn duration_positive() {
-        for p in Period::ALL {
+        for &p in Period::ALL {
             assert!(
                 p.interval().duration_ma() > 0.0,
                 "{} should have positive duration",
@@ -710,5 +724,70 @@ mod tests {
     #[test]
     fn seven_epochs() {
         assert_eq!(Epoch::ALL.len(), 7);
+    }
+
+    #[test]
+    fn ics_2026_boundaries() {
+        assert_eq!(Period::Cretaceous.interval().start_ma, 143.1);
+        assert_eq!(Period::Devonian.interval().start_ma, 419.62);
+        assert_eq!(Period::Silurian.interval().start_ma, 443.1);
+        assert_eq!(Period::Ordovician.interval().start_ma, 486.85);
+        assert_eq!(Period::Carboniferous.interval().start_ma, 358.86);
+        assert_eq!(Period::Triassic.interval().start_ma, 251.902);
+        assert_eq!(Epoch::Miocene.interval().start_ma, 23.04);
+        assert_eq!(Epoch::Pliocene.interval().start_ma, 5.333);
+        assert_eq!(Eon::Archean.interval().start_ma, 4031.0);
+        assert_eq!(Eon::Hadean.interval().start_ma, 4567.0);
+        // Eras and periods share their boundaries
+        assert_eq!(
+            Era::Mesozoic.interval().start_ma,
+            Period::Triassic.interval().start_ma
+        );
+        assert_eq!(
+            Era::Cenozoic.interval().start_ma,
+            Period::Paleogene.interval().start_ma
+        );
+    }
+
+    #[test]
+    fn boundary_ages_belong_to_younger_unit() {
+        assert_eq!(period_at_age(66.0), Some(Period::Paleogene));
+        assert_eq!(period_at_age(143.1), Some(Period::Cretaceous));
+        assert_eq!(period_at_age(538.8), Some(Period::Cambrian));
+        assert_eq!(era_at_age(251.902), Some(Era::Mesozoic));
+        assert_eq!(epoch_at_age(0.0), Some(Epoch::Holocene));
+        assert_eq!(period_at_age(0.0), Some(Period::Quaternary));
+        assert_eq!(eon_at_age(4567.0), Some(Eon::Hadean));
+        assert_eq!(eon_at_age(4567.5), None); // older than the Solar System
+        assert_eq!(eon_at_age(-1.0), None); // the future
+        assert_eq!(eon_at_age(f64::NAN), None);
+    }
+
+    #[test]
+    fn timescale_serde_roundtrip() {
+        for &e in Eon::ALL {
+            let back: Eon = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+            assert_eq!(e, back);
+        }
+        for &e in Era::ALL {
+            let back: Era = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+            assert_eq!(e, back);
+        }
+        for &p in Period::ALL {
+            let back: Period = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+            assert_eq!(p, back);
+        }
+        for &e in Epoch::ALL {
+            let back: Epoch = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+            assert_eq!(e, back);
+        }
+        // `TimeInterval` borrows its name, so it deserializes from 'static data.
+        let json: &'static str = r#"{"name":"Jurassic","start_ma":201.4,"end_ma":143.1}"#;
+        let back: TimeInterval = serde_json::from_str(json).unwrap();
+        assert_eq!(back, Period::Jurassic.interval());
+        let pos = classify_age(10.0);
+        let back: StratigraphicPosition =
+            serde_json::from_str(&serde_json::to_string(&pos).unwrap()).unwrap();
+        assert_eq!(back, pos);
     }
 }

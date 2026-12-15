@@ -21,7 +21,8 @@ use pravash::{FluidConfig, FluidParticle};
 pub mod fluids {
     use pravash::FluidMaterial;
 
-    /// Fresh groundwater at ~15°C.
+    /// Fresh water at 20 °C (pravash `FluidMaterial::WATER`, μ = 1.0 mPa·s;
+    /// at 15 °C groundwater μ ≈ 1.14 mPa·s).
     pub const GROUNDWATER: FluidMaterial = FluidMaterial::WATER;
 
     /// Basaltic lava (~1100°C). High density, very high viscosity.
@@ -49,6 +50,9 @@ pub mod fluids {
         FluidMaterial::custom(density, viscosity, 0.073, 1500.0).ok()
     }
 
+    /// Random close packing fraction of spheres, φ_m in Krieger–Dougherty.
+    const MAX_PACKING: f64 = 0.64;
+
     /// Create a sediment-laden flow (turbidity current / debris flow).
     /// - `sediment_fraction`: volume fraction of suspended sediment (0.0-0.6)
     ///
@@ -66,14 +70,19 @@ pub mod fluids {
         }
         // Mixture density: water + sediment (quartz ~2650 kg/m³)
         let density = 1000.0 * (1.0 - sediment_fraction) + 2650.0 * sediment_fraction;
-        // Einstein viscosity for dilute suspensions: μ_eff = μ(1 + 2.5φ)
-        let viscosity = 0.001 * (1.0 + 2.5 * sediment_fraction);
+        // Krieger–Dougherty: μ_eff = μ(1 − φ/φ_m)^(−[η]φ_m), [η] = 2.5 and
+        // random close packing φ_m = 0.64. Reduces to Einstein's 1 + 2.5φ
+        // when dilute, and rises steeply towards debris-flow concentrations
+        // (2.75× at φ = 0.3, ~84× at φ = 0.6).
+        let viscosity = 0.001 * (1.0 - sediment_fraction / MAX_PACKING).powf(-2.5 * MAX_PACKING);
         FluidMaterial::custom(density, viscosity, 0.073, 1500.0).ok()
     }
 }
 
 /// Terminal settling velocity of a sediment grain using Stokes' law
-/// (valid for Re < 1, i.e., fine silt and clay).
+/// (valid for Re < 1, i.e., quartz grains finer than ~0.1 mm in water; for
+/// coarser grains it overestimates — 0.5 mm gives 0.22 m/s against a
+/// measured ~0.07 m/s).
 ///
 /// - `grain_density`: density of grain in kg/m³ (quartz: 2650)
 /// - `fluid_density`: density of fluid in kg/m³ (water: 1000)
@@ -85,8 +94,9 @@ pub mod fluids {
 ///
 /// ```
 /// # use khanij::*;
-/// let v = stokes_settling_velocity(2650.0, 1000.0, 0.0005, 0.001, 9.81);
-/// assert!(v > 0.1 && v < 1.0);
+/// // 20 µm silt: v ≈ 0.36 mm/s, grain Reynolds number ≈ 0.007
+/// let v = stokes_settling_velocity(2650.0, 1000.0, 2e-5, 0.001, 9.81);
+/// assert!((v - 3.6e-4).abs() < 1e-5);
 /// ```
 #[must_use]
 pub fn stokes_settling_velocity(
@@ -195,7 +205,12 @@ pub fn sediment_drag_force(
     )
 }
 
-/// Terminal velocity of a falling rock or grain using pravash.
+/// Terminal velocity of a falling rock or grain using pravash:
+/// v_t = √(2·m·g / (ρ_f·C_d·A)).
+///
+/// The formula has no buoyancy term. For a grain in water pass its buoyant
+/// mass m·(1 − ρ_f/ρ_s) — otherwise quartz in water comes out
+/// √(2650/1650) = 1.27× too fast; in air the difference is negligible.
 ///
 /// - `mass`: kg
 /// - `gravity`: m/s²
@@ -278,6 +293,9 @@ pub mod storativity {
 #[must_use]
 pub fn well_function(u: f64) -> f64 {
     use hisab::calc;
+    if u.is_nan() {
+        return f64::NAN; // `.max(0.0)` below would turn it into 0
+    }
     if u <= 0.0 {
         return f64::INFINITY;
     }
@@ -300,7 +318,10 @@ pub fn well_function(u: f64) -> f64 {
 /// - `distance_m`: r, distance from well in metres
 /// - `time_seconds`: t, time since pumping began
 ///
-/// Returns drawdown in metres.
+/// Returns drawdown in metres: 0 before pumping starts (t ≤ 0) or for
+/// Q = 0, ±∞ at the well axis (r = 0; negative for injection), and NaN for
+/// non-positive transmissivity or storativity, negative distance, or any
+/// NaN input.
 ///
 /// # Examples
 ///
@@ -308,6 +329,7 @@ pub fn well_function(u: f64) -> f64 {
 /// # use khanij::*;
 /// let s = theis_drawdown(0.01, 0.001, 1e-4, 10.0, 86400.0);
 /// assert!(s > 0.0);
+/// assert!(theis_drawdown(0.01, -0.001, 1e-4, 10.0, 86400.0).is_nan());
 /// ```
 #[must_use]
 pub fn theis_drawdown(
@@ -317,8 +339,14 @@ pub fn theis_drawdown(
     distance_m: f64,
     time_seconds: f64,
 ) -> f64 {
-    if transmissivity <= 0.0 || storativity <= 0.0 || time_seconds <= 0.0 || distance_m <= 0.0 {
-        return 0.0;
+    if let Some(early) = drawdown_guard(
+        pumping_rate,
+        transmissivity,
+        storativity,
+        distance_m,
+        time_seconds,
+    ) {
+        return early;
     }
     let u = distance_m.powi(2) * storativity / (4.0 * transmissivity * time_seconds);
     let w = well_function(u);
@@ -330,7 +358,9 @@ pub fn theis_drawdown(
 ///
 /// s ≈ Q / (4π·T) · [ln(2.25·T·t / (r²·S))]
 ///
-/// Same parameters as `theis_drawdown`.
+/// Same parameters and invalid-input results as `theis_drawdown`; returns 0
+/// beyond the radius of influence, where the approximation's logarithm
+/// turns negative.
 ///
 /// # Examples
 ///
@@ -347,14 +377,55 @@ pub fn cooper_jacob_drawdown(
     distance_m: f64,
     time_seconds: f64,
 ) -> f64 {
-    if transmissivity <= 0.0 || storativity <= 0.0 || time_seconds <= 0.0 || distance_m <= 0.0 {
-        return 0.0;
+    if let Some(early) = drawdown_guard(
+        pumping_rate,
+        transmissivity,
+        storativity,
+        distance_m,
+        time_seconds,
+    ) {
+        return early;
     }
     let arg = 2.25 * transmissivity * time_seconds / (distance_m.powi(2) * storativity);
     if arg <= 1.0 {
         return 0.0; // approximation not valid
     }
     pumping_rate / (4.0 * std::f64::consts::PI * transmissivity) * arg.ln()
+}
+
+/// Shared input handling for the drawdown functions: `Some(result)` when it
+/// is decided without the formula (NaN for invalid input, 0 before pumping,
+/// ∞ at the well axis).
+fn drawdown_guard(
+    pumping_rate: f64,
+    transmissivity: f64,
+    storativity: f64,
+    distance_m: f64,
+    time_seconds: f64,
+) -> Option<f64> {
+    if [
+        pumping_rate,
+        transmissivity,
+        storativity,
+        distance_m,
+        time_seconds,
+    ]
+    .iter()
+    .any(|x| x.is_nan())
+        || transmissivity <= 0.0
+        || storativity <= 0.0
+        || distance_m < 0.0
+    {
+        return Some(f64::NAN);
+    }
+    if time_seconds <= 0.0 || pumping_rate == 0.0 {
+        return Some(0.0);
+    }
+    if distance_m == 0.0 {
+        // ±∞: drawdown for pumping, mounding (negative) for injection
+        return Some(f64::INFINITY.copysign(pumping_rate));
+    }
+    None
 }
 
 /// Radius of influence of a pumping well (where drawdown ≈ 0).
@@ -365,7 +436,8 @@ pub fn cooper_jacob_drawdown(
 /// - `storativity`: S (dimensionless)
 /// - `time_seconds`: time since pumping began
 ///
-/// Returns radius in metres.
+/// Returns radius in metres (Cooper-Jacob r₀): 0 for t ≤ 0, NaN for
+/// non-positive transmissivity or storativity.
 ///
 /// # Examples
 ///
@@ -373,9 +445,16 @@ pub fn cooper_jacob_drawdown(
 /// # use khanij::*;
 /// let r = radius_of_influence(0.001, 1e-4, 86400.0);
 /// assert!(r > 0.0);
+/// assert!(radius_of_influence(0.001, 0.0, 86400.0).is_nan());
 /// ```
 #[must_use]
 pub fn radius_of_influence(transmissivity: f64, storativity: f64, time_seconds: f64) -> f64 {
+    if !(transmissivity > 0.0 && storativity > 0.0) || time_seconds.is_nan() {
+        return f64::NAN;
+    }
+    if time_seconds <= 0.0 {
+        return 0.0;
+    }
     (2.25 * transmissivity * time_seconds / storativity).sqrt()
 }
 
@@ -445,7 +524,7 @@ pub fn water_particle(x: f64, y: f64) -> FluidParticle {
 /// let regime = transport_regime(0.001, 0.5);
 /// assert_eq!(regime, TransportRegime::Erosion);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TransportRegime {
     /// Velocity too low — sediment deposits on the bed.
     Deposition,
@@ -455,11 +534,24 @@ pub enum TransportRegime {
     Erosion,
 }
 
+/// Grain size (m) at the minimum of the erosion curve in
+/// [`hjulstrom_erosion_velocity`].
+const HJULSTROM_MIN_D: f64 = 4e-4;
+
 /// Hjulström curve: critical erosion velocity for a given grain diameter.
 ///
-/// Returns the approximate flow velocity (m/s) needed to erode a grain from
-/// the bed. The curve is U-shaped: fine cohesive clays need high velocity,
-/// medium sand needs the least, coarse gravel needs high velocity again.
+/// Returns the approximate mean flow velocity (m/s, about 1 m above the bed)
+/// needed to erode a grain from the bed. The curve is U-shaped: fine
+/// cohesive clays need high velocity, medium sand (~0.4 mm) the least,
+/// coarse gravel high velocity again. A continuous two-branch fit:
+///
+/// - d ≥ 0.4 mm: v = 10·√d (grain weight; 0.2 m/s at 0.4 mm, 1 m/s at
+///   10 mm, 3.2 m/s at 100 mm)
+/// - d < 0.4 mm: v = 0.2·(0.4 mm / d)^0.4 (cohesion; 0.87 m/s at 10 µm),
+///   evaluated at 1 µm for anything finer (2.2 m/s)
+///
+/// The empirical curve is a broad band (Hjulström 1935; Sundborg 1956), so
+/// treat values as ±50 %. NaN or negative diameters give NaN.
 ///
 /// - `grain_diameter_m`: grain diameter in metres
 ///
@@ -470,26 +562,32 @@ pub enum TransportRegime {
 /// let sand = hjulstrom_erosion_velocity(0.0005);
 /// let clay = hjulstrom_erosion_velocity(0.00001);
 /// assert!(sand < clay);
+/// assert!((hjulstrom_erosion_velocity(0.01) - 1.0).abs() < 1e-12);
 /// ```
 #[must_use]
 pub fn hjulstrom_erosion_velocity(grain_diameter_m: f64) -> f64 {
-    let d = grain_diameter_m;
-    if d < 1e-6 {
-        // Colloidal — very high erosion velocity (cohesion dominates)
-        5.0
-    } else if d < 6.25e-5 {
-        // Clay to fine silt — cohesion curve: v ∝ d^(-0.4)
-        0.1 * (6.25e-5 / d).powf(0.4)
+    if grain_diameter_m.is_nan() || grain_diameter_m < 0.0 {
+        return f64::NAN;
+    }
+    let d = grain_diameter_m.max(1e-6);
+    if d >= HJULSTROM_MIN_D {
+        10.0 * d.sqrt()
     } else {
-        // Silt to boulders — gravity/inertia curve: v ∝ d^0.5
-        4.0 * d.sqrt()
+        10.0 * HJULSTROM_MIN_D.sqrt() * (HJULSTROM_MIN_D / d).powf(0.4)
     }
 }
 
 /// Hjulström curve: critical deposition (settling) velocity.
 ///
-/// Below this velocity, grains settle out of suspension.
-/// Uses an empirical fit to the lower Hjulström curve.
+/// Below this velocity, grains settle out of suspension. Uses the settling
+/// velocity of natural quartz grains in 20 °C water from Ferguson & Church
+/// (2004), which follows the lower Hjulström curve:
+///
+/// w = R·g·d² / (18ν + √(0.75·R·g·d³)), R = 1.65, ν = 10⁻⁶ m²/s
+///
+/// (7.5 mm/s at 0.1 mm, 0.126 m/s at 1 mm; Stokes' law for fine grains,
+/// a constant drag coefficient for gravel). NaN or negative diameters give
+/// NaN.
 ///
 /// - `grain_diameter_m`: grain diameter in metres
 ///
@@ -500,18 +598,23 @@ pub fn hjulstrom_erosion_velocity(grain_diameter_m: f64) -> f64 {
 /// let fine = hjulstrom_deposition_velocity(0.0001);
 /// let coarse = hjulstrom_deposition_velocity(0.001);
 /// assert!(coarse > fine);
+/// assert!((coarse - 0.126).abs() < 0.001);
 /// ```
 #[must_use]
 pub fn hjulstrom_deposition_velocity(grain_diameter_m: f64) -> f64 {
+    const R: f64 = 1.65; // submerged specific gravity of quartz
+    const G: f64 = 9.81;
+    const NU: f64 = 1.0e-6; // water at 20 °C, m²/s
     let d = grain_diameter_m;
-    // Empirical lower Hjulström curve: settling-dominated for coarse grains,
-    // with a floor for very fine particles (Brownian keeps them suspended).
-    // Calibrated: ~0.01 m/s for fine sand (0.1mm), ~0.05 m/s for 1mm.
-    let v = 1.6 * d.powf(0.8);
-    v.max(0.001)
+    if d.is_nan() || d < 0.0 {
+        return f64::NAN;
+    }
+    R * G * d * d / (18.0 * NU + (0.75 * R * G * d * d * d).sqrt())
 }
 
 /// Classify the sediment transport regime for a given grain size and flow velocity.
+///
+/// NaN inputs give `Deposition`.
 ///
 /// - `grain_diameter_m`: grain diameter in metres
 /// - `flow_velocity`: water velocity in m/s
@@ -540,6 +643,9 @@ pub fn transport_regime(grain_diameter_m: f64, flow_velocity: f64) -> TransportR
 ///
 /// θ = τ / ((ρ_s - ρ_f) · g · d)
 ///
+/// Returns NaN when the grain is not denser than the fluid or the diameter
+/// is not positive (the parameter is undefined there).
+///
 /// - `shear_stress`: bed shear stress in Pa
 /// - `grain_density`: grain density in kg/m³ (quartz: 2650)
 /// - `fluid_density`: fluid density in kg/m³ (water: 1000)
@@ -561,10 +667,59 @@ pub fn shields_parameter(
     grain_diameter_m: f64,
     gravity: f64,
 ) -> f64 {
+    if !(grain_density > fluid_density && grain_diameter_m > 0.0) {
+        return f64::NAN;
+    }
     shear_stress / ((grain_density - fluid_density) * gravity * grain_diameter_m)
 }
 
-/// Critical Shields parameter threshold for incipient motion (~0.047 for turbulent flow).
+/// Critical Shields parameter for incipient motion, Soulsby & Whitehouse
+/// (1997):
+///
+/// θ_cr = 0.30 / (1 + 1.2·D*) + 0.055·(1 − e^(−0.020·D*)),
+/// D* = d·[g·(s − 1)/ν²]^(1/3)
+///
+/// It falls from ~0.1 for silt to a minimum of ~0.03 for medium–coarse sand
+/// and tends to 0.055 for gravel ([`SHIELDS_CRITICAL`] is a single
+/// coarse-sand value).
+///
+/// - `grain_diameter_m`: grain diameter in metres
+/// - `grain_density`, `fluid_density`: kg/m³
+/// - `kinematic_viscosity`: ν in m²/s (water at 20 °C: 1.0e-6)
+/// - `gravity`: m/s²
+///
+/// Returns NaN for a grain no denser than the fluid or non-positive
+/// diameter or viscosity.
+///
+/// # Examples
+///
+/// ```
+/// # use khanij::*;
+/// let medium_sand = critical_shields_parameter(5e-4, 2650.0, 1000.0, 1e-6, 9.81);
+/// assert!((medium_sand - 0.031).abs() < 0.001);
+/// let silt = critical_shields_parameter(6.25e-5, 2650.0, 1000.0, 1e-6, 9.81);
+/// assert!(silt > 0.1);
+/// ```
+#[must_use]
+pub fn critical_shields_parameter(
+    grain_diameter_m: f64,
+    grain_density: f64,
+    fluid_density: f64,
+    kinematic_viscosity: f64,
+    gravity: f64,
+) -> f64 {
+    if !(grain_density > fluid_density && grain_diameter_m > 0.0 && kinematic_viscosity > 0.0) {
+        return f64::NAN;
+    }
+    let s = grain_density / fluid_density;
+    let d_star = grain_diameter_m
+        * (gravity * (s - 1.0) / (kinematic_viscosity * kinematic_viscosity)).cbrt();
+    0.30 / (1.0 + 1.2 * d_star) + 0.055 * (1.0 - (-0.020 * d_star).exp())
+}
+
+/// A single critical Shields value, 0.047 (Meyer-Peter & Müller), suitable
+/// for coarse sand to gravel in turbulent flow. For grain-size dependent
+/// thresholds use [`critical_shields_parameter`].
 ///
 /// # Examples
 ///
@@ -574,7 +729,10 @@ pub fn shields_parameter(
 /// ```
 pub const SHIELDS_CRITICAL: f64 = 0.047;
 
-/// Check if a grain will be mobilised (Shields parameter > critical).
+/// Check if a grain will be mobilised: Shields parameter above the
+/// Soulsby–Whitehouse critical value ([`critical_shields_parameter`]) for
+/// the grain in water (dynamic viscosity 1.0 mPa·s at the given fluid
+/// density). Grains no denser than the fluid return `false`.
 ///
 /// # Examples
 ///
@@ -591,14 +749,18 @@ pub fn is_grain_mobile(
     grain_diameter_m: f64,
     gravity: f64,
 ) -> bool {
+    let nu = WATER_DYNAMIC_VISCOSITY / fluid_density;
     shields_parameter(
         shear_stress,
         grain_density,
         fluid_density,
         grain_diameter_m,
         gravity,
-    ) > SHIELDS_CRITICAL
+    ) > critical_shields_parameter(grain_diameter_m, grain_density, fluid_density, nu, gravity)
 }
+
+/// Dynamic viscosity of water at 20 °C (Pa·s), used by [`is_grain_mobile`].
+const WATER_DYNAMIC_VISCOSITY: f64 = 1.0e-3;
 
 #[cfg(test)]
 mod tests {
@@ -609,8 +771,10 @@ mod tests {
         // Medium sand grain: 0.5mm diameter, quartz density
         let v = stokes_settling_velocity(2650.0, 1000.0, 0.0005, 0.001, 9.81);
         assert!(v > 0.0, "sand grain should settle");
-        // Expected ~0.22 m/s for 0.5mm grain (Stokes overestimates for larger grains)
+        // Stokes gives ~0.22 m/s for 0.5mm (it overestimates outside Re < 1;
+        // Ferguson & Church give ~0.07 m/s)
         assert!(v > 0.1 && v < 1.0);
+        assert!(hjulstrom_deposition_velocity(0.0005) < v / 2.0);
     }
 
     #[test]
@@ -776,5 +940,105 @@ mod tests {
     fn well_function_decreasing() {
         assert!(well_function(0.01) > well_function(0.1));
         assert!(well_function(0.1) > well_function(1.0));
+    }
+
+    // --- 1.1.1 audit regressions ---
+
+    #[test]
+    fn hjulstrom_erosion_continuous_with_sand_minimum() {
+        // 1.1.0 jumped 0.52 → 5.0 m/s at 1 µm and 0.10 → 0.032 at 62.5 µm,
+        // with its minimum at 62.5 µm.
+        let mut prev = hjulstrom_erosion_velocity(1e-6);
+        let mut d = 1e-6;
+        let mut min = (f64::INFINITY, 0.0);
+        while d < 1.0 {
+            let v = hjulstrom_erosion_velocity(d);
+            assert!((v / prev - 1.0).abs() < 0.02, "jump at {d}: {prev} -> {v}");
+            if v < min.0 {
+                min = (v, d);
+            }
+            prev = v;
+            d *= 1.01;
+        }
+        assert!(min.1 > 2e-4 && min.1 < 6e-4, "minimum at {} m", min.1);
+        assert!((min.0 - 0.2).abs() < 0.01);
+        assert!(hjulstrom_erosion_velocity(-1.0).is_nan());
+    }
+
+    #[test]
+    fn deposition_below_erosion_everywhere() {
+        let mut d = 1e-6;
+        while d < 1.0 {
+            assert!(
+                hjulstrom_deposition_velocity(d) < hjulstrom_erosion_velocity(d),
+                "{d}"
+            );
+            d *= 1.1;
+        }
+        // Ferguson & Church reference values
+        assert!((hjulstrom_deposition_velocity(1e-4) - 0.0075).abs() < 2e-4);
+    }
+
+    #[test]
+    fn soulsby_whitehouse_threshold() {
+        let cr = |d: f64| critical_shields_parameter(d, 2650.0, 1000.0, 1e-6, 9.81);
+        assert!((cr(1e-4) - 0.077).abs() < 0.002, "{}", cr(1e-4));
+        assert!((cr(5e-4) - 0.031).abs() < 0.001);
+        assert!((cr(6.25e-5) - 0.105).abs() < 0.003);
+        assert!((cr(0.1) - 0.055).abs() < 0.001); // gravel asymptote
+        assert!(cr(1e-3).is_finite());
+        assert!(critical_shields_parameter(1e-3, 900.0, 1000.0, 1e-6, 9.81).is_nan());
+        // Fine sand near the old 0.047 threshold: θ = 0.06 is below θ_cr(0.1 mm)
+        let tau = 0.06 * 1650.0 * 9.81 * 1e-4;
+        assert!(!is_grain_mobile(tau, 2650.0, 1000.0, 1e-4, 9.81));
+    }
+
+    #[test]
+    fn shields_undefined_for_buoyant_or_zero_grain() {
+        assert!(shields_parameter(1.0, 900.0, 1000.0, 1e-3, 9.81).is_nan());
+        assert!(shields_parameter(1.0, 2650.0, 1000.0, 0.0, 9.81).is_nan());
+        assert!(!is_grain_mobile(1.0, 900.0, 1000.0, 1e-3, 9.81));
+    }
+
+    #[test]
+    fn krieger_dougherty_viscosity() {
+        let mu = |phi: f64| fluids::sediment_laden(phi).unwrap().viscosity / 1e-3;
+        assert!((mu(0.3) - 2.75).abs() < 0.02, "{}", mu(0.3));
+        assert!((mu(0.6) - 84.4).abs() < 0.5, "{}", mu(0.6));
+        assert!((mu(0.01) - 1.025).abs() < 0.001); // Einstein limit
+    }
+
+    #[test]
+    fn drawdown_invalid_inputs() {
+        assert!(theis_drawdown(0.01, 0.0, 1e-4, 10.0, 3600.0).is_nan());
+        assert!(theis_drawdown(0.01, 0.001, 1e-4, -1.0, 3600.0).is_nan());
+        assert!(theis_drawdown(0.01, 0.001, 1e-4, f64::NAN, 3600.0).is_nan());
+        assert_eq!(theis_drawdown(0.01, 0.001, 1e-4, 10.0, 0.0), 0.0);
+        assert_eq!(
+            theis_drawdown(0.01, 0.001, 1e-4, 0.0, 3600.0),
+            f64::INFINITY
+        );
+        assert!(cooper_jacob_drawdown(0.01, 0.0, 1e-4, 10.0, 3600.0).is_nan());
+        assert!(well_function(f64::NAN).is_nan());
+        assert!(theis_drawdown(f64::NAN, 0.001, 1e-4, 10.0, 0.0).is_nan());
+        assert_eq!(
+            theis_drawdown(-0.01, 0.001, 1e-4, 0.0, 3600.0),
+            f64::NEG_INFINITY
+        );
+        assert!(radius_of_influence(-1.0, 1e-4, 10.0).is_nan());
+        assert_eq!(radius_of_influence(1e-3, 1e-4, 0.0), 0.0);
+    }
+
+    #[test]
+    fn transport_regime_serde_roundtrip() {
+        for r in [
+            TransportRegime::Deposition,
+            TransportRegime::Transport,
+            TransportRegime::Erosion,
+        ] {
+            let back: TransportRegime =
+                serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+            assert_eq!(r, back);
+        }
     }
 }

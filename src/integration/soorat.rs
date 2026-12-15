@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GeologicGridVisualization {
     /// Rock type ID at each cell (0 = empty). Flattened row-major: `cells[y * nx + x]`.
+    /// Grids with more than 65 535 distinct rock types map the excess to
+    /// `u16::MAX`.
     pub cells: Vec<u16>,
     /// Age (Ma) at each cell (for color mapping).
     pub ages: Vec<f64>,
@@ -27,8 +29,10 @@ impl GeologicGridVisualization {
     #[must_use]
     pub fn from_grid(grid: &crate::grid::GeologicGrid) -> Self {
         let mut rock_types: Vec<String> = vec!["empty".to_string()];
-        let mut cells = Vec::with_capacity(grid.nx * grid.ny);
-        let mut ages = Vec::with_capacity(grid.nx * grid.ny);
+        // Size from the stored cells: `nx × ny` can overflow if the public
+        // dimensions were changed after construction.
+        let mut cells = Vec::with_capacity(grid.cell_count());
+        let mut ages = Vec::with_capacity(grid.cell_count());
 
         for y in 0..grid.ny {
             for x in 0..grid.nx {
@@ -41,7 +45,7 @@ impl GeologicGridVisualization {
                             rock_types.push(unit.rock_type.clone());
                             rock_types.len() - 1
                         });
-                    cells.push(type_idx as u16);
+                    cells.push(u16::try_from(type_idx).unwrap_or(u16::MAX));
                     ages.push(unit.age_ma);
                 } else {
                     cells.push(0);

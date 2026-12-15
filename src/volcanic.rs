@@ -96,8 +96,8 @@ impl Vei {
 
 /// Classify an eruption by its total ejecta volume in m3.
 ///
-/// Volumes at or below 0 are clamped to [`Vei::V0`]; volumes exceeding
-/// 1e12 m3 are classified as [`Vei::V8`].
+/// Volumes below 10⁴ m³ (including zero, negative and NaN) are
+/// [`Vei::V0`]; volumes of 10¹² m³ and more are [`Vei::V8`].
 ///
 /// # Examples
 ///
@@ -109,7 +109,8 @@ impl Vei {
 /// ```
 #[must_use]
 pub fn classify_vei(ejecta_volume_m3: f64) -> Vei {
-    if ejecta_volume_m3 < 1e4 {
+    // NaN lands in V0 rather than falling through to V8
+    if ejecta_volume_m3.is_nan() || ejecta_volume_m3 < 1e4 {
         Vei::V0
     } else if ejecta_volume_m3 < 1e6 {
         Vei::V1
@@ -212,10 +213,17 @@ pub fn classify_magma(sio2: f64) -> MagmaType {
 // Magma viscosity
 // ---------------------------------------------------------------------------
 
-/// Estimate magma dynamic viscosity in Pa-s from SiO2 content and temperature.
+/// Rough relative index of magma dynamic viscosity ("Pa-s") from SiO2 and
+/// temperature.
 ///
-/// Viscosity increases exponentially with SiO2 and decreases with temperature.
-/// Uses a simplified Arrhenius-style model:
+/// **Not a calibrated melt-viscosity model.** This uncited Arrhenius-style
+/// form gives about 10⁶ Pa·s for a basalt at 1200 °C (measured: 10–100 Pa·s,
+/// Giordano et al. 2008) and only a 3.5× rhyolite/basalt contrast at equal
+/// temperature, where real dry melts differ by 10⁵–10⁶. Use it only to rank
+/// compositions; a composition- and H₂O-dependent model (Giordano, Russell &
+/// Dingwell 2008) is on the roadmap.
+///
+/// Viscosity increases exponentially with SiO2 and decreases with temperature:
 ///
 /// ```text
 /// ln(mu) = -6.4 + 0.05 * SiO2(%) + 26_000 / T(K)
@@ -248,13 +256,17 @@ pub fn magma_viscosity(sio2_percent: f64, temperature_c: f64) -> f64 {
 // Eruption column height — Sparks (1986)
 // ---------------------------------------------------------------------------
 
-/// Eruption column height using the Sparks (1986) scaling relation.
+/// Eruption column height from the plume-rise scaling of Wilson & Walker
+/// (1987) / Sparks (1986).
 ///
 /// ```text
 /// H = 0.236 * Q^0.25   (km)
 /// ```
 ///
-/// where `Q` is the mass eruption rate in kg/s.
+/// where `Q` is the mass eruption rate in kg/s. This is Sparks's
+/// H = 8.2·Q_h^0.25 (Q_h in W) with a heat release of about 6.9 × 10⁵ J per
+/// kg of magma; Mastin et al. (2009)'s empirical fit gives 25.7 km at
+/// 10⁸ kg/s against 23.6 km here.
 ///
 /// Returns the height in **kilometres**. Returns 0.0 for non-positive flux.
 ///
@@ -280,14 +292,17 @@ pub fn eruption_column_height(mass_flux_kg_s: f64) -> f64 {
 
 /// Simplified pyroclastic flow runout distance in km.
 ///
-/// Uses an energy-cone model:
+/// Uses an energy-cone model (Sheridan 1979; Malin & Sheridan 1982):
 ///
 /// ```text
 /// R = H / tan(alpha)
 /// ```
 ///
-/// where `H` is the column collapse height in km and `alpha` is the terrain
-/// slope in degrees (clamped to [0.5, 89] to avoid singularities).
+/// where `H` is the height from which the flow collapses (km, typically a
+/// fraction of the total column height, not the column top) and `alpha` is
+/// the energy-line (Heim) angle in degrees — about 5–12° for pyroclastic
+/// density currents — not the terrain slope. `alpha` is clamped to
+/// [0.5, 89] to avoid singularities.
 ///
 /// A minimum slope of 0.5 degrees is enforced to prevent unrealistic infinite runout.
 ///
@@ -477,5 +492,26 @@ mod tests {
         assert_eq!(classify_magma(45.0), MagmaType::Mafic);
         assert_eq!(classify_magma(52.0), MagmaType::Intermediate);
         assert_eq!(classify_magma(63.0), MagmaType::Felsic);
+    }
+
+    #[test]
+    fn vei_nan_is_v0() {
+        // 1.1.0 classified NaN as V8.
+        assert_eq!(classify_vei(f64::NAN), Vei::V0);
+        assert_eq!(classify_vei(-5.0), Vei::V0);
+        assert_eq!(classify_vei(1e12), Vei::V8);
+    }
+
+    #[test]
+    fn volcanic_serde_roundtrip() {
+        for v in [Vei::V0, Vei::V4, Vei::V8] {
+            let back: Vei = serde_json::from_str(&serde_json::to_string(&v).unwrap()).unwrap();
+            assert_eq!(v, back);
+        }
+        for m in [MagmaType::Mafic, MagmaType::Intermediate, MagmaType::Felsic] {
+            let back: MagmaType =
+                serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+            assert_eq!(m, back);
+        }
     }
 }

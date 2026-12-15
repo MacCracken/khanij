@@ -1,4 +1,3 @@
-use hisab::num;
 use serde::{Deserialize, Serialize};
 
 /// Mohs hardness scale (1-10).
@@ -11,7 +10,49 @@ use serde::{Deserialize, Serialize};
 /// assert!((quartz_hardness.value() - 7.0).abs() < f64::EPSILON);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(try_from = "MohsHardnessRaw")]
 pub struct MohsHardness(f64);
+
+/// Unvalidated wire form of [`MohsHardness`]: the same newtype struct (and
+/// name), so every serde format reads exactly what 1.1.0 wrote.
+#[derive(Deserialize)]
+#[serde(rename = "MohsHardness")]
+struct MohsHardnessRaw(f64);
+
+impl TryFrom<MohsHardnessRaw> for MohsHardness {
+    type Error = crate::KhanijError;
+
+    fn try_from(raw: MohsHardnessRaw) -> Result<Self, Self::Error> {
+        Self::try_from(raw.0)
+    }
+}
+
+/// Vickers hardness (HV, kgf/mm²) of the ten Mohs reference minerals, index
+/// `i` holding Mohs `i + 1`: talc, gypsum, calcite, fluorite, apatite,
+/// orthoclase, quartz, topaz, corundum, diamond.
+const MOHS_VICKERS_ANCHORS: [f64; 10] = [
+    27.0, 61.0, 157.0, 315.0, 535.0, 795.0, 1120.0, 1427.0, 2060.0, 10000.0,
+];
+
+impl TryFrom<f64> for MohsHardness {
+    type Error = crate::KhanijError;
+
+    /// Validating conversion (also used by `Deserialize`): rejects values
+    /// outside 1–10 (and NaN), so a deserialized hardness upholds the same
+    /// invariant as [`MohsHardness::new`].
+    fn try_from(value: f64) -> Result<Self, Self::Error> {
+        Self::new(value).ok_or_else(|| {
+            crate::KhanijError::InvalidHardness(format!("Mohs hardness {value} is outside 1-10"))
+        })
+    }
+}
+
+impl From<MohsHardness> for f64 {
+    #[inline]
+    fn from(h: MohsHardness) -> Self {
+        h.0
+    }
+}
 
 impl MohsHardness {
     /// Create a new `MohsHardness` if the value is within the valid range (1-10).
@@ -66,33 +107,29 @@ impl MohsHardness {
         self.0 > other.0
     }
 
-    /// Approximate Vickers hardness (HV) from Mohs hardness.
+    /// Approximate Vickers hardness (HV, kgf/mm²) from Mohs hardness.
     ///
-    /// Uses a cubic polynomial fit to the standard Mohs reference minerals:
-    /// talc(1)→27, gypsum(2)→61, calcite(3)→157, fluorite(4)→315,
-    /// apatite(5)→535, feldspar(6)→795, quartz(7)→1120, topaz(8)→1427,
-    /// corundum(9)→2060, diamond(10)→10000.
+    /// Interpolates log-linearly between the Vickers hardness of the ten
+    /// Mohs reference minerals: talc(1)→27, gypsum(2)→61, calcite(3)→157,
+    /// fluorite(4)→315, apatite(5)→535, orthoclase(6)→795, quartz(7)→1120,
+    /// topaz(8)→1427, corundum(9)→2060, diamond(10)→10000. The result is
+    /// exact at those points, continuous and strictly increasing between
+    /// them. Indentation hardness depends on load and crystal orientation,
+    /// so treat values as ±20% estimates.
     ///
     /// # Examples
     ///
     /// ```
     /// # use khanij::*;
     /// let quartz = MohsHardness::new(7.0).unwrap();
-    /// let hv = quartz.to_vickers();
-    /// assert!(hv > 500.0 && hv < 1200.0); // quartz is in the mid-range
+    /// assert!((quartz.to_vickers() - 1120.0).abs() < 1e-9);
+    /// // Between reference minerals: geometric interpolation
+    /// let h = MohsHardness::new(6.5).unwrap().to_vickers();
+    /// assert!((h - (795.0_f64 * 1120.0).sqrt()).abs() < 1e-6);
     /// ```
     #[must_use]
     pub fn to_vickers(&self) -> f64 {
-        let m = self.0;
-        // Cubic fit: HV = 3.24·M³ - 18.2·M² + 90.3·M - 50.0
-        // Accurate ±15% for Mohs 1-9, underestimates diamond (which is an outlier).
-        // For Mohs >= 9.5, switch to exponential to capture diamond.
-        if m >= 9.5 {
-            // Exponential segment for the corundum-diamond jump
-            2060.0 * ((m - 9.0) * 1.57).exp()
-        } else {
-            3.24 * m.powi(3) - 18.2 * m.powi(2) + 90.3 * m - 50.0
-        }
+        mohs_to_vickers_interp(self.0)
     }
 
     /// Approximate Knoop hardness (HK) from Mohs hardness.
@@ -115,8 +152,9 @@ impl MohsHardness {
 
     /// Convert Vickers hardness back to approximate Mohs hardness.
     ///
-    /// Uses hisab bisection root-finding over the Mohs scale since the
-    /// forward mapping is nonlinear. Returns the Mohs value within ±0.1.
+    /// Exact inverse of [`MohsHardness::to_vickers`]. Returns `None` for
+    /// values outside the reference range (below talc's 27 HV, above
+    /// diamond's 10000 HV) and for NaN.
     ///
     /// # Examples
     ///
@@ -126,16 +164,41 @@ impl MohsHardness {
     /// let original = MohsHardness::new(5.0).unwrap();
     /// let hv = original.to_vickers();
     /// let recovered = MohsHardness::from_vickers(hv).unwrap();
-    /// assert!((original.value() - recovered.value()).abs() < 0.1);
+    /// assert!((original.value() - recovered.value()).abs() < 1e-9);
+    /// assert!(MohsHardness::from_vickers(10.0).is_none());
     /// ```
     #[must_use]
     pub fn from_vickers(hv: f64) -> Option<Self> {
-        if hv <= 0.0 {
+        let first = MOHS_VICKERS_ANCHORS[0];
+        let last = MOHS_VICKERS_ANCHORS[MOHS_VICKERS_ANCHORS.len() - 1];
+        if !(first..=last).contains(&hv) {
             return None;
         }
-        let mohs = num::bisection(|m| Self(m).to_vickers() - hv, 1.0, 10.0, 1e-4, 50).ok()?;
-        Self::new(mohs)
+        let mut mohs = 10.0;
+        for (i, pair) in MOHS_VICKERS_ANCHORS.windows(2).enumerate() {
+            if hv <= pair[1] {
+                mohs = (i + 1) as f64 + (hv / pair[0]).ln() / (pair[1] / pair[0]).ln();
+                break;
+            }
+        }
+        Self::new(mohs.clamp(1.0, 10.0))
     }
+}
+
+/// Log-linear interpolation of [`MOHS_VICKERS_ANCHORS`]; `mohs` is clamped
+/// to 1–10, NaN gives NaN.
+#[inline]
+pub(crate) fn mohs_to_vickers_interp(mohs: f64) -> f64 {
+    if mohs.is_nan() {
+        return f64::NAN;
+    }
+    let m = mohs.clamp(1.0, 10.0);
+    // Segment i spans Mohs i+1 .. i+2; Mohs 10 uses the last segment's end.
+    let i = ((m - 1.0) as usize).min(MOHS_VICKERS_ANCHORS.len() - 2);
+    let lo = MOHS_VICKERS_ANCHORS[i];
+    let hi = MOHS_VICKERS_ANCHORS[i + 1];
+    let t = m - (i + 1) as f64;
+    lo * (hi / lo).powf(t)
 }
 
 /// A mineral with physical properties.
@@ -206,7 +269,7 @@ impl Mineral {
             formula: "SiO₂".into(),
             hardness: MohsHardness(7.0),
             density: 2.65,
-            crystal_system: super::crystal::CrystalSystem::Hexagonal,
+            crystal_system: super::crystal::CrystalSystem::Trigonal,
             luster: Luster::Vitreous,
             color: "colorless/white".into(),
         }
@@ -230,7 +293,7 @@ impl Mineral {
             formula: "CaCO₃".into(),
             hardness: MohsHardness(3.0),
             density: 2.71,
-            crystal_system: super::crystal::CrystalSystem::Hexagonal,
+            crystal_system: super::crystal::CrystalSystem::Trigonal,
             luster: Luster::Vitreous,
             color: "white/colorless".into(),
         }
@@ -363,7 +426,7 @@ impl Mineral {
             formula: "Al₂O₃".into(),
             hardness: MohsHardness(9.0),
             density: 4.02,
-            crystal_system: super::crystal::CrystalSystem::Hexagonal,
+            crystal_system: super::crystal::CrystalSystem::Trigonal,
             luster: Luster::Adamantine,
             color: "varies".into(),
         }
@@ -550,6 +613,107 @@ mod tests {
     fn from_vickers_invalid() {
         assert!(MohsHardness::from_vickers(0.0).is_none());
         assert!(MohsHardness::from_vickers(-100.0).is_none());
+        assert!(MohsHardness::from_vickers(f64::NAN).is_none());
+        assert!(MohsHardness::from_vickers(20_000.0).is_none());
+    }
+
+    #[test]
+    fn vickers_exact_at_reference_minerals() {
+        for (i, &hv) in MOHS_VICKERS_ANCHORS.iter().enumerate() {
+            let m = MohsHardness::new((i + 1) as f64).unwrap();
+            assert!((m.to_vickers() - hv).abs() < 1e-9, "Mohs {}", i + 1);
+            let back = MohsHardness::from_vickers(hv).unwrap();
+            assert!((back.value() - (i + 1) as f64).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn vickers_continuous_and_monotonic() {
+        // 1.1.0's cubic fit jumped from ~1943 to ~4516 HV at Mohs 9.5.
+        let mut prev = 0.0;
+        let mut m = 1.0;
+        while m <= 10.0 {
+            let hv = MohsHardness::new(m).unwrap().to_vickers();
+            assert!(hv > prev, "not increasing at Mohs {m}");
+            if prev > 0.0 {
+                // 0.01 Mohs steps never change HV by more than 2%
+                assert!(hv / prev < 1.02, "jump at Mohs {m}: {prev} -> {hv}");
+            }
+            prev = hv;
+            m += 0.01;
+        }
+    }
+
+    #[test]
+    fn vickers_roundtrip_fractional() {
+        for m in [1.3, 2.5, 4.75, 6.5, 9.2, 9.9] {
+            let hv = MohsHardness::new(m).unwrap().to_vickers();
+            let back = MohsHardness::from_vickers(hv).unwrap();
+            assert!(
+                (back.value() - m).abs() < 1e-9,
+                "{m} -> {hv} -> {}",
+                back.value()
+            );
+        }
+    }
+
+    #[test]
+    fn hardness_serde_is_a_plain_number() {
+        let h = MohsHardness::new(6.5).unwrap();
+        let json = serde_json::to_string(&h).unwrap();
+        assert_eq!(json, "6.5");
+        let back: MohsHardness = serde_json::from_str(&json).unwrap();
+        assert_eq!(h, back);
+    }
+
+    #[test]
+    fn hardness_deserialize_validates() {
+        assert!(serde_json::from_str::<MohsHardness>("0.0").is_err());
+        assert!(serde_json::from_str::<MohsHardness>("11").is_err());
+        assert!(serde_json::from_str::<MohsHardness>("-3").is_err());
+        let bad = r#"{"name":"X","formula":"SiO2","hardness":42.0,"density":2.6,
+            "crystal_system":"Cubic","luster":"Dull","color":"grey"}"#;
+        assert!(serde_json::from_str::<Mineral>(bad).is_err());
+    }
+
+    #[test]
+    fn trigonal_presets() {
+        // α-quartz (P3₁21), calcite and corundum (R-3c) are trigonal.
+        use crate::crystal::CrystalSystem;
+        assert_eq!(Mineral::quartz().crystal_system, CrystalSystem::Trigonal);
+        assert_eq!(Mineral::calcite().crystal_system, CrystalSystem::Trigonal);
+        assert_eq!(Mineral::corundum().crystal_system, CrystalSystem::Trigonal);
+        assert_eq!(Mineral::apatite().crystal_system, CrystalSystem::Hexagonal);
+    }
+
+    #[test]
+    fn mineral_serde_roundtrip_all_presets() {
+        for m in [
+            Mineral::quartz(),
+            Mineral::feldspar(),
+            Mineral::calcite(),
+            Mineral::diamond(),
+            Mineral::talc(),
+            Mineral::olivine(),
+            Mineral::pyrite(),
+            Mineral::magnetite(),
+            Mineral::halite(),
+            Mineral::gypsum(),
+            Mineral::muscovite(),
+            Mineral::fluorite(),
+            Mineral::apatite(),
+            Mineral::corundum(),
+            Mineral::topaz(),
+        ] {
+            // Every preset formula parses under the strict parser
+            assert!(m.parsed_formula().is_some(), "{}: {}", m.name, m.formula);
+            let json = serde_json::to_string(&m).unwrap();
+            let back: Mineral = serde_json::from_str(&json).unwrap();
+            assert_eq!(back.name, m.name);
+            assert_eq!(back.hardness, m.hardness);
+            assert_eq!(back.crystal_system, m.crystal_system);
+            assert_eq!(back.luster, m.luster);
+        }
     }
 }
 

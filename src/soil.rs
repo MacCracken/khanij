@@ -36,24 +36,57 @@ pub enum SoilTexture {
 /// assert_eq!(comp.texture(), SoilTexture::Loam);
 /// ```
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(try_from = "SoilCompositionRaw")]
 pub struct SoilComposition {
     pub sand: f64, // > 0.05mm
     pub silt: f64, // 0.002-0.05mm
     pub clay: f64, // < 0.002mm
 }
 
+/// Unvalidated wire form of [`SoilComposition`]; deserialization goes
+/// through [`SoilComposition::new`].
+#[derive(Deserialize)]
+#[serde(rename = "SoilComposition")]
+struct SoilCompositionRaw {
+    sand: f64,
+    silt: f64,
+    clay: f64,
+}
+
+impl TryFrom<SoilCompositionRaw> for SoilComposition {
+    type Error = crate::KhanijError;
+
+    fn try_from(raw: SoilCompositionRaw) -> Result<Self, Self::Error> {
+        Self::new(raw.sand, raw.silt, raw.clay).ok_or_else(|| {
+            crate::KhanijError::InvalidComposition(format!(
+                "sand {}, silt {}, clay {} must be non-negative and sum to 1 (±0.01)",
+                raw.sand, raw.silt, raw.clay
+            ))
+        })
+    }
+}
+
 impl SoilComposition {
+    /// Create a composition from sand, silt and clay fractions.
+    ///
+    /// Returns `None` unless every fraction is finite and non-negative and
+    /// they sum to 1 within ±0.01. Deserialization applies the same check.
+    ///
     /// # Examples
     ///
     /// ```
     /// # use khanij::*;
     /// assert!(SoilComposition::new(0.40, 0.40, 0.20).is_some());
     /// assert!(SoilComposition::new(0.5, 0.5, 0.5).is_none()); // sum != 1
+    /// assert!(SoilComposition::new(f64::NAN, 0.4, 0.2).is_none());
     /// ```
     #[must_use]
     pub fn new(sand: f64, silt: f64, clay: f64) -> Option<Self> {
-        let sum = sand + silt + clay;
-        if (sum - 1.0).abs() > 0.01 || sand < 0.0 || silt < 0.0 || clay < 0.0 {
+        let valid = |x: f64| x.is_finite() && x >= 0.0;
+        if !(valid(sand) && valid(silt) && valid(clay)) {
+            return None;
+        }
+        if (sand + silt + clay - 1.0).abs() > 0.01 {
             return None;
         }
         Some(Self { sand, silt, clay })
@@ -61,8 +94,25 @@ impl SoilComposition {
 
     /// Classify soil texture from composition using the USDA soil texture triangle.
     ///
-    /// Boundaries follow the standard USDA classification with all 12 texture
-    /// classes reachable. Percentages are expressed as fractions (0.0-1.0).
+    /// Uses the USDA-NRCS class definitions (Soil Survey Manual, USDA
+    /// Handbook 18), with sand, silt and clay in percent:
+    ///
+    /// | Class | Definition |
+    /// |-------|------------|
+    /// | Sand | silt + 1.5·clay < 15 |
+    /// | Loamy sand | silt + 1.5·clay ≥ 15 and silt + 2·clay < 30 |
+    /// | Sandy loam | clay 7–20, sand > 52, silt + 2·clay ≥ 30; or clay < 7, silt < 50, silt + 2·clay ≥ 30 |
+    /// | Loam | clay 7–27, silt 28–50, sand ≤ 52 |
+    /// | Silt loam | silt ≥ 50 and clay 12–27; or silt 50–80 and clay < 12 |
+    /// | Silt | silt ≥ 80, clay < 12 |
+    /// | Sandy clay loam | clay 20–35, silt < 28, sand > 45 |
+    /// | Clay loam | clay 27–40, sand 20–45 |
+    /// | Silty clay loam | clay 27–40, sand ≤ 20 |
+    /// | Sandy clay | clay ≥ 35, sand > 45 |
+    /// | Silty clay | clay ≥ 40, silt ≥ 40 |
+    /// | Clay | clay ≥ 40, sand ≤ 45, silt < 40 |
+    ///
+    /// Fractions are expressed as 0.0–1.0.
     ///
     /// # Examples
     ///
@@ -70,61 +120,38 @@ impl SoilComposition {
     /// # use khanij::*;
     /// let comp = SoilComposition::new(0.90, 0.05, 0.05).unwrap();
     /// assert_eq!(comp.texture(), SoilTexture::Sand);
+    /// let comp = SoilComposition::new(0.55, 0.08, 0.37).unwrap();
+    /// assert_eq!(comp.texture(), SoilTexture::SandyClay);
     /// ```
     #[must_use]
     pub fn texture(&self) -> SoilTexture {
-        let sand = self.sand;
-        let silt = self.silt;
-        let clay = self.clay;
+        let sand = self.sand * 100.0;
+        let silt = self.silt * 100.0;
+        let clay = self.clay * 100.0;
 
-        // Heavy clay region
-        if clay >= 0.40 {
-            if sand >= 0.45 {
-                SoilTexture::SandyClay
-            } else if silt >= 0.40 {
-                SoilTexture::SiltyClay
-            } else {
-                SoilTexture::Clay
-            }
-        }
-        // Sandy clay loam band (20-35% clay, high sand)
-        else if (0.20..0.35).contains(&clay) && sand >= 0.45 {
+        if clay >= 40.0 && silt >= 40.0 {
+            SoilTexture::SiltyClay
+        } else if clay >= 35.0 && sand > 45.0 {
+            SoilTexture::SandyClay
+        } else if clay >= 40.0 {
+            SoilTexture::Clay
+        } else if clay >= 27.0 && sand <= 20.0 {
+            SoilTexture::SiltyClayLoam
+        } else if clay >= 27.0 && sand <= 45.0 {
+            SoilTexture::ClayLoam
+        } else if clay >= 20.0 && silt < 28.0 && sand > 45.0 {
             SoilTexture::SandyClayLoam
-        }
-        // Clay loam region (27-40% clay)
-        else if (0.27..0.40).contains(&clay) {
-            if silt >= 0.40 {
-                SoilTexture::SiltyClayLoam
-            } else {
-                SoilTexture::ClayLoam
-            }
-        }
-        // Sandy clay loam (remaining 35-40% clay, high sand)
-        else if clay >= 0.35 && sand >= 0.45 {
-            SoilTexture::SandyClayLoam
-        }
-        // Sand (>=85% sand, <=10% clay)
-        else if sand >= 0.85 && clay < 0.10 {
+        } else if silt + 1.5 * clay < 15.0 {
             SoilTexture::Sand
-        }
-        // Loamy sand (70-90% sand, <=15% clay)
-        else if (0.70..0.90).contains(&sand) && clay < 0.15 {
+        } else if silt + 2.0 * clay < 30.0 {
             SoilTexture::LoamySand
-        }
-        // Sandy loam (high sand, moderate fines)
-        else if sand >= 0.43 && clay < 0.20 && silt < 0.50 {
-            SoilTexture::SandyLoam
-        }
-        // Silt (>=80% silt, <=12% clay)
-        else if silt >= 0.80 && clay < 0.12 {
+        } else if silt >= 80.0 && clay < 12.0 {
             SoilTexture::Silt
-        }
-        // Silt loam (>=50% silt, <=27% clay)
-        else if silt >= 0.50 && clay < 0.27 {
+        } else if silt >= 50.0 {
             SoilTexture::SiltLoam
-        }
-        // Loam (the middle ground)
-        else {
+        } else if (clay >= 7.0 && sand > 52.0) || clay < 7.0 {
+            SoilTexture::SandyLoam
+        } else {
             SoilTexture::Loam
         }
     }
@@ -528,8 +555,15 @@ impl SoilProfile {
         let a = self.a_horizon();
         let b = self.b_horizon();
 
-        // Histosol: very high organic matter
-        if a.is_some_and(|h| h.organic_matter > 0.20) {
+        // Histosol: very high organic matter — an organic A horizon, or
+        // ≥ 40 cm of organic O horizons (peat with no mineral A)
+        let organic_o_cm: f64 = self
+            .horizons
+            .iter()
+            .filter(|h| h.horizon_type == HorizonType::O && h.organic_matter > 0.20)
+            .map(SoilHorizon::thickness_cm)
+            .sum();
+        if a.is_some_and(|h| h.organic_matter > 0.20) || organic_o_cm >= 40.0 {
             return SoilOrder::Histosol;
         }
 
@@ -629,25 +663,28 @@ pub enum SoilPhClass {
 /// ```
 #[must_use]
 pub fn classify_ph(ph: f64) -> SoilPhClass {
-    if ph < 3.5 {
+    // NRCS classes are reported to 0.1 pH unit with inclusive ranges
+    // (4.5–5.0, 5.1–5.5, …), so each published upper value belongs to the
+    // lower class; the thresholds sit halfway between the reported values.
+    if ph < 3.45 {
         SoilPhClass::UltraAcid
-    } else if ph < 4.5 {
+    } else if ph < 4.45 {
         SoilPhClass::ExtremelyAcid
-    } else if ph < 5.0 {
+    } else if ph < 5.05 {
         SoilPhClass::VeryStronglyAcid
-    } else if ph < 5.5 {
+    } else if ph < 5.55 {
         SoilPhClass::StronglyAcid
-    } else if ph < 6.0 {
+    } else if ph < 6.05 {
         SoilPhClass::ModeratelyAcid
-    } else if ph < 6.5 {
+    } else if ph < 6.55 {
         SoilPhClass::SlightlyAcid
-    } else if ph < 7.3 {
+    } else if ph < 7.35 {
         SoilPhClass::Neutral
-    } else if ph < 7.8 {
+    } else if ph < 7.85 {
         SoilPhClass::SlightlyAlkaline
-    } else if ph < 8.4 {
+    } else if ph < 8.45 {
         SoilPhClass::ModeratelyAlkaline
-    } else if ph < 9.0 {
+    } else if ph < 9.05 {
         SoilPhClass::StronglyAlkaline
     } else {
         SoilPhClass::VeryStronglyAlkaline
@@ -760,8 +797,12 @@ mod tests {
 
     #[test]
     fn texture_loamy_sand() {
-        let s = SoilComposition::new(0.80, 0.10, 0.10).unwrap();
+        let s = SoilComposition::new(0.82, 0.10, 0.08).unwrap();
         assert_eq!(s.texture(), SoilTexture::LoamySand);
+        // 80/10/10 lies on the silt + 2·clay = 30 line, which belongs to
+        // sandy loam in the NRCS definitions.
+        let s = SoilComposition::new(0.80, 0.10, 0.10).unwrap();
+        assert_eq!(s.texture(), SoilTexture::SandyLoam);
     }
 
     #[test]
@@ -960,6 +1001,156 @@ mod tests {
         assert_eq!(classify_ph(6.8), SoilPhClass::Neutral);
         assert_eq!(classify_ph(7.5), SoilPhClass::SlightlyAlkaline);
         assert_eq!(classify_ph(8.5), SoilPhClass::StronglyAlkaline);
+    }
+
+    #[test]
+    fn ph_classification_nrcs_inclusive_ranges() {
+        use SoilPhClass::*;
+        // Each NRCS range's published upper value belongs to that class.
+        for (ph, class) in [
+            (3.4, UltraAcid),
+            (3.5, ExtremelyAcid),
+            (4.4, ExtremelyAcid),
+            (4.5, VeryStronglyAcid),
+            (5.0, VeryStronglyAcid),
+            (5.1, StronglyAcid),
+            (5.5, StronglyAcid),
+            (5.6, ModeratelyAcid),
+            (6.0, ModeratelyAcid),
+            (6.1, SlightlyAcid),
+            (6.5, SlightlyAcid),
+            (6.6, Neutral),
+            (7.3, Neutral),
+            (7.4, SlightlyAlkaline),
+            (7.8, SlightlyAlkaline),
+            (7.9, ModeratelyAlkaline),
+            (8.4, ModeratelyAlkaline),
+            (8.5, StronglyAlkaline),
+            (9.0, StronglyAlkaline),
+            (9.1, VeryStronglyAlkaline),
+        ] {
+            assert_eq!(classify_ph(ph), class, "pH {ph}");
+        }
+    }
+
+    /// Reference USDA classes, sand/silt/clay in percent, away from
+    /// boundaries (the points the 1.1.0 classifier got wrong included).
+    #[test]
+    fn usda_texture_reference_points() {
+        use SoilTexture::*;
+        for (sand, silt, clay, class) in [
+            (92.0, 4.0, 4.0, Sand),
+            (86.0, 5.0, 9.0, LoamySand),
+            (90.0, 0.0, 10.0, LoamySand),
+            (80.0, 12.0, 8.0, LoamySand),
+            (72.0, 15.0, 13.0, SandyLoam),
+            (65.0, 25.0, 10.0, SandyLoam),
+            (45.0, 40.0, 15.0, Loam),
+            (40.0, 40.0, 20.0, Loam),
+            (50.0, 30.0, 20.0, Loam),
+            (20.0, 65.0, 15.0, SiltLoam),
+            (5.0, 88.0, 7.0, Silt),
+            (60.0, 15.0, 25.0, SandyClayLoam),
+            (35.0, 32.0, 33.0, ClayLoam),
+            (25.0, 45.0, 30.0, ClayLoam),
+            (10.0, 58.0, 32.0, SiltyClayLoam),
+            (55.0, 8.0, 37.0, SandyClay),
+            (5.0, 48.0, 47.0, SiltyClay),
+            (20.0, 20.0, 60.0, Clay),
+        ] {
+            let c = SoilComposition::new(sand / 100.0, silt / 100.0, clay / 100.0).unwrap();
+            assert_eq!(c.texture(), class, "{sand}/{silt}/{clay}");
+        }
+    }
+
+    #[test]
+    fn usda_texture_all_classes_reachable_on_grid() {
+        let mut seen = std::collections::HashSet::new();
+        for clay in 0..=100 {
+            for silt in 0..=(100 - clay) {
+                let sand = 100 - clay - silt;
+                let c = SoilComposition::new(
+                    f64::from(sand) / 100.0,
+                    f64::from(silt) / 100.0,
+                    f64::from(clay) / 100.0,
+                )
+                .unwrap();
+                seen.insert(format!("{:?}", c.texture()));
+            }
+        }
+        assert_eq!(seen.len(), 12);
+    }
+
+    #[test]
+    fn composition_rejects_non_finite_and_bad_serde() {
+        assert!(SoilComposition::new(f64::NAN, 0.4, 0.2).is_none());
+        assert!(SoilComposition::new(f64::INFINITY, 0.4, 0.2).is_none());
+        assert!(SoilComposition::new(1.2, -0.1, -0.1).is_none());
+        let bad = r#"{"sand":0.9,"silt":0.9,"clay":0.9}"#;
+        assert!(serde_json::from_str::<SoilComposition>(bad).is_err());
+        let good = SoilComposition::new(0.4, 0.4, 0.2).unwrap();
+        let json = serde_json::to_string(&good).unwrap();
+        let back: SoilComposition = serde_json::from_str(&json).unwrap();
+        assert!((back.sand - 0.4).abs() < 1e-12 && (back.clay - 0.2).abs() < 1e-12);
+    }
+
+    #[test]
+    fn histosol_from_thick_o_horizons() {
+        // A peat with only organic O horizons (1.1.0: Entisol)
+        let horizon = |top: f64, bottom: f64| SoilHorizon {
+            horizon_type: HorizonType::O,
+            depth_top_cm: top,
+            depth_bottom_cm: bottom,
+            organic_matter: 0.8,
+            ph: 4.2,
+            texture: SoilTexture::Loam,
+            color: "10YR 2/1".into(),
+        };
+        let peat = SoilProfile {
+            horizons: vec![horizon(0.0, 30.0), horizon(30.0, 90.0)],
+            location: "fen".into(),
+        };
+        assert_eq!(peat.classify_order(), SoilOrder::Histosol);
+        // A thin litter layer over mineral soil is not a Histosol
+        let mut forest = make_mollisol_profile();
+        forest.horizons.insert(0, horizon(0.0, 5.0));
+        assert_ne!(forest.classify_order(), SoilOrder::Histosol);
+    }
+
+    #[test]
+    fn soil_enum_serde_roundtrip() {
+        for t in [
+            SoilTexture::Sand,
+            SoilTexture::SiltyClayLoam,
+            SoilTexture::Clay,
+        ] {
+            let back: SoilTexture =
+                serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+            assert_eq!(t, back);
+        }
+        for o in [SoilOrder::Histosol, SoilOrder::Oxisol, SoilOrder::Gelisol] {
+            let back: SoilOrder =
+                serde_json::from_str(&serde_json::to_string(&o).unwrap()).unwrap();
+            assert_eq!(o, back);
+        }
+        for f in [SoilFertility::VeryLow, SoilFertility::High] {
+            let back: SoilFertility =
+                serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap();
+            assert_eq!(f, back);
+        }
+        for h in [HorizonType::O, HorizonType::B, HorizonType::R] {
+            let back: HorizonType =
+                serde_json::from_str(&serde_json::to_string(&h).unwrap()).unwrap();
+            assert_eq!(h, back);
+        }
+        let p = SoilPhClass::SlightlyAcid;
+        let back: SoilPhClass = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(p, back);
+        let profile = make_mollisol_profile();
+        let json = serde_json::to_string(&profile).unwrap();
+        let back: SoilProfile = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.horizons.len(), profile.horizons.len());
+        assert_eq!(back.classify_order(), profile.classify_order());
     }
 
     #[test]

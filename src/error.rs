@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// # Examples
@@ -10,7 +11,7 @@ use thiserror::Error;
 /// let err = KhanijError::InvalidComposition("negative weight%".into());
 /// assert!(err.to_string().contains("negative weight%"));
 /// ```
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Error, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum KhanijError {
     #[error("invalid mineral: {0}")]
@@ -32,5 +33,12 @@ mod tests {
     fn error_display() {
         let e = KhanijError::InvalidMineral("unobtanium".into());
         assert!(e.to_string().contains("unobtanium"));
+    }
+
+    #[test]
+    fn error_serde_roundtrip() {
+        let e = KhanijError::InvalidHardness("Mohs 11".into());
+        let back: KhanijError = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+        assert_eq!(e, back);
     }
 }
