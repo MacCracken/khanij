@@ -805,7 +805,7 @@ one, and which number is asked for.
 |---|---|---|---|---|---|
 | `lattice_energy` | `1.74756, 1, 1, 2.82e-10, 8` | -753362.7387120815 | -753362.7387120815 | -753362.7381983142 | kimiya's Coulomb constant is CODATA 2018's; now from CODATA 2022's eps0 = 8.8541878188e-12 |
 | `lattice_energy` | `1.747565, 1, 1, 2.81e-10, 8` | -756045.908040691 | -756045.908040691 | -756045.9075250939 | the same constant |
-| `ionic_radius` | `30` | 122 | 122 | NaN | Sn2+ (kimiya's row 30): no table of Shannon 1976 that was read has it |
+| `ionic_radius` | `30` | 122 | 122 | NaN | Sn2+ (kimiya's row 30): not in Table 1 of Shannon 1976, who writes that "it is not meaningful to define an ionic radius" for it (p. 758) |
 | `equilibrium_temperature` | `28, 1e-13, 10, 1e-13, 25, 1e-13, 1, 0` | NaN | NaN | 1109.9352589641433 | CaCO3 to CaO + CO2, 1e-13 mol: refused for a dS below 1e-10 J/K |
 | `equilibrium_temperature` | `19, 0.1, 19, 0.2, 19, 0.3, 1, 0` | NaN | NaN | 428.2121844752325 | 0.1 + 0.2 - 0.3 is 3e-17 as doubles, and the doubles decide |
 | `equilibrium_temperature` | `14, 3.5, 3, 1.611029325848775e305, 74, 5.3, 63, 5.2` | 8.916463059458597e-302 | NaN | 8.916463059458599e-302 | thousandths of a large amount overflowed |

@@ -35,7 +35,8 @@ if (e != KHANIJ_OK || condenses != 1) { return 1; }
 
 It has the energies and entropies of formation, reactions and their equilibrium temperature, the stabler of two phases, a mineral or a formula
 as a kimiya molecule (`khanij_mineral_molecule`, `khanij_formula_to_molecule`), lattice energies and ionic radii. Molar masses need no bridge:
-`khanij_mineral_molecular_weight` and `khanij_formula_molecular_weight` are in the core, with weights in full.
+`khanij_mineral_molecular_weight` and `khanij_formula_molecular_weight` are in the core, on the CIAAW's weights of 2024: all digits of the standard
+value, or the abridged one where the weight is an interval.
 
 - Amounts are signed: a negative one counts on the other side.
 - Which of two phases is stabler is asked of two phases of one composition, at 0 K or above. Anything else is `KHANIJ_ERR_DOMAIN`.

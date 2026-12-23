@@ -95,4 +95,5 @@ are in the table. A constant is `KHANIJ_` and its name; one of a module of const
 No function, struct field, enum value or document that a 2.0.0 program uses is gone. `KhanijGeologicGrid` has a new last field, `count`. What can
 differ is in the [changelog](../../CHANGELOG.md): constants whose source was replaced, answers to impossible input, and yes-or-no answers that can be
 `KHANIJ_NONE`. A Cooper–Jacob drawdown past its radius is a NaN, where `khanij_theis_drawdown` answers; ice above 0 °C has no rate factor; and
-K–Ar in microcline and sanidine, Rb–Sr in K-feldspars and the radius of Sn²⁺ are `KHANIJ_ERR_NOT_FOUND`, since no source has them.
+K–Ar in microcline and sanidine and Rb–Sr in K-feldspars are `KHANIJ_ERR_NOT_FOUND`, since no source that was read has them, and so is the radius of
+Sn²⁺, which Shannon (1976) refuses to give.
