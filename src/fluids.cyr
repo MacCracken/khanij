@@ -10,10 +10,12 @@ fn khanij_fluid_material(f: *KhanijFluid, out: *PvFluidMaterial): i64 {
 }
 
 # pravash's settings for water in a vertical plane `width` by `height` metres, with that smoothing radius (0.1–1 m
-# usually) and the rest as PvFluidConfig_water_2d has it. pravash checks them when it runs: PvFluidConfig's validate.
+# usually), standard gravity, which PvFluidConfig_water_2d rounds to 9.81 m/s², and the rest as it has it. pravash
+# checks them when it runs: PvFluidConfig's validate.
 #must_use
 fn khanij_surface_water_config(width: f64, height: f64, smoothing_radius: f64): PvFluidConfig {
     var c: PvFluidConfig = PvFluidConfig_water_2d();
+    c.gravity = PvVec3_new(0.0, -KHANIJ_STANDARD_GRAVITY, 0.0);
     c.smoothing_radius = smoothing_radius;
     c.bounds_max = PvVec3_new(width, height, 0.0);
     return c;

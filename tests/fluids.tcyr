@@ -22,6 +22,7 @@ fn main() {
     test_group("the start of a surface water run");
     var c: PvFluidConfig = khanij_surface_water_config(10.0, 5.0, 0.2);
     assert(c.bounds_max.x == 10.0 && c.bounds_max.y == 5.0 && c.smoothing_radius == 0.2, "its size");
+    assert(c.gravity.x == 0.0 && c.gravity.y == -9.80665 && c.gravity.z == 0.0, "... under standard gravity");
     var t, code = c.validate();
     assert_eq(is_err_result(t), 0, "... which pravash takes");
     c = khanij_surface_water_config(10.0, 5.0, -1.0);
