@@ -1,0 +1,43 @@
+# golden.tcyr — every numerical function against exact values: rows of the truth gate (ADR 002), each answer within 16
+# (ulp + S) of the 800-bit one. scripts/gates.sh runs the gate itself, on many more rows.
+
+include "dist/khanij.cyr"
+include "tests/probe_core.cyr"
+include "tests/golden_core.cyr"
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_group("rows of the truth gate");
+    var o: f64[16];
+    var seen: i64[256];
+    for (var c = 0; c < 256; c = c + 1) { seen[c] = 0; }
+    var at = 0;
+    for (var r = 0; r < GOLDEN_ROWS; r = r + 1) {
+        var c = golden[at];
+        var n = case_inputs(c);
+        var m = case_outputs(c);
+        case_run(c, &golden + 8 * (at + 1), &o);
+        for (var k = 0; k < m; k = k + 1) {
+            var lo: f64 = load64(&golden + 8 * (at + 1 + n + 2 * k));
+            var hi: f64 = load64(&golden + 8 * (at + 2 + n + 2 * k));
+            var x: f64 = o[k];
+            var fine = 0;
+            if (x >= lo && x <= hi) { fine = 1; }
+            if (lo != lo && x != x) { fine = 1; }
+            if (fine == 0) { print("  case ", 7); print_num(c); print(", output ", 9); print_num(k); println(""); }
+            assert(fine == 1, "within the limit");
+        }
+        seen[c] = 1;
+        at = at + 1 + n + 2 * m;
+    }
+    assert_eq(at, GOLDEN_WORDS, "every word is read");
+    var cases = 0;
+    for (var c = 0; c < 256; c = c + 1) { cases = cases + seen[c]; }
+    assert_eq(cases, CASES, "every case has a row");
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

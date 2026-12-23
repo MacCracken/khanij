@@ -1,0 +1,140 @@
+# grid.cyr — geologic maps, strike and dip, and stratigraphic columns.
+
+# A body of rock: its name, its rock's name, and its age in Ma.
+struct KhanijGeologicUnit { name: cstring; rock_type: cstring; age_ma: f64; }
+
+# A surface's strike and dip, degrees.
+struct KhanijStrikeDip { strike_deg: f64; dip_deg: f64; }
+
+# The dip direction by the right-hand rule, strike + 90, in [0, 360). A NaN for a strike that is not finite.
+#must_use
+fn khanij_dip_direction(s: *KhanijStrikeDip): f64 {
+    var x: f64 = s.strike_deg;
+    if (_khanij_finite(x) == 0) { return F64_NAN; }
+    var r: f64 = f64_fmod(load64(&x), 0x4076800000000000);          # exact
+    var d: f64 = r + 90.0;
+    if (r >= 270.0) { d = r - 270.0; }
+    if (r < -90.0) { d = r + 450.0; }
+    if (d >= 360.0) { return 0.0; }                                 # −90 less a hair, rounded
+    return d;
+}
+
+# A map of nx × ny cells, row by row: `cells` is nx·ny words, each a KhanijGeologicUnit's address, or 0 for none.
+struct KhanijGeologicGrid { nx; ny; cell_size_m: f64; cells: *i64; }
+
+# A new map with no units, as (code, map). KHANIJ_ERR_DOMAIN for a negative size, KHANIJ_ERR_OUT_OF_MEMORY when it does
+# not fit.
+#must_use
+fn khanij_grid_new(nx, ny, cell_size_m: f64): (i64, *KhanijGeologicGrid) {
+    if (nx < 0 || ny < 0) { return (KHANIJ_ERR_DOMAIN, 0); }
+    var cells = 0;
+    # one more, so that no map asks for nothing
+    if (nx == 0 || ny <= 0x0FFFFFFFFFFFFFFF / nx) { cells = _khanij_slots(nx * ny + 1); }
+    var g: *KhanijGeologicGrid = _khanij_slots(4);
+    if (g == 0 || cells == 0) {
+        #ifdef KHANIJ_LOGGING
+        _khanij_warn("khanij::grid: the map is too large to allocate");
+        #endif
+        return (KHANIJ_ERR_OUT_OF_MEMORY, 0);
+    }
+    g.nx = nx;
+    g.ny = ny;
+    g.cell_size_m = cell_size_m;
+    g.cells = cells;
+    return (KHANIJ_OK, g);
+}
+
+# A copy of a unit, or 0. The names are shared.
+fn _khanij_unit_copy(u: *KhanijGeologicUnit): *KhanijGeologicUnit {
+    var c: *KhanijGeologicUnit = _khanij_slots(3);
+    if (c == 0) { return 0; }
+    c.name = u.name;
+    c.rock_type = u.rock_type;
+    c.age_ma = u.age_ma;
+    return c;
+}
+
+# Puts a copy of `unit` at (x, y). KHANIJ_ERR_DOMAIN outside the map.
+fn khanij_grid_set(g: *KhanijGeologicGrid, x, y, unit: *KhanijGeologicUnit): i64 {
+    if (x < 0 || y < 0 || x >= g.nx || y >= g.ny) {
+        #ifdef KHANIJ_LOGGING
+        _khanij_warn("khanij::grid: khanij_grid_set outside the map");
+        #endif
+        return KHANIJ_ERR_DOMAIN;
+    }
+    var c = _khanij_unit_copy(unit);
+    if (c == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+    g.cells[y * g.nx + x] = c;
+    return KHANIJ_OK;
+}
+
+# The unit at (x, y), or 0 for none and outside the map.
+#must_use
+fn khanij_grid_get(g: *KhanijGeologicGrid, x, y): *KhanijGeologicUnit {
+    if (x < 0 || y < 0 || x >= g.nx || y >= g.ny) { return 0; }
+    return _khanij_ptr(g.cells[y * g.nx + x]);
+}
+
+# Puts one copy of `unit` in every cell.
+fn khanij_grid_fill(g: *KhanijGeologicGrid, unit: *KhanijGeologicUnit): i64 {
+    var c = _khanij_unit_copy(unit);
+    if (c == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+    var i = 0;
+    while (i < g.nx * g.ny) { g.cells[i] = c; i = i + 1; }
+    return KHANIJ_OK;
+}
+
+# A layer: its thickness, and the depth of its top, m.
+struct KhanijGeologicLayer { name: cstring; thickness_m: f64; rock_type: cstring; depth_top_m: f64; }
+
+# A column: a vec of KhanijGeologicLayer pointers from the top down, and their total thickness as a double-double.
+struct KhanijStratigraphicColumn { layers; total_hi: f64; total_lo: f64; }
+
+# A new column with no layers, or 0.
+#must_use
+fn khanij_column_new(): *KhanijStratigraphicColumn {
+    var c: *KhanijStratigraphicColumn = _khanij_slots(3);
+    if (c == 0) { return 0; }
+    c.layers = vec_new();
+    if (c.layers == 0) { return 0; }
+    return c;
+}
+
+# Adds a layer below the others. KHANIJ_ERR_DOMAIN, and no layer, for a thickness that is negative or not finite.
+fn khanij_column_add_layer(c: *KhanijStratigraphicColumn, name: cstring, thickness_m: f64, rock_type: cstring): i64 {
+    if (!(thickness_m >= 0.0) || _khanij_finite(thickness_m) == 0) {
+        #ifdef KHANIJ_LOGGING
+        _khanij_warn("khanij::grid: khanij_column_add_layer refused a thickness");
+        #endif
+        return KHANIJ_ERR_DOMAIN;
+    }
+    var y: *KhanijGeologicLayer = _khanij_slots(4);
+    if (y == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+    y.name = name;
+    y.thickness_m = thickness_m;
+    y.rock_type = rock_type;
+    y.depth_top_m = c.total_hi;
+    if (vec_push(c.layers, y) < 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+    var h, l = _khanij_dd_add(c.total_hi, c.total_lo, thickness_m, 0.0);
+    c.total_hi = h;
+    c.total_lo = l;
+    return KHANIJ_OK;
+}
+
+# The column's thickness, m.
+#must_use
+fn khanij_column_thickness(c: *KhanijStratigraphicColumn): f64 { return c.total_hi; }
+
+# The layer at a depth, or 0 above and below the column and for a NaN. A depth on a boundary is in the layer below it.
+#must_use
+fn khanij_column_layer_at_depth(c: *KhanijStratigraphicColumn, depth_m: f64): *KhanijGeologicLayer {
+    if (!(depth_m >= 0.0 && depth_m < c.total_hi)) { return 0; }
+    var lo = 0;                             # the last layer whose top is not below the depth
+    var hi = vec_len(c.layers);
+    while (hi - lo > 1) {
+        var mid = (lo + hi) / 2;
+        var m: *KhanijGeologicLayer = _khanij_ptr(vec_get(c.layers, mid));
+        if (m.depth_top_m <= depth_m) { lo = mid; } else { hi = mid; }
+    }
+    return _khanij_ptr(vec_get(c.layers, lo));
+}

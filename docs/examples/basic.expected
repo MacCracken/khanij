@@ -1,0 +1,40 @@
+=== Minerals ===
+Quartz: hardness 7, density 2.65 g/cm³, Trigonal
+Diamond scratches quartz? true
+Diamond Vickers hardness: 10000 HV
+
+=== Formula Parser ===
+Talc: Mg=3, Si=4, O=12, H=2
+Gypsum: Ca=1, S=1, O=6, H=4
+Gypsum weighs 172.164 g/mol
+
+=== Crystal Systems ===
+Cubic: 48 symmetry ops, Triclinic: 2
+
+=== Rock Cycle ===
+Granite: Igneous, density 2.7 g/cm³
+Igneous + Weathering → Sedimentary
+
+=== Rock Density ===
+Sandstone bulk density (15% porosity, water-filled): 2.40 g/cm³
+
+=== Soil ===
+Sand 0.55, Silt 0.15, Clay 0.30 → SandyClayLoam
+
+=== Weathering ===
+Physical (25°C range, 60% moisture): 0.300
+Chemical (20°C mean, 1200mm rain): 0.134
+Erosion (40mm/h rain, 15° slope, 50% cover): 6.331
+
+=== Geologic Timescale ===
+150 Ma: Mesozoic era, Jurassic period
+Jurassic: 201.4-143.1 Ma
+
+=== Ore Deposits ===
+Gold Vein: grade 0.01, 500t contained metal
+High-grade deposit viable? true
+
+=== Hydrothermal Ore Formation ===
+Alteration at 400°C: Phyllic
+Gold precipitation rate at 300°C: 1.00
+Enhanced ore grade: 0.0015 (background: 0.001)

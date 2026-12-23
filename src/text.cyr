@@ -1,0 +1,116 @@
+# text.cyr — names. A list of names is one string with commas between them, read by position.
+
+# The byte c as an ASCII lower-case letter, or as it is.
+#must_use
+#pure
+fn _khanij_lower(c): i64 {
+    if (c >= 65 && c <= 90) { return c + 32; }
+    return c;
+}
+
+# 1 when the two C strings are equal but for ASCII case. A null is equal to nothing.
+#must_use
+fn _khanij_ieq(a: cstring, b: cstring): i64 {
+    if (a == 0 || b == 0) { return 0; }
+    var i = 0;
+    while (1 == 1) {
+        var x = load8(a + i);
+        if (_khanij_lower(x) != _khanij_lower(load8(b + i))) { return 0; }
+        if (x == 0) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The position in `list` of the `n` bytes at `p`, with ASCII case ignored when `fold` is 1; −1 when absent.
+#must_use
+fn _khanij_list_find(list: cstring, p, n, fold): i64 {
+    var at = 0;
+    var i = 0;
+    while (1 == 1) {
+        var k = 0;
+        var same = 1;
+        while (load8(list + i) != 0 && load8(list + i) != 44) {
+            if (k < n && same == 1) {
+                var x = load8(list + i);
+                var y = load8(p + k);
+                if (fold == 1) { x = _khanij_lower(x); y = _khanij_lower(y); }
+                if (x != y) { same = 0; }
+            }
+            k = k + 1;
+            i = i + 1;
+        }
+        if (same == 1 && k == n) { return at; }
+        if (load8(list + i) == 0) { return 0 - 1; }
+        i = i + 1;
+        at = at + 1;
+    }
+    return 0 - 1;
+}
+
+# 1 when the C string s is in `list`, ASCII case ignored.
+#must_use
+fn _khanij_is_one_of(s: cstring, list: cstring): i64 {
+    if (s == 0) { return 0; }
+    if (_khanij_list_find(list, s, strlen(s), 1) >= 0) { return 1; }
+    return 0;
+}
+
+# Item `i` of `list` as (its first byte's address, its length); (0, 0) past the end.
+#must_use
+fn _khanij_list_item(list: cstring, i): (i64, i64) {
+    if (i < 0) { return (0, 0); }
+    var p = list;
+    var k = i;
+    while (k > 0) {
+        while (load8(p) != 0 && load8(p) != 44) { p = p + 1; }
+        if (load8(p) == 0) { return (0, 0); }
+        p = p + 1;
+        k = k - 1;
+    }
+    var n = 0;
+    while (load8(p + n) != 0 && load8(p + n) != 44) { n = n + 1; }
+    return (p, n);
+}
+
+# `n` zeroed 8-byte slots from the default allocator, or 0.
+#must_use
+fn _khanij_slots(n): *i64 {
+    var p = alloc(n * 8);
+    if (p == 0) { return 0; }
+    var i = 0;
+    while (i < n) { store64(p + i * 8, 0); i = i + 1; }
+    return p;
+}
+
+# The `n` bytes at `p` as a C string of their own, or 0.
+#must_use
+fn _khanij_text_copy(p, n): cstring {
+    var s = alloc(n + 1);
+    if (s == 0) { return 0; }
+    memcpy(s, p, n);
+    store8(s + n, 0);
+    return s;
+}
+
+# The items of `list` as a vec of C strings, or 0.
+#must_use
+fn _khanij_list_split(list: cstring): i64 {
+    var v = vec_new();
+    if (v == 0) { return 0; }
+    var i = 0;
+    while (1 == 1) {
+        var p, n = _khanij_list_item(list, i);
+        if (n == 0) { return v; }
+        var s = _khanij_text_copy(p, n);
+        if (s == 0) { return 0; }
+        if (vec_push(v, s) < 0) { return 0; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The word x as an address, for a typed pointer to take.
+#must_use
+#pure
+fn _khanij_ptr(x): *i64 { return x; }

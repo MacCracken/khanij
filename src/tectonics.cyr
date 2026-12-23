@@ -1,0 +1,96 @@
+# tectonics.cyr — plate motions, ridges, subduction and the ageing sea floor.
+
+enum KhanijBoundaryType {
+    KHANIJ_BOUNDARY_DIVERGENT = 0;
+    KHANIJ_BOUNDARY_CONVERGENT = 1;
+    KHANIJ_BOUNDARY_TRANSFORM = 2;
+}
+
+# A plate's rotation: the pole's latitude and longitude in degrees, and the rate in degrees per million years.
+struct KhanijEulerPole { latitude_deg: f64; longitude_deg: f64; omega_deg_per_myr: f64; }
+
+# π/180 × 6371.0087714 km, the Earth's mean radius R₁ (GRS 80; Moritz 1980): km per degree, or mm/yr for 1°/Myr.
+const _KHANIJ_KM_PER_DEGREE = 111.19507973436875;
+
+# The speed of a plate, mm/yr, at an angle Δ in degrees from its Euler pole: ω·R·sin Δ.
+#must_use
+fn khanij_plate_velocity(pole: *KhanijEulerPole, angular_distance_deg: f64): f64 {
+    return pole.omega_deg_per_myr * _KHANIJ_KM_PER_DEGREE * _khanij_sind(angular_distance_deg);
+}
+
+# The plate's greatest speed, 90° from the pole, mm/yr.
+#must_use
+fn khanij_plate_max_velocity(pole: *KhanijEulerPole): f64 { return pole.omega_deg_per_myr * _KHANIJ_KM_PER_DEGREE; }
+
+# The full spreading rate from the half rate, mm/yr.
+#must_use
+#pure
+fn khanij_full_spreading_rate(half_rate_mm_yr: f64): f64 { return 2.0 * half_rate_mm_yr; }
+
+enum KhanijRidgeType {
+    KHANIJ_RIDGE_ULTRA_SLOW = 0;        # below 20 mm/yr: Arctic ridges
+    KHANIJ_RIDGE_SLOW = 1;              # to 55: Mid-Atlantic Ridge
+    KHANIJ_RIDGE_INTERMEDIATE = 2;      # to 75
+    KHANIJ_RIDGE_FAST = 3;              # to 150: East Pacific Rise
+    KHANIJ_RIDGE_ULTRA_FAST = 4;
+}
+
+# The type of a ridge by its full spreading rate, mm/yr; KHANIJ_NONE for a NaN or a negative rate.
+#must_use
+#pure
+fn khanij_classify_ridge(full_rate_mm_yr: f64): i64 {
+    if (!(full_rate_mm_yr >= 0.0)) { return KHANIJ_NONE; }
+    if (full_rate_mm_yr < 20.0) { return KHANIJ_RIDGE_ULTRA_SLOW; }
+    if (full_rate_mm_yr < 55.0) { return KHANIJ_RIDGE_SLOW; }
+    if (full_rate_mm_yr < 75.0) { return KHANIJ_RIDGE_INTERMEDIATE; }
+    if (full_rate_mm_yr < 150.0) { return KHANIJ_RIDGE_FAST; }
+    return KHANIJ_RIDGE_ULTRA_FAST;
+}
+
+# A subduction zone: the slab's dip in degrees, the convergence in mm/yr, and the plate's age in Ma.
+struct KhanijSubductionZone { dip_deg: f64; convergence_rate_mm_yr: f64; plate_age_ma: f64; }
+
+# The slab's depth, km, at a horizontal distance in km from the trench: x·tan(dip). ∞ for a vertical slab.
+#must_use
+fn khanij_slab_depth(z: *KhanijSubductionZone, distance_from_trench_km: f64): f64 {
+    if (distance_from_trench_km == 0.0) { return 0.0; }
+    return distance_from_trench_km * _khanij_tand(z.dip_deg);
+}
+
+# A slab's dip, degrees, from its plate's age (a toy: 30 + 0.3 × age in Ma, at most 80). Observed dips hardly follow age
+# (Lallemand et al. 2005). A negative age gives 30.
+#must_use
+#pure
+fn khanij_estimated_slab_dip(plate_age_ma: f64): f64 {
+    if (plate_age_ma < 0.0) { return 30.0; }
+    var d: f64 = 30.0 + 0.3 * plate_age_ma;
+    if (d > 80.0) { return 80.0; }
+    return d;
+}
+
+# The sea floor's age, Ma, at a distance in km from the ridge that spreads at a half rate in mm/yr: distance/rate. ∞ at
+# a rate of 0, a NaN for a negative one.
+#must_use
+#pure
+fn khanij_ocean_floor_age(distance_km: f64, half_rate_mm_yr: f64): f64 {
+    if (half_rate_mm_yr < 0.0) { return F64_NAN; }
+    return distance_km / (half_rate_mm_yr + 0.0);
+}
+
+# The lithosphere's thickness, km, from its age (simplified half-space): 10·√(age in Ma), about the 1100 °C isotherm. It
+# keeps growing where the real one stops near 125 km (Parsons & Sclater 1977). A NaN for a negative age.
+#must_use
+#pure
+fn khanij_lithosphere_thickness(age_ma: f64): f64 {
+    if (age_ma < 0.0) { return F64_NAN; }
+    return 10.0 * f64_sqrt(age_ma);
+}
+
+# The ocean's depth, m, over sea floor of an age in Ma (Parsons & Sclater 1977): 2500 + 350√t to 70 Ma, 6400 −
+# 3200e^(−t/62.8) beyond; the two fits differ by 78 m there. A NaN for a negative age.
+#must_use
+fn khanij_ocean_depth(age_ma: f64): f64 {
+    if (!(age_ma >= 0.0)) { return F64_NAN; }
+    if (age_ma <= 70.0) { return 2500.0 + 350.0 * f64_sqrt(age_ma); }
+    return 6400.0 - 3200.0 * ganita_f64_exp_cr(-age_ma / 62.8);
+}

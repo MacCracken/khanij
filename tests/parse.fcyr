@@ -1,0 +1,99 @@
+# parse.fcyr — broken formulas and documents: the two parsers refuse or accept them and never crash, and what they
+# accept is written and read back the same. `cyrius fuzz --poison --bounds` runs it.
+
+include "dist/khanij.cyr"
+include "tests/json_documents.cyr"
+
+var state = 88172645463325252;
+
+# xorshift64: the next pseudorandom word.
+fn next(): i64 {
+    state = state ^ (state << 13);
+    state = state ^ (state >> 7);
+    state = state ^ (state << 17);
+    return state;
+}
+# A random number under n.
+fn upto(n): i64 { return (next() >> 1) % n; }
+
+var pieces = "SiO2 Fe Mg(OH)2 [Al] · * . 0 1 42 4294967295 99999999999999999999 , ( ) ] ₂ ₀ X x Ca2+ - ";
+
+# Formulas of random pieces: a code and a formula go together, and what parses has atoms.
+fn fuzz_formulas(n): i64 {
+    var text[96];
+    var f: KhanijFormula;
+    var good = 0;
+    for (var i = 0; i < n; i = i + 1) {
+        var len = upto(80);
+        var at = 0;
+        while (at < len) {
+            var from = upto(strlen(pieces));
+            var many = 1 + upto(8);
+            while (many > 0 && at < len && load8(pieces + from) != 0) {
+                var b = load8(pieces + from);
+                if (upto(40) == 0) { b = 1 + upto(255); }
+                store8(&text + at, b);
+                at = at + 1; from = from + 1; many = many - 1;
+            }
+        }
+        store8(&text + at, 0);
+        var e = khanij_formula_parse(&text, &f);
+        if (e == KHANIJ_OK) {
+            good = good + 1;
+            if (khanij_formula_total_atoms(&f) < 1) { println("a formula without atoms was taken"); return 1; }
+            var g, w = khanij_formula_molecular_weight(&f);
+            if (g == KHANIJ_OK && !(w > 0.0)) { println("a formula without weight"); return 1; }
+        } elif (e != KHANIJ_ERR_INVALID_MINERAL) { println("an unexpected code"); return 1; }
+    }
+    if (good == 0) { println("no formula was taken"); return 1; }
+    return 0;
+}
+
+# Documents with random damage: what is still read is written and read again to the same text.
+fn fuzz_documents(n): i64 {
+    var text[1024];
+    var good = 0;
+    for (var i = 0; i < n; i = i + 1) {
+        var t = upto(KHANIJ_JSON_TYPES);
+        var doc = json_document(t);
+        var len = strlen(doc);
+        memcpy(&text, doc, len);
+        var hits = upto(4);
+        while (hits > 0) {
+            var k = upto(3);
+            var at = upto(len);
+            if (k == 0) { store8(&text + at, 32 + upto(95)); }
+            if (k == 1) { store8(&text + at, upto(256)); }
+            if (k == 2) { len = 1 + upto(len); }
+            hits = hits - 1;
+        }
+        var type = t;
+        if (upto(8) == 0) { type = upto(KHANIJ_JSON_TYPES); }
+        var e, v = khanij_from_json(type, &text, len);
+        if (e == KHANIJ_OK) {
+            good = good + 1;
+            var f, once = khanij_to_json(type, v);
+            if (f != KHANIJ_OK) { println("a value that was read is not written"); return 1; }
+            var g, w = khanij_from_json(type, once, strlen(once));
+            if (g != KHANIJ_OK) { println("a document that was written is not read:"); println(once); return 1; }
+            var h, twice = khanij_to_json(type, w);
+            if (streq(once, twice) != 1) {
+                println("a document changes on the way:"); println(once); println(twice); return 1;
+            }
+        }
+    }
+    if (good == 0) { println("no document was taken"); return 1; }
+    return 0;
+}
+
+# Fuzzes, and ends with 0 when nothing broke.
+fn main(): i64 {
+    alloc_init();
+    if (fuzz_formulas(20000) != 0) { return 1; }
+    if (fuzz_documents(20000) != 0) { return 1; }
+    println("fuzz: 20000 formulas and 20000 documents");
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

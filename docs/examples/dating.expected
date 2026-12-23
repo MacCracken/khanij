@@ -1,0 +1,29 @@
+=== Carbon-14 Dating: Charcoal from Archaeological Site ===
+Sample retains 35% of modern C-14
+Age with the 5730-year half-life: 8679 years BP
+Conventional radiocarbon age (Libby): 8433 years BP
+Verification: fraction remaining = 0.3500
+Epoch: Holocene (well within the Quaternary)
+
+=== U-Pb Zircon Dating ===
+U-238 decay constant: 1.55125 x 10^-10 yr^-1
+U-238 half-life: 4.468 Ga
+Useful range: 1 Ma - 4600 Ma
+Zircon Pb206/U238 = 0.18 -> age = 1.1 Ga
+Zircon U-Pb closure temperature: 900 C
+Apatite U-Pb closure temperature: 450 C
+
+=== Rb-Sr Isochron Dating: Granodiorite Whole-Rock ===
+Analysed 4 mineral separates (87Rb/86Sr vs 87Sr/86Sr):
+  Sample 1: x = 0.200, y = 0.707382
+  Sample 2: x = 0.800, y = 0.717526
+  Sample 3: x = 2.500, y = 0.746269
+  Sample 4: x = 5.000, y = 0.788539
+Isochron age: 1.20 Ga
+Initial 87Sr/86Sr: 0.7040
+
+=== Closure Temperature Reference ===
+  hornblende   (K40Ar40): 530 C
+  biotite      (K40Ar40): 310 C
+  muscovite    (Rb87Sr87): 500 C
+  garnet       (Sm147Nd143): 700 C

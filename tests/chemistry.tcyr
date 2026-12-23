@@ -1,0 +1,86 @@
+# chemistry.tcyr — the bridge to kimiya, as a program has it: hisab's and kimiya's bundles, khanij's, then the bridge.
+# The rows are those of its truth gate, scripts/oracle/cases_chemistry.py.
+
+include "lib/hisab.cyr"
+include "lib/kimiya.cyr"
+include "dist/khanij.cyr"
+include "src/chemistry.cyr"
+include "tests/probe_chemistry.cyr"
+include "tests/golden_chemistry.cyr"
+
+# Each kept row of the bridge's truth gate lies between its least and greatest allowed answers.
+fn test_rows(): i64 {
+    test_group("rows of the bridge's truth gate");
+    var o: f64[4];
+    var at = 0;
+    for (var r = 0; r < GOLDEN_ROWS; r = r + 1) {
+        var c = golden[at];
+        var n = case_inputs(c);
+        case_run(c, &golden + 8 * (at + 1), &o);
+        var lo: f64 = load64(&golden + 8 * (at + 1 + n));
+        var hi: f64 = load64(&golden + 8 * (at + 2 + n));
+        var x: f64 = o[0];
+        var fine = 0;
+        if (x >= lo && x <= hi) { fine = 1; }
+        if (lo != lo && x != x) { fine = 1; }
+        assert(fine == 1, "within the limit");
+        at = at + 3 + n;
+    }
+    return assert_eq(at, GOLDEN_WORDS, "every word is read");
+}
+
+# kimiya's tables through the bridge, and the code for what they do not have.
+fn test_lookups(): i64 {
+    test_group("tables, and what they lack");
+    var e = 0;
+    var x: f64 = 0.0;
+    e, x = khanij_gibbs_formation("Unobtainium(s)");
+    assert(e == KHANIJ_ERR_NOT_FOUND && x != x, "a formula that kimiya lacks");
+    e, x = khanij_ionic_radius("Na", 1);
+    assert(e == KHANIJ_OK && x == 102.0, "Na+ has 102 pm (Shannon 1976)");
+    e, x = khanij_ionic_radius("Na", 5);
+    assert(e == KHANIJ_ERR_NOT_FOUND && x != x, "... and there is no Na5+");
+    var p: KhanijSpecies;
+    var q: KhanijSpecies;
+    p.formula = "H2O(l)"; p.amount = 1.0;
+    q.formula = "H2O(g)"; q.amount = 1.0;
+    var f, yes = khanij_is_reaction_spontaneous(&p, 1, &q, 1);
+    assert(f == KHANIJ_OK && yes == 1, "steam condenses at 25 °C");
+    var g, no = khanij_is_reaction_spontaneous(&q, 1, &p, 1);
+    assert(g == KHANIJ_OK && no == 0, "... and water does not boil");
+    e, x = khanij_equilibrium_temperature(&q, 1, &p, 1);
+    assert(e == KHANIJ_OK && x > 368.0 && x < 373.5, "... before 370 K or so, with these constants");
+    e, x = khanij_equilibrium_temperature(&p, 1, &p, 1);
+    assert(e == KHANIJ_ERR_DOMAIN && x != x, "a reaction that does nothing has no temperature");
+    var h, s = khanij_stable_polymorph("C(graphite)", "Nope", 298.15);
+    return assert(h == KHANIJ_ERR_NOT_FOUND && s == 0, "a phase that kimiya lacks");
+}
+
+# A mineral as kimiya's molecule, and what makes none.
+fn test_molecules(): i64 {
+    test_group("molecules");
+    var m: KhanijMineral;
+    var k: KmMolecule;
+    khanij_mineral_gypsum(&m);
+    assert_eq(khanij_mineral_molecule(&m, &k), KHANIJ_OK, "gypsum as a molecule");
+    assert_eq(k.total_atoms(), 12, "... has 12 atoms");
+    var f: KhanijFormula;
+    var c: *i64 = &f;
+    for (var z = 0; z < 119; z = z + 1) { c[z] = 0; }
+    assert_eq(khanij_formula_to_molecule(&f, &k), KHANIJ_ERR_DOMAIN, "no atoms, no molecule");
+    m.formula = "Nope!";
+    return assert_eq(khanij_mineral_molecule(&m, &k), KHANIJ_ERR_INVALID_MINERAL, "nor from what is no formula");
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_rows();
+    test_lookups();
+    test_molecules();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

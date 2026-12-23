@@ -1,103 +1,80 @@
 # Khanij
 
-**Khanij** (खनिज — Sanskrit for "mineral, born from mining") is a geology and
-mineralogy engine for the [AGNOS](https://github.com/MacCracken) scientific
-computing ecosystem.
+**Khanij** (खनिज — Sanskrit for "mineral, born from mining") is the geology and mineralogy library of the
+[AGNOS](https://github.com/MacCracken) science stack, written in [Cyrius](https://github.com/MacCracken/cyrius).
 
-It provides mineral properties, crystal systems, rock classification, soil
-composition, radiometric dating, tectonics, volcanic processes, ore deposit
-modeling, and more — all built on the [hisab](https://crates.io/crates/hisab)
-numerical library.
+It has minerals and crystals, rocks and soils, radiometric dating, geochemistry, ore economics, tectonics, volcanoes and ice, groundwater,
+sediment, geothermal heat and rock mechanics. The library's goal is accuracy: every function is held to one error limit against exact
+arithmetic, and gives the same bits on every target.
 
-## Quick Start
-
-Add khanij to your `Cargo.toml`:
+## Quick start
 
 ```toml
-[dependencies]
-khanij = "1.1"
+[deps.khanij]
+git = "https://github.com/MacCracken/khanij.git"
+tag = "2.0.0"
+modules = ["dist/khanij.cyr"]
 ```
 
-```rust
-use khanij::*;
+```cyrius
+# half the carbon-14 is left
+var e, age = khanij_c14_age(0.5);
+if (e != KHANIJ_OK) { return 1; }
+fmt_float(age, 0);                            # 5730.0
+println(" years");
 
-// Mineral identification
-let quartz = Mineral::quartz();
-assert!(quartz.hardness.scratches(&MohsHardness::new(5.0).unwrap()));
+# potassium–argon, with the branching ratio
+e, age = khanij_isotope_age(KHANIJ_K40_AR40, 0.005974);
+if (e != KHANIJ_OK) { return 1; }
+fmt_float(age / 1000000.0, 1);                # 100.0
+println(" Ma");
+if (khanij_period_at_age(150.0) != KHANIJ_PERIOD_JURASSIC) { return 1; }
 
-// Formula parsing (handles Unicode subscripts, hydrates, solid solutions)
-let f = Formula::parse("CaSO4·2H2O").unwrap(); // gypsum
-assert_eq!(f.count("Ca"), 1);
-assert_eq!(f.count("O"), 6);
+# gypsum
+var f: KhanijFormula;
+if (khanij_formula_parse("CaSO4·2H2O", &f) != KHANIJ_OK) { return 1; }
+if (khanij_formula_count(&f, "O") != 6) { return 1; }
 
-// Rock cycle
-let next = rock_cycle_next(RockType::Igneous, GeologicalProcess::Weathering);
-assert_eq!(next, Some(RockType::Sedimentary));
-
-// Radiometric dating
-let age = c14_age(0.5).unwrap(); // 50% modern carbon remaining
-assert!((age - 5730.0).abs() < 1.0); // one half-life
-let k_ar = IsotopeSystem::K40Ar40.age(0.005974).unwrap(); // ⁴⁰Ar*/⁴⁰K
-assert!((k_ar / 1e6 - 100.0).abs() < 0.1); // 100 Ma, branching ratio applied
-
-// Geologic timescale
-assert_eq!(period_at_age(150.0), Some(Period::Jurassic));
+# the rock cycle
+if (khanij_rock_cycle_next(KHANIJ_ROCK_IGNEOUS, KHANIJ_PROCESS_WEATHERING) != KHANIJ_ROCK_SEDIMENTARY) { return 1; }
 ```
 
-## Optional Features
+[Getting started](docs/guides/getting-started.md) has the whole manifest and more calls. If you come from the Rust crate, read
+[the migration guide](docs/guides/migration-2.0.md).
 
-Enable optional integrations with other AGNOS crates:
+## What it promises
 
-| Feature | Dependency | Capabilities |
-|---------|-----------|--------------|
-| `chemistry` | [kimiya](https://crates.io/crates/kimiya) | Mineral composition, dissolution kinetics, lattice energy, Gibbs stability |
-| `thermodynamics` | [ushma](https://crates.io/crates/ushma) | Geothermal gradients, heat flow, metamorphic facies |
-| `fluids` | [pravash](https://crates.io/crates/pravash) | Groundwater flow, sediment transport, Hjulstrom curves, Shields parameter |
-| `mechanics` | [dravya](https://crates.io/crates/dravya) | Mohr-Coulomb failure, seismic velocities, slope stability |
-| `weather` | [badal](https://crates.io/crates/badal) | Climate-driven weathering and erosion |
-| `soorat-compat` | — | Visualization data for soorat (grid maps, unit cells, strat columns, strike/dip) |
-| `logging` | tracing-subscriber | Runtime logging via `KHANIJ_LOG` env filter |
+- **One error limit.** For every numerical function the error is at most 16 times what the rounding of its inputs and its result allows. The
+  figure was fixed before anything was measured and is never raised; the worst seen is 2.9
+  ([ADR 002](docs/adr/002-truth-and-bits.md)).
+- **The same bits** on x86_64 Linux, aarch64 Linux and x86_64 Windows.
+- **No plausible nonsense.** A question without an answer gets an error code or a NaN, never a number.
+- **Sources.** Each table and formula names its own in `src/`. Where the Rust crate differed from them, the
+  [register](docs/adr/003-divergences.md) shows both values.
 
-```toml
-[dependencies]
-khanij = { version = "1.1", features = ["chemistry", "fluids"] }
+What it does not promise: that a simplified model is right about a particular rock. Such models say so in their comments, and the
+[roadmap](docs/development/roadmap.md) lists better ones.
+
+## Bundles
+
+| Bundle | Needs | Has |
+|---|---|---|
+| `dist/khanij.cyr` | the standard library | everything but the two below |
+| `dist/khanij-chemistry.cyr` | kimiya, hisab | reactions, stable polymorphs, lattice energies, ionic radii |
+| `dist/khanij-fluids.cyr` | pravash | khanij's fluids and a surface-water run for the fluid simulation |
+
+The [overview](docs/architecture/overview.md) has the modules, and [the guide to the bridges](docs/guides/bridges.md) their manifests.
+
+## Development
+
+```sh
+cyrius deps --features chemistry,fluids
+cyrius test
+bash scripts/gates.sh        # everything CI runs: accuracy, three targets, fuzzing, benches, documents
 ```
 
-## Modules
-
-| Module | Domain |
-|--------|--------|
-| `mineral` | Mineral properties, Mohs/Vickers/Knoop hardness |
-| `crystal` | Crystal system classification (7 systems) |
-| `crystallography` | Unit cells, Miller indices, Bragg diffraction |
-| `formula` | Chemical formula parser (Unicode, hydrates, solid solutions, element-validated) |
-| `rock` | Rock types, bulk density, porosity, rock cycle |
-| `soil` | USDA texture classification, horizons, fertility, hydraulic conductivity |
-| `texture` | Wentworth grain size, phi scale, sorting, igneous/metamorphic fabrics |
-| `geochemistry` | TAS classification (Le Bas 1986 fields), Shand ASI/A-NK, Mg#, Rayleigh fractionation |
-| `volcanic` | VEI, magma viscosity, eruption columns, pyroclastic flows |
-| `weathering` | Physical/chemical weathering rates, erosion |
-| `sediment` | Sediment production, transport capacity, budgets |
-| `stratigraphy` | Systems tracts, sea-level cycles, Walther's Law |
-| `tectonics` | Euler poles, spreading rates, subduction geometry, ocean depth |
-| `glaciology` | Glen's flow law, mass balance, isostatic rebound |
-| `hydrothermal` | Alteration zones, metal solubility, ore grade estimation |
-| `ore` | Deposit classification, cutoff grade, NPV, tonnage-grade curves |
-| `timescale` | Geologic time (eons, eras, periods, epochs; ICS chart v2026/06), age classification |
-| `dating` | Radiometric dating (U-Pb, K-Ar, Rb-Sr, C-14, Sm-Nd, Lu-Hf), isochrons |
-| `grid` | 2D geologic grids, stratigraphic columns |
-| `stability` | Gibbs energy, phase stability, reaction spontaneity *(chemistry)* |
-| `geothermal` | Heat flux, metamorphic facies, intrusion cooling *(thermodynamics)* |
-| `hydrology` | Darcy flow, Theis/Cooper-Jacob, Shields parameter *(fluids)* |
-| `rock_mechanics` | Mohr-Coulomb, seismic velocities, slope stability *(mechanics)* |
-| `bridge` | Primitive-value conversions to/from dravya, ushma, kimiya quantities |
-| `integration::soorat` | Visualization data structures *(soorat-compat)* |
-
-## Requirements
-
-- **Rust**: 1.100+ (edition 2024)
-- **MSRV**: 1.100
+`rust-old/` is the Rust crate, kept as text. Nothing here builds it.
 
 ## License
 
-GPL-3.0-only. See [LICENSE](LICENSE) for details.
+GPL-3.0-only. See [LICENSE](LICENSE).

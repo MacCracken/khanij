@@ -1,0 +1,177 @@
+# refusals.tcyr — arguments that make no sense: what is refused with a code, what gives a NaN, and the answers that Rust
+# documents for such arguments, which the port keeps (ADR 003).
+
+include "dist/khanij.cyr"
+
+# Refused: the code for a bad argument, and a NaN.
+fn no(e, x: f64, what: cstring): i64 {
+    assert_eq(e, KHANIJ_ERR_DOMAIN, what);
+    return assert(x != x, "... with a NaN");
+}
+# A NaN, from a function that has no code.
+fn nan(x: f64, what: cstring): i64 { return assert(x != x, what); }
+# The answer that Rust 1.1.1 documents, or the limit.
+fn is(x: f64, want: f64, what: cstring): i64 { return assert(x == want, what); }
+
+# Ages, isochrons and carbon.
+fn test_dating(): i64 {
+    test_group("dating");
+    var e = 0;
+    var x: f64 = 0.0;
+    e, x = khanij_age_from_ratio(0.0, 1.0); no(e, x, "no decay");
+    e, x = khanij_age_from_ratio(0.1, -1.0); no(e, x, "a negative ratio");
+    e, x = khanij_age_from_ratio(0.1, F64_INFINITY); no(e, x, "an infinite one");
+    e, x = khanij_age_from_ratio(0.1, 0.0); assert(e == KHANIJ_OK && x == 0.0, "no daughter is no age");
+    e, x = khanij_c14_age(0.0); no(e, x, "no carbon left");
+    e, x = khanij_c14_age(1.1); no(e, x, "more than modern");
+    e, x = khanij_c14_age(1.0); assert(e == KHANIJ_OK && x == 0.0, "modern carbon");
+    e, x = khanij_c14_conventional_age(F64_NAN); no(e, x, "a NaN");
+    nan(khanij_isotope_decay_constant(7), "no such system");
+    var a: f64 = 0.0;
+    var b: f64 = 0.0;
+    e, a, b = khanij_isochron_age(KHANIJ_RB87_SR87, _khanij_ptr(&line), 1); no(e, a, "one point");
+    e, a, b = khanij_isochron_age(KHANIJ_RB87_SR87, _khanij_ptr(&upright), 3); no(e, a, "points with one abscissa");
+    e, a, b = khanij_isochron_age(KHANIJ_RB87_SR87, _khanij_ptr(&falling), 2); no(e, a, "a falling line");
+    e, a, b = khanij_isochron_age(KHANIJ_RB87_SR87, _khanij_ptr(&line), 2);
+    assert(e == KHANIJ_OK && b == 0.7, "a line through (0, 0.7)");
+    var p: KhanijSoilComposition;
+    return 0;
+}
+var line: f64[4] = {0.0, 0.7, 1.0, 0.714};
+var upright: f64[6] = {1.0, 0.7, 1.0, 0.71, 1.0, 0.72};
+var falling: f64[4] = {0.0, 0.7, 1.0, 0.6};
+
+# Minerals, crystals, rocks and ore.
+fn test_solids(): i64 {
+    test_group("minerals, rocks and ore");
+    var e = 0;
+    var x: f64 = 0.0;
+    assert_eq(khanij_mohs_check(0.9), KHANIJ_ERR_INVALID_HARDNESS, "Mohs 0.9");
+    assert_eq(khanij_mohs_check(10.1), KHANIJ_ERR_INVALID_HARDNESS, "Mohs 10.1");
+    assert_eq(khanij_mohs_check(F64_NAN), KHANIJ_ERR_INVALID_HARDNESS, "a NaN");
+    assert_eq(khanij_mohs_check(10.0), KHANIJ_OK, "Mohs 10");
+    assert_eq(khanij_mohs_scratches(7.0, 5.0), 1, "quartz scratches apatite");
+    assert_eq(khanij_mohs_scratches(5.0, 5.0), 0, "... which does not scratch itself");
+    e, x = khanij_bragg_angle(1.0, 3.0); no(e, x, "a wavelength past 2d");
+    e, x = khanij_bragg_angle(0.0, 1.0); no(e, x, "no spacing");
+    nan(khanij_porosity_from_density(2.7, 2.65), "a rock denser than its grains");
+    nan(khanij_porosity_from_density(2.0, 0.0), "grains without weight");
+    is(khanij_porosity_from_density(2.0, 2.0), 0.0, "no pores");
+    var r: KhanijRock;
+    assert_eq(khanij_rock_init(&r, "x", KHANIJ_ROCK_IGNEOUS, 0.0, 0.1, vec_new()), KHANIJ_ERR_DOMAIN,
+        "a rock without density");
+    assert_eq(khanij_rock_init(&r, "x", KHANIJ_ROCK_IGNEOUS, 2.7, 1.1, vec_new()), KHANIJ_ERR_DOMAIN,
+        "more pores than rock");
+    var d: KhanijOreDeposit;
+    assert_eq(khanij_ore_deposit_init(&d, "x", 0, 1.1, 1.0, 1.0), KHANIJ_ERR_DOMAIN, "a grade above 1");
+    assert_eq(khanij_ore_deposit_init(&d, "x", 0, 0.1, 0.0, 1.0), KHANIJ_ERR_DOMAIN, "no depth");
+    assert_eq(khanij_ore_deposit_init(&d, "x", 0, 0.1, 1.0, F64_INFINITY), KHANIJ_ERR_DOMAIN, "endless ore");
+    e, x = khanij_cutoff_grade(100.0, 200.0, 1.0); no(e, x, "ore that cannot pay");
+    e, x = khanij_cutoff_grade(0.0, 1.0, 1.0); no(e, x, "a worthless metal");
+    e, x = khanij_cutoff_grade(100.0, 1.0, 1.1); no(e, x, "more metal out than in");
+    e, x = khanij_net_present_value(2.0, 1.0, -0.1, 10.0); no(e, x, "a negative rate");
+    e, x = khanij_net_present_value(2.0, 1.0, 0.1, 0.0); no(e, x, "no years");
+    e, x = khanij_net_present_value(2.0, 1.0, 0.0, 10.0);
+    assert(e == KHANIJ_OK && x == 10.0, "a rate of 0 only adds up");
+    nan(khanij_grade_to_yield(1.0, 1.1), "a recovery above 1");
+    nan(khanij_grade_to_yield(1.0, -0.1), "... below 0");
+    is(khanij_mohs_to_vickers(0.0), 0.0, "documented: 0 for a hardness of 0");
+    e, x = khanij_fractional_crystallization(1.0, 0.0, 0.5); no(e, x, "no melt left");
+    is(khanij_alumina_saturation_index(10.0, 0.0, 0.0, 0.0), F64_INFINITY, "documented: infinite without bases");
+    is(khanij_mg_number(0.0, 0.0), 0.0, "documented: 0 without iron and magnesium");
+    return 0;
+}
+
+# Heat, intrusions, ice and magma.
+fn test_heat(): i64 {
+    test_group("heat, ice and fire");
+    var e = 0;
+    var x: f64 = 0.0;
+    e, x = khanij_heat_flux(2.5, -1.0, 400.0, 300.0, 1000.0); no(e, x, "a negative area");
+    e, x = khanij_heat_flux(2.5, 1.0, 400.0, 300.0, 0.0); no(e, x, "no depth");
+    e, x = khanij_rock_thermal_diffusivity(2.5, 0.0, 790.0); no(e, x, "no density");
+    e, x = khanij_volatile_pressure(1.0, 1000.0, 0.0); no(e, x, "no room");
+    e, x = khanij_intrusion_cooling_time(1200.0, 300.0, 1300.0, 10.0, 0.000001); no(e, x, "warmer than the magma");
+    e, x = khanij_intrusion_cooling_time(1200.0, 300.0, 300.0, 10.0, 0.000001);
+    no(e, x, "never as cold as the rock around");
+    is(khanij_intrusion_cooling(1200.0, 300.0, 10.0, 0.000001, 0.0), 1200.0,
+        "documented: the magma's heat at the start");
+    is(khanij_basal_sliding_velocity(1000.0, 0.0), F64_INFINITY, "a floating glacier");
+    nan(khanij_basal_sliding_velocity(1000.0, -1.0), "pressure from below");
+    nan(khanij_glen_rate_factor(-300.0), "ice below absolute zero");
+    is(khanij_magma_viscosity(50.0, -300.0), F64_INFINITY, "documented: infinite below absolute zero");
+    is(khanij_lava_flow_velocity(0.0, 100.0, 1.0, 2700.0), 0.0, "documented: 0 on the flat");
+    is(khanij_eruption_column_height(0.0), 0.0, "documented: 0 without a flux");
+    return 0;
+}
+
+# Weathering, air, fluids and water.
+fn test_water(): i64 {
+    test_group("weathering and water");
+    var e = 0;
+    var x: f64 = 0.0;
+    e, x = khanij_arrhenius_weathering_rate(1.0, 50000.0, 0.0); no(e, x, "absolute zero");
+    e, x = khanij_dissolution_half_life(0.0); no(e, x, "no dissolution");
+    e, x = khanij_mineral_weathering_rate("Kryptonite", 298.0);
+    assert(e == KHANIJ_ERR_NOT_FOUND && x != x, "a mineral without a rate");
+    e, x = khanij_mineral_weathering_rate("Calcite", 0.0); no(e, x, "absolute zero");
+    var s: KhanijAtmosphere;
+    assert_eq(khanij_atmosphere_init(&s, 288.0, 101325.0, 101.0, 0.0), KHANIJ_ERR_DOMAIN, "101 % humidity");
+    assert_eq(khanij_atmosphere_init(&s, 0.0, 101325.0, 50.0, 0.0), KHANIJ_ERR_DOMAIN, "absolute zero");
+    var f: KhanijFluid;
+    assert_eq(khanij_fluid_brine(0.36, &f), KHANIJ_ERR_DOMAIN, "more salt than dissolves");
+    assert_eq(khanij_fluid_sediment_laden(0.61, &f), KHANIJ_ERR_DOMAIN, "mud too thick to flow");
+    e, x = khanij_grain_reynolds_number(1000.0, 1.0, 0.001, 0.0); no(e, x, "no viscosity");
+    e, x = khanij_terminal_velocity(1.0, 9.8, 1000.0, 0.0, 1.0); no(e, x, "no drag");
+    is(khanij_well_function(0.0), F64_INFINITY, "W(0)");
+    nan(khanij_porosity_to_permeability(1.1, 0.001), "a porosity above 1");
+    is(khanij_porosity_to_permeability(1.0, 0.001), F64_INFINITY, "nothing but pores");
+    nan(khanij_sediment_delivery_ratio(-1.0), "a negative catchment");
+    nan(khanij_denudation_rate(1000.0, 0.0, 2700.0), "no catchment");
+    return 0;
+}
+
+# Plates, slabs, waves and strength.
+fn test_plates(): i64 {
+    test_group("plates and strength");
+    var e = 0;
+    var x: f64 = 0.0;
+    nan(khanij_lithosphere_thickness(-1.0), "a negative age");
+    nan(khanij_ocean_depth(-1.0), "... under the sea");
+    is(khanij_ocean_floor_age(10.0, 0.0), F64_INFINITY, "a ridge that stands still");
+    nan(khanij_ocean_floor_age(10.0, -1.0), "one that closes");
+    var z: KhanijSubductionZone;
+    z.dip_deg = 90.0; z.convergence_rate_mm_yr = 50.0; z.plate_age_ma = 100.0;
+    is(khanij_slab_depth(&z, 100.0), F64_INFINITY, "a slab straight down");
+    is(khanij_slab_depth(&z, 0.0), 0.0, "... at the trench");
+    e, x = khanij_poisson_from_velocities(1.0, 1.0); no(e, x, "waves of one speed");
+    nan(khanij_elastic_to_p_wave_velocity(10.0, 0.0), "no density");
+    var m: KhanijMaterial;
+    var out: KhanijMaterial;
+    khanij_material_granite(&m);
+    assert_eq(khanij_weathered_material(&m, F64_NAN, &out), KHANIJ_ERR_DOMAIN, "a NaN of weathering");
+    e, x = khanij_time_to_weathering_failure(&m, 1.0, 9.8, 0.0); no(e, x, "no weathering");
+    var f, w, n = khanij_velocity_depth_profile(&m, 15.0, 25.0, 10.0, -1);
+    assert(f == KHANIJ_ERR_DOMAIN && w == 0 && n == 0, "a negative number of steps");
+    assert_streq(khanij_error_text(KHANIJ_ERR_DOMAIN), "argument outside the domain", "a code has a text");
+    assert(strlen(khanij_error_text(99)) > 0, "... and so has one that is none");
+    assert_eq(strlen(khanij_eon_name(9)), 0, "a unit that is none has no name");
+    var t: KhanijTimeInterval;
+    assert(khanij_eon_interval(-1, &t) != KHANIJ_OK, "... and no interval");
+    return 0;
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_dating();
+    test_solids();
+    test_heat();
+    test_water();
+    test_plates();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

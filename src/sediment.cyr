@@ -1,0 +1,119 @@
+# sediment.cyr — sediment from source to sink.
+
+# The grain size classes clay, silt, fine sand, coarse sand and gravel, and a diameter for each, m.
+const KHANIJ_GRAIN_CLASSES = 5;
+var khanij_grain_diameters: f64[5] = {0.000001, 0.00003, 0.0002, 0.001, 0.01};
+
+# The name of grain class k, 0 to 4.
+#must_use
+#pure
+fn khanij_grain_class_name(k): cstring {
+    match k {
+        0 => { return "clay"; }
+        1 => { return "silt"; }
+        2 => { return "fine_sand"; }
+        3 => { return "coarse_sand"; }
+        4 => { return "gravel"; }
+        _ => { return ""; }
+    }
+}
+
+# Where sediment is made, t/yr, with the share of each grain class (which should sum to 1).
+struct KhanijSedimentSource { name: cstring; production_rate: f64; grain_fractions: f64[5]; }
+
+# Where sediment settles: the most it takes, t/yr, and what it holds, t.
+struct KhanijSedimentSink { name: cstring; capacity: f64; accumulated: f64; }
+
+# A budget over one step, t. net_change = production − deposition − export: what the river could not carry.
+struct KhanijBudget { total_production: f64; total_deposition: f64; total_export: f64; net_change: f64; }
+
+# Sediment made, t/yr, by weathering at a relative rate (0 to 1) of a rock (kg/m³) over an area (m²), at a depth per
+# year (m).
+#must_use
+#pure
+fn khanij_sediment_production(weathering_rate: f64, rock_density: f64, area_m2: f64, depth_m_per_year: f64): f64 {
+    return weathering_rate * rock_density * area_m2 * depth_m_per_year / 1000.0;
+}
+
+# What a river can carry, t/yr (simplified stream power): k·Q^a·S^b kg/s.
+#must_use
+fn khanij_transport_capacity(discharge_m3_s: f64, slope: f64, k: f64, a: f64, b: f64): f64 {
+    return k * ganita_f64_pow_cr(discharge_m3_s, a) * ganita_f64_pow_cr(slope, b) * 31557.6;
+}
+
+# x, or 0 when it is negative. A NaN stays one.
+#must_use
+#pure
+fn _khanij_floor0(x: f64): f64 {
+    if (x < 0.0) { return 0.0; }
+    return x;
+}
+
+# The budget of `n` sources and `m` sinks, each one after the other, for a river that carries at most `transport_cap`
+# t/yr. A negative capacity counts as 0; a NaN makes the budget NaNs.
+fn khanij_compute_budget(sources: *KhanijSedimentSource, n, transport_cap: f64, sinks: *KhanijSedimentSink, m,
+    out: *KhanijBudget): i64 {
+    var ph: f64 = 0.0;
+    var pl: f64 = 0.0;
+    var i = 0;
+    while (i < n) {
+        var src: *KhanijSedimentSource = sources + i;
+        var ah, al = _khanij_dd_add(ph, pl, src.production_rate, 0.0);
+        ph = ah; pl = al;
+        i = i + 1;
+    }
+    var sh: f64 = 0.0;
+    var sl: f64 = 0.0;
+    i = 0;
+    while (i < m) {
+        var sink: *KhanijSedimentSink = sinks + i;
+        var bh, bl = _khanij_dd_add(sh, sl, _khanij_floor0(sink.capacity), 0.0);
+        sh = bh; sl = bl;
+        i = i + 1;
+    }
+    var cap: f64 = _khanij_floor0(transport_cap);
+    out.total_production = ph;
+    if (_khanij_nan(ph) == 1 || _khanij_nan(sh) == 1 || _khanij_nan(cap) == 1) {
+        out.total_deposition = F64_NAN; out.total_export = F64_NAN; out.net_change = F64_NAN;
+        return KHANIJ_OK;
+    }
+    # what moves: the smaller of the production and the capacity
+    var th: f64 = ph;
+    var tl: f64 = pl;
+    var nh: f64 = 0.0;
+    if (cap < ph || (cap == ph && pl > 0.0)) {
+        var eh, el = _khanij_dd_add(ph, pl, -cap, 0.0);
+        nh = eh; th = cap; tl = 0.0;
+    }
+    # what of it settles: the smaller of that and the sinks' capacity
+    var xh: f64 = 0.0;
+    var dep: f64 = th;
+    if (sh < th || (sh == th && sl < tl)) {
+        var fh, fl = _khanij_dd_sub(th, tl, sh, sl);
+        xh = fh; dep = sh;
+    }
+    out.total_deposition = dep;
+    out.total_export = xh;
+    out.net_change = nh;
+    return KHANIJ_OK;
+}
+
+# The sediment delivery ratio, 0 to 1: 0.4724·A^(−0.125) for a catchment of A km² (Vanoni 1975; the usual 0.42 takes
+# square miles). A NaN for a negative area.
+#must_use
+fn khanij_sediment_delivery_ratio(catchment_area_km2: f64): f64 {
+    if (!(catchment_area_km2 >= 0.0)) { return F64_NAN; }
+    if (catchment_area_km2 == 0.0) { return 1.0; }
+    var r: f64 = 0.4724 * ganita_f64_pow_cr(catchment_area_km2, -0.125);
+    if (r > 1.0) { return 1.0; }
+    return r;
+}
+
+# How fast a catchment is lowered, mm/yr, by the sediment it exports (t/yr), for an area in m² and a rock in kg/m³. A
+# NaN for an area or density that is not positive.
+#must_use
+#pure
+fn khanij_denudation_rate(sediment_export_tonnes_yr: f64, catchment_area_m2: f64, rock_density: f64): f64 {
+    if (!(catchment_area_m2 > 0.0) || !(rock_density > 0.0)) { return F64_NAN; }
+    return 1000000.0 * sediment_export_tonnes_yr / (rock_density * catchment_area_m2);
+}

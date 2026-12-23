@@ -1,0 +1,11 @@
+# probe_bridge.cyr — the bridge to kimiya behind the truth gate and the bits gate (ADR 002).
+#
+#     cyrius build tests/probe_bridge.cyr build/probe_bridge
+#     python3 -I -B scripts/oracle/truth.py --cases cases_chemistry --run build/probe_bridge
+
+include "lib/hisab.cyr"
+include "lib/kimiya.cyr"
+include "dist/khanij.cyr"
+include "dist/khanij-chemistry.cyr"
+include "tests/probe_chemistry.cyr"
+include "tests/probe_driver.cyr"

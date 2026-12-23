@@ -1,0 +1,221 @@
+# timescale.cyr — eons, eras, periods and Cenozoic epochs, with the ages of the ICS International Chronostratigraphic
+# Chart v2026/06. A boundary belongs to the younger unit, whose base it is.
+
+# A span of geologic time from start_ma, the older end, to end_ma, in millions of years ago.
+struct KhanijTimeInterval { name: cstring; start_ma: f64; end_ma: f64; }
+
+# How long an interval is, Myr.
+#must_use
+fn khanij_interval_duration(t: *KhanijTimeInterval): f64 { return t.start_ma - t.end_ma; }
+
+# 1 when an age in Ma is in (end, start]: a boundary is the base of the younger unit, so 66 Ma is Paleogene. An interval
+# that ends today has 0 too.
+#must_use
+fn khanij_interval_contains(t: *KhanijTimeInterval, age_ma: f64): i64 {
+    if (age_ma <= t.start_ma && (age_ma > t.end_ma || (t.end_ma == 0.0 && age_ma == 0.0))) { return 1; }
+    return 0;
+}
+
+enum KhanijEon {
+    KHANIJ_EON_HADEAN = 0; KHANIJ_EON_ARCHEAN = 1; KHANIJ_EON_PROTEROZOIC = 2; KHANIJ_EON_PHANEROZOIC = 3;
+}
+
+enum KhanijEra { KHANIJ_ERA_PALEOZOIC = 0; KHANIJ_ERA_MESOZOIC = 1; KHANIJ_ERA_CENOZOIC = 2; }
+
+enum KhanijPeriod {
+    KHANIJ_PERIOD_CAMBRIAN = 0;
+    KHANIJ_PERIOD_ORDOVICIAN = 1;
+    KHANIJ_PERIOD_SILURIAN = 2;
+    KHANIJ_PERIOD_DEVONIAN = 3;
+    KHANIJ_PERIOD_CARBONIFEROUS = 4;
+    KHANIJ_PERIOD_PERMIAN = 5;
+    KHANIJ_PERIOD_TRIASSIC = 6;
+    KHANIJ_PERIOD_JURASSIC = 7;
+    KHANIJ_PERIOD_CRETACEOUS = 8;
+    KHANIJ_PERIOD_PALEOGENE = 9;
+    KHANIJ_PERIOD_NEOGENE = 10;
+    KHANIJ_PERIOD_QUATERNARY = 11;
+}
+
+enum KhanijEpoch {
+    KHANIJ_EPOCH_PALEOCENE = 0;
+    KHANIJ_EPOCH_EOCENE = 1;
+    KHANIJ_EPOCH_OLIGOCENE = 2;
+    KHANIJ_EPOCH_MIOCENE = 3;
+    KHANIJ_EPOCH_PLIOCENE = 4;
+    KHANIJ_EPOCH_PLEISTOCENE = 5;
+    KHANIJ_EPOCH_HOLOCENE = 6;
+}
+
+const KHANIJ_EONS = 4;
+const KHANIJ_ERAS = 3;
+const KHANIJ_PERIODS = 12;
+const KHANIJ_EPOCHS = 7;
+
+# Each rank's boundaries, oldest first, and its names in the enum's order. Unit k is from boundary k to k + 1.
+var _khanij_eon_ma: f64[5] = {4567.0, 4031.0, 2500.0, 538.8, 0.0};
+var _khanij_era_ma: f64[4] = {538.8, 251.902, 66.0, 0.0};
+var _khanij_period_ma: f64[13] = {538.8, 486.85, 443.1, 419.62, 358.86, 298.9, 251.902, 201.4, 143.1, 66.0, 23.04, 2.58,
+    0.0};
+var _khanij_epoch_ma: f64[8] = {66.0, 56.0, 33.9, 23.04, 5.333, 2.58, 0.0117, 0.0};
+
+# An eon's name, or an empty string for a number that is none.
+#must_use
+#pure
+fn khanij_eon_name(eon): cstring {
+    match eon {
+        0 => { return "Hadean"; }
+        1 => { return "Archean"; }
+        2 => { return "Proterozoic"; }
+        3 => { return "Phanerozoic"; }
+        _ => { return ""; }
+    }
+}
+
+# An era's name, or an empty string for a number that is none.
+#must_use
+#pure
+fn khanij_era_name(era): cstring {
+    match era {
+        0 => { return "Paleozoic"; }
+        1 => { return "Mesozoic"; }
+        2 => { return "Cenozoic"; }
+        _ => { return ""; }
+    }
+}
+
+# A period's name, or an empty string for a number that is none.
+#must_use
+#pure
+fn khanij_period_name(period): cstring {
+    match period {
+        0 => { return "Cambrian"; }
+        1 => { return "Ordovician"; }
+        2 => { return "Silurian"; }
+        3 => { return "Devonian"; }
+        4 => { return "Carboniferous"; }
+        5 => { return "Permian"; }
+        6 => { return "Triassic"; }
+        7 => { return "Jurassic"; }
+        8 => { return "Cretaceous"; }
+        9 => { return "Paleogene"; }
+        10 => { return "Neogene"; }
+        11 => { return "Quaternary"; }
+        _ => { return ""; }
+    }
+}
+
+# An epoch's name, or an empty string for a number that is none.
+#must_use
+#pure
+fn khanij_epoch_name(epoch): cstring {
+    match epoch {
+        0 => { return "Paleocene"; }
+        1 => { return "Eocene"; }
+        2 => { return "Oligocene"; }
+        3 => { return "Miocene"; }
+        4 => { return "Pliocene"; }
+        5 => { return "Pleistocene"; }
+        6 => { return "Holocene"; }
+        _ => { return ""; }
+    }
+}
+
+# Fills `out` with unit k of the `n` between the boundaries at `ma`. KHANIJ_ERR_NOT_FOUND when there is no such unit.
+fn _khanij_interval(k, n, ma: *f64, name: cstring, out: *KhanijTimeInterval): i64 {
+    if (k < 0 || k >= n) { return KHANIJ_ERR_NOT_FOUND; }
+    out.name = name;
+    out.start_ma = ma[k];
+    out.end_ma = ma[k + 1];
+    return KHANIJ_OK;
+}
+
+# A unit's name and ages.
+fn khanij_eon_interval(eon, out: *KhanijTimeInterval): i64 {
+    return _khanij_interval(eon, KHANIJ_EONS, &_khanij_eon_ma, khanij_eon_name(eon), out);
+}
+
+# Fills `out` with an era's name, start and end; KHANIJ_ERR_DOMAIN for a number that is none.
+fn khanij_era_interval(era, out: *KhanijTimeInterval): i64 {
+    return _khanij_interval(era, KHANIJ_ERAS, &_khanij_era_ma, khanij_era_name(era), out);
+}
+
+# Fills `out` with a period's name, start and end; KHANIJ_ERR_DOMAIN for a number that is none.
+fn khanij_period_interval(period, out: *KhanijTimeInterval): i64 {
+    return _khanij_interval(period, KHANIJ_PERIODS, &_khanij_period_ma, khanij_period_name(period), out);
+}
+
+# Fills `out` with an epoch's name, start and end; KHANIJ_ERR_DOMAIN for a number that is none.
+fn khanij_epoch_interval(epoch, out: *KhanijTimeInterval): i64 {
+    return _khanij_interval(epoch, KHANIJ_EPOCHS, &_khanij_epoch_ma, khanij_epoch_name(epoch), out);
+}
+
+# An era's eon, a period's era, an epoch's period; KHANIJ_NONE for a value that is no unit.
+#must_use
+#pure
+fn khanij_era_eon(era): i64 {
+    if (era < 0 || era >= KHANIJ_ERAS) { return KHANIJ_NONE; }
+    return KHANIJ_EON_PHANEROZOIC;
+}
+
+# The era a period is in, or KHANIJ_NONE.
+#must_use
+#pure
+fn khanij_period_era(period): i64 {
+    if (period < 0 || period >= KHANIJ_PERIODS) { return KHANIJ_NONE; }
+    if (period <= KHANIJ_PERIOD_PERMIAN) { return KHANIJ_ERA_PALEOZOIC; }
+    if (period <= KHANIJ_PERIOD_CRETACEOUS) { return KHANIJ_ERA_MESOZOIC; }
+    return KHANIJ_ERA_CENOZOIC;
+}
+
+# The period an epoch is in, or KHANIJ_NONE.
+#must_use
+#pure
+fn khanij_epoch_period(epoch): i64 {
+    if (epoch < 0 || epoch >= KHANIJ_EPOCHS) { return KHANIJ_NONE; }
+    if (epoch <= KHANIJ_EPOCH_OLIGOCENE) { return KHANIJ_PERIOD_PALEOGENE; }
+    if (epoch <= KHANIJ_EPOCH_PLIOCENE) { return KHANIJ_PERIOD_NEOGENE; }
+    return KHANIJ_PERIOD_QUATERNARY;
+}
+
+# The unit of an age among the `n` between the boundaries at `ma`, or KHANIJ_NONE.
+#must_use
+fn _khanij_unit_at(age_ma: f64, n, ma: *f64): i64 {
+    if (!(age_ma >= 0.0 && age_ma <= ma[0])) { return KHANIJ_NONE; }
+    var k = 0;
+    while (k < n - 1) {
+        if (age_ma > ma[k + 1]) { return k; }
+        k = k + 1;
+    }
+    return n - 1;
+}
+
+# The unit an age in Ma is in, or KHANIJ_NONE: before the Hadean, before the Cambrian for an era or period, before the
+# Paleocene for an epoch, in the future, or a NaN.
+#must_use
+fn khanij_eon_at_age(age_ma: f64): i64 { return _khanij_unit_at(age_ma, KHANIJ_EONS, &_khanij_eon_ma); }
+
+# The era at an age in Ma, whose start belongs to it; KHANIJ_NONE outside the table.
+#must_use
+fn khanij_era_at_age(age_ma: f64): i64 { return _khanij_unit_at(age_ma, KHANIJ_ERAS, &_khanij_era_ma); }
+
+# The period at an age in Ma, whose start belongs to it; KHANIJ_NONE outside the table.
+#must_use
+fn khanij_period_at_age(age_ma: f64): i64 { return _khanij_unit_at(age_ma, KHANIJ_PERIODS, &_khanij_period_ma); }
+
+# The epoch at an age in Ma, whose start belongs to it; KHANIJ_NONE outside the table.
+#must_use
+fn khanij_epoch_at_age(age_ma: f64): i64 { return _khanij_unit_at(age_ma, KHANIJ_EPOCHS, &_khanij_epoch_ma); }
+
+# An age's unit at every rank, KHANIJ_NONE where it has none.
+struct KhanijStratigraphicPosition { age_ma: f64; eon; era; period; epoch; }
+
+# Fills `out` with an age's units.
+fn khanij_classify_age(age_ma: f64, out: *KhanijStratigraphicPosition): i64 {
+    out.age_ma = age_ma;
+    out.eon = khanij_eon_at_age(age_ma);
+    out.era = khanij_era_at_age(age_ma);
+    out.period = khanij_period_at_age(age_ma);
+    out.epoch = khanij_epoch_at_age(age_ma);
+    return KHANIJ_OK;
+}

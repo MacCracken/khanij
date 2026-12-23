@@ -1,0 +1,89 @@
+# ore_deposit.cyr — a gold vein from its grade to its net present value and tonnage-grade curve. Rust 1.1.1's
+# ore_deposit.rs.
+#
+#   cyrius build docs/examples/ore_deposit.cyr build/ore_deposit && ./build/ore_deposit
+
+include "dist/khanij.cyr"
+
+# Prints a C string.
+fn put(s: cstring): i64 { return print(s, strlen(s)); }
+
+# Prints x with `places` decimals.
+fn say(x: f64, places): i64 {
+    var text[400];
+    return print(&text, fmt_float_fixed_buf(load64(&x), &text, places));
+}
+
+# Prints an enum's name, which is its JSON text without the quotes.
+fn say_name(type, value): i64 {
+    var e, text = khanij_to_json(type, value);
+    if (e != KHANIJ_OK) { return put("none"); }
+    return print(text + 1, strlen(text) - 2);
+}
+
+# t, grade
+var BLOCKS: f64[12] = {150000.0, 0.004, 120000.0, 0.007, 100000.0, 0.01, 80000.0, 0.015, 30000.0, 0.025, 20000.0, 0.04};
+var TEMPERATURES: f64[5] = {550.0, 400.0, 300.0, 200.0, 100.0};
+
+# Runs the example: 0, or 1 when a call refuses.
+fn main() {
+    alloc_init();
+    println("=== Gold Vein Deposit: Project Evaluation ===");
+    var d: KhanijOreDeposit;
+    if (khanij_ore_deposit_init(&d, "Gold", KHANIJ_DEPOSIT_VEIN, 0.008, 150.0, 500000.0) != KHANIJ_OK) { return 1; }
+    put("Mineral:      "); println(d.mineral);
+    put("Type:         "); say_name(KHANIJ_JSON_DEPOSIT_TYPE, d.deposit_type); println("");
+    put("Grade:        "); say(d.grade * 100.0, 2); put("% ("); say(d.grade * 1000000.0, 1); println(" g/t)");
+    put("Tonnage:      "); say(d.tonnage, 0); println(" t");
+    put("Depth:        "); say(d.depth_m, 0); println(" m");
+    put("Contained Au: "); say(khanij_ore_contained_metal(&d), 1); println(" t");
+    put("Strip ratio:  "); say(khanij_ore_stripping_ratio(&d), 1); println(":1");
+
+    println("\n=== Economic Viability ===");
+    var price: f64 = 60000000.0;                        # $ a tonne of gold
+    var extraction: f64 = 150000000.0;
+    var revenue: f64 = khanij_ore_gross_revenue(&d, price);
+    put("Gross revenue:    $"); say(revenue / 1000000.0, 1); println("M");
+    put("Extraction cost:  $"); say(extraction / 1000000.0, 1); println("M");
+    put("Viable:           ");
+    if (khanij_is_economically_viable(d.grade, d.tonnage, price, extraction) == 1) {
+        println("YES");
+    } else {
+        println("NO");
+    }
+
+    println("\n=== Cutoff Grade Analysis ===");
+    var e, cutoff = khanij_cutoff_grade(price, 80.0, 0.92);
+    if (e != KHANIJ_OK) { return 1; }
+    put("Cutoff grade:  "); say(cutoff * 1000000.0, 4); println(" g/t (at $80/t of ore and 92% recovery)");
+    put("Deposit grade is "); say(d.grade / cutoff, 0); println("x the cutoff");
+
+    println("\n=== Net Present Value ===");
+    var npv: f64 = 0.0;
+    e, npv = khanij_net_present_value(revenue / 12.0, extraction / 12.0, 0.08, 12.0);
+    if (e != KHANIJ_OK) { return 1; }
+    put("Over 12 years at 8%: $"); say(npv / 1000000.0, 1); println("M");
+
+    println("\n=== Tonnage-Grade Curve ===");
+    var c, curve, n = khanij_tonnage_grade_curve(&BLOCKS, 6, 5);
+    if (c != KHANIJ_OK) { return 1; }
+    println("Cutoff   Tonnage   Average grade");
+    var p: *KhanijTonnageGradePoint = curve;
+    for (var i = 0; i < n; i = i + 1) {
+        say(p.cutoff_grade * 100.0, 4); put("%  "); say(p.tonnage_above_cutoff, 0); put(" t  ");
+        say(p.average_grade_above_cutoff * 100.0, 4); println("%");
+        p = p + 1;
+    }
+
+    println("\n=== Hydrothermal Alteration Context ===");
+    for (var i = 0; i < 5; i = i + 1) {
+        var t: f64 = TEMPERATURES[i];
+        put("  "); say(t, 0); put(" C -> "); say_name(KHANIJ_JSON_ALTERATION_ZONE, khanij_classify_alteration(t));
+        put(", estimated grade "); say(khanij_estimated_ore_grade(0.000001, t, 300.0, 0.1, 0.001) * 100.0, 4);
+        println("%");
+    }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

@@ -1,144 +1,88 @@
 # Khanij Roadmap
 
-> **Khanij** is the geology and mineralogy crate. Math foundations come from [hisab](https://github.com/MacCracken/hisab). Chemistry integration is via [kimiya](https://github.com/MacCracken/kimiya).
-
 ## 1. Scope
 
-Khanij owns **earth-science simulation**: geology, mineralogy, crystallography, rock mechanics, radiometric dating, ore economics, sedimentology, tectonics, and geothermal processes. It provides the domain models and formulas; consumers decide what to do with them (render terrain, run simulations, grade deposits).
+khanij owns the vocabulary and the formulas of the solid earth: geology, mineralogy, crystallography, rock mechanics, radiometric dating, ore
+economics, sediment, tectonics, geothermal heat. It does not own:
 
-Khanij does NOT own:
-- **Math primitives** → hisab (vectors, geometry, numerical methods)
-- **Chemistry** → kimiya (reactions, elements, bonding)
-- **Fluid dynamics** → pravash (SPH, shallow-water, buoyancy)
-- **Solid mechanics** → dravya (stress, strain, material properties)
-- **Thermodynamics** → ushma (heat transfer, phase transitions)
-- **Weather / climate** → badal (precipitation, erosion forcing)
+- **Math** → hisab, ganita (elementary functions), pramana (distributions, special functions)
+- **Chemistry** → kimiya · **Fluid dynamics** → pravash · **Solid mechanics** → dravya · **Heat transfer** → ushma · **Weather** → badal
 
-## 2. Completed — V0.1.0
+## 2. Completed
 
-| Aspect | Detail |
-|--------|--------|
-| Modules | 24 — crystallography, crystal, dating, formula, geochemistry, geothermal, glaciology, grid, hydrology, hydrothermal, mineral, ore, rock_mechanics, rock, sediment, soil, stability, stratigraphy, tectonics, texture, timescale, volcanic, weathering, logging |
-| Integrations | 5 optional AGNOS features (chemistry/kimiya, fluids/pravash, mechanics/dravya, thermodynamics/ushma, weather/badal) + hisab (always-on) |
-| Tests | 693 total — 374 unit, 28 integration, 291 doc-tests |
-| Benchmarks | 111 (criterion) |
-| Examples | 4 |
-| CI/CD | Full pipeline |
+| Version | What |
+|---|---|
+| 0.1.0 | 24 modules in Rust |
+| 1.1.1 | the audit against sources (P(-1)); 147 benches, 838 tests |
+| 2.0.0 | the port to Cyrius under one error limit, with the same bits on three targets |
 
-## 2b. Completed — 1.1.1 (P(-1) hardening)
+2.0.0 also closed these items of 1.1.1's backlog: a "none" for every classifier; W(u) by series and continued fraction; private or checked access to
+grids; JSON both ways for every type; the crystal system as an enum; the honest name of the ice surface velocity; fuzzing of the formula parser.
 
-| Aspect | Detail |
-|--------|--------|
-| Toolchain | MSRV 1.100, edition 2024; kimiya 1.2, pravash 1.3, ushma 1.4, dravya 1.2.1, badal 1.1.1 |
-| Audit | Every module reviewed against its cited sources; ~80 findings, each fixed or recorded below |
-| Accuracy | USDA texture triangle, NRCS pH classes, Le Bas TAS polygons, ICS chart v2026/06, K-Ar branching ratio, IUGS Rb-87 λ, Cuffey & Paterson Glen A, Parsons & Sclater plate model, Jaeger intrusion cooling/aureole, Soulsby–Whitehouse θ_cr, Ferguson–Church settling, Palandri & Kharaka rates, general d-spacing |
-| Robustness | No panics in library code (grid, formula parser depth/overflow, capped allocations); NaN propagates instead of becoming extremes; validated types validate on deserialization |
-| Tests | 838 total — 503 unit, 28 integration, 307 doc-tests; each feature tested alone |
-| Benchmarks | 147 (criterion, `black_box`ed inputs) |
+## 3. Better models
 
-## 3. Engineering Backlog
+The port took each simplified model as it is documented. These would describe rocks better. Each is a new function beside the old one, with its
+source, its truth case and its row in the changelog.
 
-### P1 — Deferred from the 1.1.1 audit
+| Model today | Its limit | Better |
+|---|---|---|
+| `khanij_magma_viscosity` | an uncalibrated index of SiO₂ and T | Giordano, Russell & Dingwell (2008): ten oxides, H₂O and F |
+| `khanij_isochron_age` | ordinary least squares, no uncertainties | York et al. (2004) regression with errors in both ratios, MSWD, age error |
+| `khanij_classify_alteration` | temperature alone | zoning by temperature, pH and K⁺/H⁺, fluid to rock ratio |
+| `khanij_metal_solubility`, `khanij_estimated_ore_grade` | relative indices | complexes of chloride and bisulphide with their constants |
+| `khanij_classify_facies` | boxes in pressure and temperature | fields bounded by reactions, then pseudosections |
+| `khanij_erosion_rate` | a relative index | RUSLE's R, K, LS, C and P |
+| `khanij_estimated_slab_dip` | a heuristic; dip hardly follows age | the observed dips of each trench (Slab2) |
+| `khanij_lithosphere_thickness` | 10·√age, no limit | the plate model that the ocean depth already uses |
+| `khanij_velocity_depth_profile`, `khanij_p_wave_at_temperature` | temperature alone | the closing of cracks under pressure; dynamic moduli |
+| `khanij_hjulstrom_erosion_velocity` | a line through a band of ±50 % | Shields's threshold at a depth, from the critical number already here |
+| `khanij_fluid_brine`, `khanij_fluid_sediment_laden` | linear in the solute, one temperature | Batzle & Wang (1992) for brines |
+| `khanij_cation_exchange_capacity` | clay and humus by fixed factors | by clay mineral and pH |
+| `khanij_equilibrium_line_altitude` | a linear rule | accumulation-area and balance ratios |
+| `khanij_ore_stripping_ratio` | from the depth alone | a pit's geometry and slope |
+| `khanij_mohs_to_vickers`, `khanij_mohs_to_knoop` | interpolated between ten minerals; Knoop at a fixed ratio | measured pairs with their spread |
+| `khanij_weathered_material`, `khanij_time_to_weathering_failure` | linear loss of strength | the weathering grades of ISRM with measured strengths |
+| `khanij_soil_profile_classify` | a short key | the USDA key to orders in full |
+| `khanij_transport_capacity` | stream power with fixed exponents | Engelund & Hansen, Meyer-Peter & Müller |
+| `khanij_classify_systems_tract` | quarters of a sine | tracts from accommodation and supply together |
+| `khanij_physical_weathering_from_climate`, `khanij_chemical_weathering_from_climate`, `khanij_freeze_thaw_cycles`, `khanij_weathering_intensity` | proxies from one state of the air | rates over a year's record |
 
-- [ ] Magma viscosity: replace the uncalibrated SiO₂–T index with Giordano, Russell & Dingwell (2008) (oxides + H₂O)
-- [ ] Precambrian eras and periods (Ediacaran etc.) in `timescale`; `Era::eon()` is Phanerozoic-only
-- [ ] Error-weighted York regression for isochrons (MSWD, age uncertainty)
-- [ ] `try_*` variants (or documented NaN classes) for the remaining enum classifiers (`classify_grain_size`, `classify_sorting`, `classify_ridge`, `classify_magma`, `classify_alteration`, `classify_facies`, `classify_ph`)
-- [ ] Crustal velocity profile with the pressure (crack-closure) effect; dynamic moduli for the rock presets
-- [ ] Hydrothermal alteration zoning with pH and fluid/rock ratio, not temperature alone
-- [ ] Full RUSLE (R, K, LS, C, P factors) alongside the relative `erosion_rate` index
-- [ ] Shields-based (depth-dependent) erosion threshold as an alternative to the Hjulström fit
-- [ ] `well_function`: O(1) series / continued-fraction evaluation (today ~2000 `exp` calls, accurate to 6e-13)
-- [ ] Rock cycle: transitions currently `None` (sedimentary + weathering, metamorphic + metamorphism, igneous + melting)
-- [ ] Ridge classes: cite boundaries; consider "superfast" naming
-- [ ] Trim dependency features (pravash `shallow` unused; ushma default features)
+Names and years in the last column are leads from memory: read the paper before writing the function.
 
-### P1 — Breaking changes queued for 2.0
+## 4. Upstream
 
-- [ ] `#[non_exhaustive]` on `SoilFertility`, `AlterationZone`, `FailureMode`, `TransportRegime`
-- [ ] Private `GeologicGrid::nx`/`ny` with getters; `set` returning `Result`
-- [ ] Owned `TimeInterval::name` (`Cow<'static, str>`) and `WeatheringReaction` fields so both deserialize from any input
-- [ ] `CrystalVisualization::system` as `CrystalSystem` instead of a Debug string
-- [ ] Rename `ice_velocity_depth_integrated` (it is the surface velocity)
+What is copied or stood in for here until a library has it ([ADR 004](../adr/004-bridges.md)):
 
-### P1 — Post-V0.1 Hardening
+- [ ] **L1** ganita: correctly rounded erf and erfc. Then `src/special.cyr` goes.
+- [ ] **L2** dravya in Cyrius: `Material`, `StressTensor`. Principal stresses without cancellation should go with them.
+- [ ] **L3** badal in Cyrius: `AtmosphericState`.
+- [ ] **L4** pravash: standard gravity in the 2-D water preset.
+- [ ] **L5** kimiya: atomic weights in full, chlorine's of today, the Coulomb constant of CODATA 2022.
+- [ ] cyrius: `distlib --all` should not end with 1 for a bundle that says which others it needs.
 
-- [ ] Expand mineral database (currently ~15 presets → target 50+)
-- [ ] Expand rock presets (currently ~13 → target 30+)
-- [ ] Property-based testing (proptest) for numerical stability
-- [ ] Fuzz testing for formula parser
-- [ ] Coverage target: 80%+
+## 5. Backlog
 
-### P1 — Consumer Integration Gaps
+**P1**
+- [ ] Eras and periods before the Cambrian
+- [ ] Rock cycle: sediment that weathers, metamorphic rock that is metamorphosed again, igneous rock that melts give none today
+- [ ] Ridge classes: cite the limits
+- [ ] The TAS diagram: confirm the foot of the dacite–rhyolite line, (77.3, 0), in the printed Le Maitre
+- [ ] Angles in degrees: a table-driven sine in double-double instead of a Taylor series, the dearest step of most functions that use one
+- [ ] More minerals (15 → 50) and rocks (13 → 30)
+- [ ] Atom positions in the crystal view; a column view from a column with ages
+- [ ] kiran: terrain from geological models; joshua: scenarios
 
-- [ ] kiran integration for procedural terrain generation from geological models
-- [ ] joshua integration for geological simulation scenarios
-- [ ] Sediment transport coupling with pravash SPH solver
+**P2** — petrology (reactions, phase diagrams), structural geology (faults, folds, stereonets), geophysics (gravity, magnetics, resistivity),
+fossils and biostratigraphy, geostatistics. Mohs number → yield strength; oxide analysis → formula.
 
-### P2 — Domain Completeness
+**P3** — 3-D models, forward modelling of strata and basins, reactive transport with kimiya and pravash.
 
-- [ ] Petrology module (metamorphic reactions, phase diagrams)
-- [ ] Structural geology (faults, folds, stereographic projection)
-- [ ] Geophysics (gravity, magnetics, resistivity)
-- [ ] Paleontology (fossil classification, biostratigraphy)
-- [ ] Economic geology (resource estimation, geostatistics)
+## 6. Who uses it
 
-### P3 — Advanced / Demand-Gated
-
-- [ ] 3D geological modeling
-- [ ] Stratigraphic forward modeling
-- [ ] Basin modeling
-- [ ] Reactive transport coupling (with kimiya + pravash)
-
-### P3 — Infrastructure
-
-- [ ] `cargo semver-checks` in CI
-- [ ] Benchmark regression CI gate
-- [ ] Coverage gate in CI (80% threshold)
-
-## Cross-Crate Bridges
-
-- [x] `bridge.rs` module — primitive-value conversions for cross-crate geology (1.1.0)
-- [x] **dravya bridge**: Mohs → Vickers hardness; rock porosity → permeability (Kozeny–Carman); elastic moduli → P-wave velocity
-- [ ] **dravya bridge**: Mohs hardness → yield strength estimate
-- [x] **ushma bridge**: depth (m), geothermal gradient → subsurface temperature; thermal conductivity → heat flow
-- [x] **kimiya bridge**: element weight % → oxide weight % (SiO₂, Al₂O₃); ore grade → extraction yield
-- [ ] **kimiya bridge**: element percentages → chemical formula
-
-## Soorat Integration
-
-- [x] `integration/soorat.rs` module — feature-gated `soorat-compat` (1.1.0)
-- [x] **Geologic grid visualization**: rock type / age maps from `GeologicGrid`
-- [x] **Crystal structure**: lattice vectors from unit cell parameters
-- [ ] **Crystal structure**: atom positions (the field exists but is always empty)
-- [x] **Stratigraphic column**: layer sequence with thickness, rock type, age
-- [ ] **Stratigraphic column**: build directly from a `StratigraphicColumn` (needs layer ages)
-- [x] **Strike/dip markers**: orientation data at map positions
-
-## 4. Consumer Crates
-
-| Consumer | What it uses |
-|----------|-------------|
-| **kiran** | Terrain generation from rock/soil types, mineral textures |
-| **joshua** | Geological simulation: tectonics, erosion, volcanic events |
-| **badal** | Weathering rates as climate feedback, glaciology coupling |
-| **pravash** | Sediment properties for transport simulation |
-| **kimiya** | Mineral compositions, geochemical reactions |
-
-## 5. Boundary with Other Crates
-
-| Feature | khanij | other |
-|---------|--------|-------|
-| Mineral hardness, density, crystal system | Yes | — |
-| Rock classification & presets | Yes | — |
-| Radiometric dating formulas | Yes | — |
-| Ore grade & economic valuation | Yes | — |
-| Weathering & erosion models | Yes | badal (climate forcing) |
-| Geothermal gradient | Yes | ushma (heat transfer math) |
-| Soil mechanics (bearing, compaction) | Yes | dravya (stress-strain) |
-| Sediment transport in fluid | — | pravash (SPH solver) |
-| Chemical element data | — | kimiya |
-| Vector / matrix math | — | hisab |
-| Grid & spatial indexing | Yes (geological grids) | hisab (geometry primitives) |
-| Hydrothermal alteration | Yes | kimiya (reactions), ushma (heat) |
-| Volcanic eruption dynamics | Yes (models) | pravash (fluid flow) |
+| Consumer | What |
+|---|---|
+| kiran | terrain from rock and soil types, mineral textures |
+| joshua | tectonics, erosion, eruptions |
+| badal | weathering as a climate feedback, glaciers |
+| pravash | properties of sediment |
+| kimiya | mineral compositions |

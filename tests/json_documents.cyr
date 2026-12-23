@@ -1,0 +1,193 @@
+# json_documents.cyr — a document of every type, as serde_json wrote it for Rust 1.1.1 (the last three types are the
+# port's own), and the variants of every enum in Rust's order. They pin the format, so that each reads the other's
+# files; no number in them is a reference.
+
+# The document of a KhanijJsonType.
+fn json_document(type): cstring {
+    if (type == KHANIJ_JSON_CRYSTAL_SYSTEM) { return "\"Triclinic\""; }
+    if (type == KHANIJ_JSON_UNIT_CELL) { return "{\"a\":5.4,\"b\":9.7,\"c\":11.25,\"alpha\":90.0,\"beta\":101.3,"
+            + "\"gamma\":1e-7}"; }
+    if (type == KHANIJ_JSON_MILLER_INDEX) { return "{\"h\":1,\"k\":-2,\"l\":3}"; }
+    if (type == KHANIJ_JSON_ISOTOPE_SYSTEM) { return "\"Lu176Hf176\""; }
+    if (type == KHANIJ_JSON_ISOCHRON_POINT) { return "{\"x\":0.1,\"y\":0.704}"; }
+    if (type == KHANIJ_JSON_FORMULA) { return "{\"elements\":{\"Al\":3,\"H\":2,\"K\":1,\"O\":12,\"Si\":3}}"; }
+    if (type == KHANIJ_JSON_MAJOR_OXIDES) { return "{\"sio2\":72.04,\"tio2\":0.3,\"al2o3\":14.42,\"fe2o3\":1.22,"
+            + "\"feo\":1.68,\"mno\":0.05,"
+            + "\"mgo\":0.71,\"cao\":1.82,\"na2o\":3.69,\"k2o\":4.12,\"p2o5\":0.12,\"h2o\":0.0}"; }
+    if (type == KHANIJ_JSON_TAS) { return "\"Tephriphonolite\""; }
+    if (type == KHANIJ_JSON_ASI_CLASS) { return "\"Peralkaline\""; }
+    if (type == KHANIJ_JSON_METAMORPHIC_FACIES) { return "\"ContactHornfels\""; }
+    if (type == KHANIJ_JSON_GLACIER_TYPE) { return "\"TideWater\""; }
+    if (type == KHANIJ_JSON_GEOLOGIC_UNIT) { return "{\"name\":\"Old \\\"Red\\\"\\né\","
+            + "\"rock_type\":\"Sandstone\",\"age_ma\":385.5}"; }
+    if (type == KHANIJ_JSON_STRIKE_DIP) { return "{\"strike_deg\":312.0,\"dip_deg\":45.5}"; }
+    if (type == KHANIJ_JSON_GEOLOGIC_GRID) { return "{\"nx\":2,\"ny\":2,\"cell_size_m\":25.0,\"cells\":[null,{"
+            + "\"name\":\"Old \\\"Red\\\"\\né\","
+            + "\"rock_type\":\"Sandstone\",\"age_ma\":385.5},null,null]}"; }
+    if (type == KHANIJ_JSON_GEOLOGIC_LAYER) { return "{\"name\":\"b\",\"thickness_m\":0.25,"
+            + "\"rock_type\":\"Limestone\",\"depth_top_m\":3.5}"; }
+    if (type == KHANIJ_JSON_STRATIGRAPHIC_COLUMN) { return "{\"layers\":[{\"name\":\"a\",\"thickness_m\":3.5,"
+            + "\"rock_type\":\"Shale\",\"depth_top_m\":0.0},"
+            + "{\"name\":\"b\",\"thickness_m\":0.25,\"rock_type\":\"Limestone\",\"depth_top_m\":3.5}]}"; }
+    if (type == KHANIJ_JSON_TRANSPORT_REGIME) { return "\"Erosion\""; }
+    if (type == KHANIJ_JSON_HYDROTHERMAL_CONDITIONS) { return "{\"temperature_k\":573.15,"
+            + "\"pressure_pa\":50000000.0,\"distance_m\":120.0,\"flow_rate\":0.001}"; }
+    if (type == KHANIJ_JSON_ALTERATION_ZONE) { return "\"Propylitic\""; }
+    if (type == KHANIJ_JSON_GRID_VIEW) { return "{\"cells\":[0,1,0,0],\"ages\":[0.0,385.5,0.0,0.0],"
+            + "\"dimensions\":[2,2],\"cell_size\":25.0,"
+            + "\"rock_types\":[\"empty\",\"Sandstone\"]}"; }
+    if (type == KHANIJ_JSON_CRYSTAL_VIEW) { return "{\"lattice_vectors\":[[4.0,0.0,0.0],[0.5,4.0,0.0],[0.25,"
+            + "0.125,4.0]],\"atom_positions\":[[0.0,"
+            + "0.5,0.25],[0.5,0.5,0.75]],\"atom_types\":[11,17],\"system\":\"Cubic\"}"; }
+    if (type == KHANIJ_JSON_COLUMN_VIEW) { return "{\"layers\":[{\"name\":\"a\",\"rock_type\":\"Shale\","
+            + "\"thickness\":3.5,\"age_base_ma\":120.5,"
+            + "\"age_top_ma\":100.0}],\"total_height\":3.5}"; }
+    if (type == KHANIJ_JSON_LAYER_VIEW) { return "{\"name\":\"b\",\"rock_type\":\"Chalk\",\"thickness\":30.0,"
+            + "\"age_base_ma\":90.0,"
+            + "\"age_top_ma\":70.0}"; }
+    if (type == KHANIJ_JSON_STRIKE_DIP_MARKER) { return "{\"position\":[10.0,-20.5],\"strike_deg\":30.0,"
+            + "\"dip_deg\":60.0,\"dip_direction_deg\":120.0}"; }
+    if (type == KHANIJ_JSON_MOHS_HARDNESS) { return "6.5"; }
+    if (type == KHANIJ_JSON_MINERAL) { return "{\"name\":\"Gypsum\",\"formula\":\"CaSO₄·2H₂O\",\"hardness\":2.0,"
+            + "\"density\":2.31,"
+            + "\"crystal_system\":\"Monoclinic\",\"luster\":\"Vitreous\",\"color\":\"white/colorless\"}"; }
+    if (type == KHANIJ_JSON_LUSTER) { return "\"Dull\""; }
+    if (type == KHANIJ_JSON_DEPOSIT_TYPE) { return "\"Porphyry\""; }
+    if (type == KHANIJ_JSON_RESOURCE_CATEGORY) { return "\"Measured\""; }
+    if (type == KHANIJ_JSON_ORE_DEPOSIT) { return "{\"mineral\":\"Chalcopyrite\",\"deposit_type\":\"Porphyry\","
+            + "\"grade\":0.0062,\"depth_m\":350.0,"
+            + "\"tonnage\":1200000000.0}"; }
+    if (type == KHANIJ_JSON_TONNAGE_GRADE_POINT) { return "{\"cutoff_grade\":0.3,\"tonnage_above_cutoff\":1e+16,"
+            + "\"average_grade_above_cutoff\":0.45}"; }
+    if (type == KHANIJ_JSON_ROCK_TYPE) { return "\"Metamorphic\""; }
+    if (type == KHANIJ_JSON_GEOLOGICAL_PROCESS) { return "\"Melting\""; }
+    if (type == KHANIJ_JSON_ROCK) { return "{\"name\":\"Granite\",\"rock_type\":\"Igneous\",\"density\":2.7,"
+            + "\"porosity\":0.01,"
+            + "\"primary_minerals\":[\"Quartz\",\"Feldspar\",\"Mica\"]}"; }
+    if (type == KHANIJ_JSON_FAILURE_MODE) { return "\"Stable\""; }
+    if (type == KHANIJ_JSON_SEDIMENT_SOURCE) { return "{\"name\":\"Upland\",\"production_rate\":1250.75,"
+            + "\"grain_fractions\":[0.1,0.2,0.3,0.25,0.15]}"; }
+    if (type == KHANIJ_JSON_SEDIMENT_SINK) { return "{\"name\":\"Fan\",\"capacity\":500000.0,\"accumulated\":0.0}"; }
+    if (type == KHANIJ_JSON_BUDGET) { return "{\"total_production\":10.0,\"total_deposition\":4.0,"
+            + "\"total_export\":6.0,\"net_change\":-0.0}"; }
+    if (type == KHANIJ_JSON_SOIL_TEXTURE) { return "\"SiltyClayLoam\""; }
+    if (type == KHANIJ_JSON_SOIL_COMPOSITION) { return "{\"sand\":0.4,\"silt\":0.4,\"clay\":0.2}"; }
+    if (type == KHANIJ_JSON_SOIL_ORDER) { return "\"Vertisol\""; }
+    if (type == KHANIJ_JSON_SOIL_FERTILITY) { return "\"High\""; }
+    if (type == KHANIJ_JSON_HORIZON_TYPE) { return "\"R\""; }
+    if (type == KHANIJ_JSON_SOIL_HORIZON) { return "{\"horizon_type\":\"A\",\"depth_top_cm\":0.0,"
+            + "\"depth_bottom_cm\":30.0,\"organic_matter\":0.04,"
+            + "\"ph\":6.8,\"texture\":\"Loam\",\"color\":\"10YR 3/2\"}"; }
+    if (type == KHANIJ_JSON_SOIL_PROFILE) { return "{\"horizons\":[{\"horizon_type\":\"A\",\"depth_top_cm\":0.0,"
+            + "\"depth_bottom_cm\":30.0,"
+            + "\"organic_matter\":0.04,\"ph\":6.8,\"texture\":\"Loam\",\"color\":\"10YR 3/2\"},{"
+            + "\"horizon_type\":\"A\",\"depth_top_cm\":0.0,\"depth_bottom_cm\":30.0,\"organic_matter\":0.04,"
+            + "\"ph\":6.8,\"texture\":\"Loam\",\"color\":\"10YR 3/2\"}],\"location\":\"Iowa\"}"; }
+    if (type == KHANIJ_JSON_SOIL_PH_CLASS) { return "\"VeryStronglyAlkaline\""; }
+    if (type == KHANIJ_JSON_SYSTEMS_TRACT) { return "\"FallingStageST\""; }
+    if (type == KHANIJ_JSON_DEPOSITIONAL_ENVIRONMENT) { return "\"DeepMarine\""; }
+    if (type == KHANIJ_JSON_SEA_LEVEL_CYCLE) { return "{\"amplitude_m\":60.0,\"period_years\":100000.0}"; }
+    if (type == KHANIJ_JSON_PARASEQUENCE_BOUNDARY) { return "{\"depth_m\":12.5,\"age_ma\":3.2,"
+            + "\"flooding_surface\":true}"; }
+    if (type == KHANIJ_JSON_BOUNDARY_TYPE) { return "\"Transform\""; }
+    if (type == KHANIJ_JSON_EULER_POLE) { return "{\"latitude_deg\":-61.4,\"longitude_deg\":48.7,"
+            + "\"omega_deg_per_myr\":0.75}"; }
+    if (type == KHANIJ_JSON_RIDGE_TYPE) { return "\"UltraFast\""; }
+    if (type == KHANIJ_JSON_SUBDUCTION_ZONE) { return "{\"dip_deg\":33.0,\"convergence_rate_mm_yr\":80.0,"
+            + "\"plate_age_ma\":120.0}"; }
+    if (type == KHANIJ_JSON_GRAIN_SIZE) { return "\"VeryCoarseSand\""; }
+    if (type == KHANIJ_JSON_SORTING) { return "\"ExtremelyPoorlySorted\""; }
+    if (type == KHANIJ_JSON_ROUNDNESS) { return "\"WellRounded\""; }
+    if (type == KHANIJ_JSON_IGNEOUS_TEXTURE) { return "\"Pegmatitic\""; }
+    if (type == KHANIJ_JSON_METAMORPHIC_FABRIC) { return "\"Banded\""; }
+    if (type == KHANIJ_JSON_TIME_INTERVAL) { return "{\"name\":\"Jurassic\",\"start_ma\":201.4,\"end_ma\":143.1}"; }
+    if (type == KHANIJ_JSON_EON) { return "\"Phanerozoic\""; }
+    if (type == KHANIJ_JSON_ERA) { return "\"Cenozoic\""; }
+    if (type == KHANIJ_JSON_PERIOD) { return "\"Quaternary\""; }
+    if (type == KHANIJ_JSON_EPOCH) { return "\"Holocene\""; }
+    if (type == KHANIJ_JSON_STRATIGRAPHIC_POSITION) { return "{\"age_ma\":2700.0,\"eon\":\"Archean\","
+            + "\"era\":null,\"period\":null,\"epoch\":null}"; }
+    if (type == KHANIJ_JSON_VEI) { return "\"V8\""; }
+    if (type == KHANIJ_JSON_MAGMA_COMPOSITION) { return "{\"sio2\":50.0,\"al2o3\":15.0,\"feo\":10.0,\"mgo\":8.0,"
+            + "\"cao\":11.0,\"na2o\":2.5,\"k2o\":0.5}"; }
+    if (type == KHANIJ_JSON_MAGMA_TYPE) { return "\"Felsic\""; }
+    if (type == KHANIJ_JSON_WEATHERING_REACTION) { return "{\"parent\":\"Feldspar\",\"parent_formula\":\"SiO2(s)\","
+            + "\"solid_products\":[\"Kaolinite (clay)\",\"Quartz\"],\"dissolved_ions\":[\"K⁺\",\"HCO₃⁻\"],"
+            + "\"weathering_type\":\"Hydrolysis\",\"activation_energy_j\":38000.0}"; }
+    if (type == KHANIJ_JSON_WEATHERING_TYPE) { return "\"Oxidation\""; }
+    if (type == KHANIJ_JSON_MATERIAL) { return "{\"name\":\"Granite\",\"youngs_modulus\":50000000000.0,"
+            + "\"poisson_ratio\":0.25,"
+            + "\"yield_strength\":150000000.0,\"ultimate_tensile_strength\":170000000.0,\"density\":2700.0,"
+            + "\"thermal_expansion\":8e-6}"; }
+    if (type == KHANIJ_JSON_STRESS) { return "{\"components\":[1000000.0,-2500000.0,3.0,0.1,0.2,0.3]}"; }
+    if (type == KHANIJ_JSON_ATMOSPHERE) { return "{\"temperature_k\":288.15,\"pressure_pa\":101325.0,"
+            + "\"humidity_percent\":65.0,"
+            + "\"altitude_m\":250.0}"; }
+    if (type == KHANIJ_JSON_FLUID) { return "{\"density\":1000.0,\"viscosity\":0.001,\"surface_tension\":0.072,"
+            + "\"speed_of_sound\":1480.0}"; }
+    if (type == KHANIJ_JSON_FLOW_REGIME) { return "\"Turbulent\""; }
+    if (type == KHANIJ_JSON_MINERAL_SHARE) { return "{\"density\":2.65,\"fraction\":0.3}"; }
+    if (type == KHANIJ_JSON_ORE_BLOCK) { return "{\"tonnage\":1000.0,\"grade\":0.012}"; }
+    if (type == KHANIJ_JSON_VELOCITY_POINT) { return "{\"depth_km\":10.0,\"vp\":4714.0,\"vs\":2721.5}"; }
+    return "";
+}
+
+# The variants of a KhanijJsonType that is an enum, with commas; "" for the others.
+fn json_variants(type): cstring {
+    if (type == KHANIJ_JSON_CRYSTAL_SYSTEM) { return "Cubic,Tetragonal,Orthorhombic,Hexagonal,Trigonal,"
+            + "Monoclinic,Triclinic"; }
+    if (type == KHANIJ_JSON_ISOTOPE_SYSTEM) { return "U238Pb206,U235Pb207,K40Ar40,Rb87Sr87,C14,Sm147Nd143,Lu176Hf176"; }
+    if (type == KHANIJ_JSON_TAS) { return "Picrite,Picrobasalt,Basalt,BasalticAndesite,Andesite,Dacite,Rhyolite,"
+            + "Trachybasalt,"
+            + "BasalticTrachyandesite,Trachyandesite,Trachyte,Phonolite,Tephrite,Phonotephrite,Tephriphonolite,"
+            + "Foidite"; }
+    if (type == KHANIJ_JSON_ASI_CLASS) { return "Peraluminous,Metaluminous,Peralkaline"; }
+    if (type == KHANIJ_JSON_METAMORPHIC_FACIES) { return "Zeolite,Greenschist,Amphibolite,Granulite,Blueschist,"
+            + "Eclogite,ContactHornfels"; }
+    if (type == KHANIJ_JSON_GLACIER_TYPE) { return "Alpine,IceSheet,IceCap,Piedmont,TideWater"; }
+    if (type == KHANIJ_JSON_TRANSPORT_REGIME) { return "Deposition,Transport,Erosion"; }
+    if (type == KHANIJ_JSON_ALTERATION_ZONE) { return "Potassic,Phyllic,Argillic,Propylitic,Unaltered"; }
+    if (type == KHANIJ_JSON_LUSTER) { return "Metallic,Vitreous,Pearly,Silky,Resinous,Adamantine,Waxy,Earthy,Dull"; }
+    if (type == KHANIJ_JSON_DEPOSIT_TYPE) { return "Vein,Placer,Massive,Disseminated,Skarn,Porphyry"; }
+    if (type == KHANIJ_JSON_RESOURCE_CATEGORY) { return "Inferred,Indicated,Measured"; }
+    if (type == KHANIJ_JSON_ROCK_TYPE) { return "Igneous,Sedimentary,Metamorphic"; }
+    if (type == KHANIJ_JSON_GEOLOGICAL_PROCESS) { return "Weathering,Metamorphism,Melting"; }
+    if (type == KHANIJ_JSON_FAILURE_MODE) { return "Brittle,Ductile,Stable"; }
+    if (type == KHANIJ_JSON_SOIL_TEXTURE) { return "Sand,LoamySand,SandyLoam,Loam,SiltLoam,Silt,SandyClayLoam,"
+            + "ClayLoam,SiltyClayLoam,SandyClay,"
+            + "SiltyClay,Clay"; }
+    if (type == KHANIJ_JSON_SOIL_ORDER) { return "Alfisol,Andisol,Aridisol,Entisol,Gelisol,Histosol,Inceptisol,"
+            + "Mollisol,Oxisol,Spodosol,Ultisol,"
+            + "Vertisol"; }
+    if (type == KHANIJ_JSON_SOIL_FERTILITY) { return "VeryLow,Low,Moderate,High"; }
+    if (type == KHANIJ_JSON_HORIZON_TYPE) { return "O,A,E,B,C,R"; }
+    if (type == KHANIJ_JSON_SOIL_PH_CLASS) { return "UltraAcid,ExtremelyAcid,VeryStronglyAcid,StronglyAcid,"
+            + "ModeratelyAcid,SlightlyAcid,Neutral,"
+            + "SlightlyAlkaline,ModeratelyAlkaline,StronglyAlkaline,VeryStronglyAlkaline"; }
+    if (type == KHANIJ_JSON_SYSTEMS_TRACT) { return "LowstandST,TransgressiveST,HighstandST,FallingStageST"; }
+    if (type == KHANIJ_JSON_DEPOSITIONAL_ENVIRONMENT) { return "Fluvial,Deltaic,Shoreface,Shelf,DeepMarine,"
+            + "Lacustrine,Eolian,Glacial"; }
+    if (type == KHANIJ_JSON_BOUNDARY_TYPE) { return "Divergent,Convergent,Transform"; }
+    if (type == KHANIJ_JSON_RIDGE_TYPE) { return "UltraSlow,Slow,Intermediate,Fast,UltraFast"; }
+    if (type == KHANIJ_JSON_GRAIN_SIZE) { return "Clay,Silt,VeryFineSand,FineSand,MediumSand,CoarseSand,"
+            + "VeryCoarseSand,Granule,Pebble,Cobble,"
+            + "Boulder"; }
+    if (type == KHANIJ_JSON_SORTING) { return "VeryWellSorted,WellSorted,ModeratelyWellSorted,ModeratelySorted,"
+            + "PoorlySorted,VeryPoorlySorted,"
+            + "ExtremelyPoorlySorted"; }
+    if (type == KHANIJ_JSON_ROUNDNESS) { return "VeryAngular,Angular,SubAngular,SubRounded,Rounded,WellRounded"; }
+    if (type == KHANIJ_JSON_IGNEOUS_TEXTURE) { return "Phaneritic,Aphanitic,Porphyritic,Glassy,Vesicular,"
+            + "Granoblastic,Pegmatitic"; }
+    if (type == KHANIJ_JSON_METAMORPHIC_FABRIC) { return "Massive,Foliated,Lineated,Banded"; }
+    if (type == KHANIJ_JSON_EON) { return "Hadean,Archean,Proterozoic,Phanerozoic"; }
+    if (type == KHANIJ_JSON_ERA) { return "Paleozoic,Mesozoic,Cenozoic"; }
+    if (type == KHANIJ_JSON_PERIOD) { return "Cambrian,Ordovician,Silurian,Devonian,Carboniferous,Permian,"
+            + "Triassic,Jurassic,Cretaceous,"
+            + "Paleogene,Neogene,Quaternary"; }
+    if (type == KHANIJ_JSON_EPOCH) { return "Paleocene,Eocene,Oligocene,Miocene,Pliocene,Pleistocene,Holocene"; }
+    if (type == KHANIJ_JSON_VEI) { return "V0,V1,V2,V3,V4,V5,V6,V7,V8"; }
+    if (type == KHANIJ_JSON_MAGMA_TYPE) { return "Ultramafic,Mafic,Intermediate,Felsic"; }
+    if (type == KHANIJ_JSON_WEATHERING_TYPE) { return "Hydrolysis,Carbonation,Oxidation,Dissolution"; }
+    if (type == KHANIJ_JSON_FLOW_REGIME) { return "Laminar,Transitional,Turbulent"; }
+    return "";
+}

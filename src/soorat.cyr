@@ -1,0 +1,114 @@
+# soorat.cyr — geology as plain data for soorat, the renderer.
+
+# A map for drawing: `cells` a vec of indexes into `rock_types` row by row (0 for no unit, 65535 for every type past the
+# 65534th), `ages` a vec of Ma (as bits), and `rock_types` a vec of names, the first of them "empty".
+struct KhanijGridView { cells; ages; nx; ny; cell_size: f64; rock_types; }
+
+# Fills `out` from a map.
+fn khanij_grid_view(g: *KhanijGeologicGrid, out: *KhanijGridView): i64 {
+    var cells = vec_new();
+    var ages = vec_new();
+    var types = vec_new();
+    if (cells == 0 || ages == 0 || types == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+    var bad = 0;
+    if (vec_push(types, "empty") < 0) { bad = 1; }
+    var i = 0;
+    while (i < g.nx * g.ny) {
+        var u: *KhanijGeologicUnit = _khanij_ptr(g.cells[i]);
+        var id = 0;
+        var age: f64 = 0.0;
+        if (u != 0) {
+            age = u.age_ma;
+            while (id < vec_len(types)) {
+                if (streq(vec_get(types, id), u.rock_type) == 1) { break; }
+                id = id + 1;
+            }
+            if (id == vec_len(types)) { if (vec_push(types, u.rock_type) < 0) { bad = 1; } }
+            if (id > 65535) { id = 65535; }
+        }
+        if (vec_push(cells, id) < 0) { bad = 1; }
+        if (vec_push(ages, load64(&age)) < 0) { bad = 1; }
+        i = i + 1;
+    }
+    if (bad == 1) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+    out.cells = cells;
+    out.ages = ages;
+    out.nx = g.nx;
+    out.ny = g.ny;
+    out.cell_size = g.cell_size_m;
+    out.rock_types = types;
+    return KHANIJ_OK;
+}
+
+# A unit cell for drawing: its lattice vectors a, b and c, each x, y and z in ångströms; a vec of atom positions, three
+# fractional coordinates each (as bits); a vec of atomic numbers; and a KhanijCrystalSystem.
+struct KhanijCrystalView { lattice_vectors: f64[9]; atom_positions; atom_types; system; }
+
+# Fills `out` with a cell's lattice vectors, a along x and b in the xy plane, and no atoms. KHANIJ_ERR_DOMAIN for angles
+# that no cell has.
+fn khanij_crystal_view(cell: *KhanijUnitCell, system, out: *KhanijCrystalView): i64 {
+    var vol: f64 = khanij_unit_cell_volume(cell);
+    if (_khanij_positive(vol) == 0) { return KHANIJ_ERR_DOMAIN; }
+    var a: f64[4];
+    var b: f64[4];
+    var g: f64[4];
+    _khanij_sincosd_dd(cell.alpha, 0.0, &a);
+    _khanij_sincosd_dd(cell.beta, 0.0, &b);
+    _khanij_sincosd_dd(cell.gamma, 0.0, &g);
+    # c's y: c·(cos α − cos β·cos γ)/sin γ; its z: the volume over a·b·sin γ
+    var ph, pl = _khanij_dd_mul(b[2], b[3], g[2], g[3]);
+    var dh, dl = _khanij_dd_sub(a[2], a[3], ph, pl);
+    var yh, yl = _khanij_dd_div(dh, dl, g[0], g[1]);
+    var positions = vec_new();
+    var types = vec_new();
+    if (positions == 0 || types == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+    var v: *f64 = out;
+    v[0] = cell.a;
+    v[1] = 0.0;
+    v[2] = 0.0;
+    v[3] = cell.b * (g[2] + g[3]) + 0.0;
+    v[4] = cell.b * (g[0] + g[1]);
+    v[5] = 0.0;
+    v[6] = cell.c * (b[2] + b[3]) + 0.0;
+    v[7] = cell.c * yh + 0.0;
+    v[8] = vol / (cell.a * cell.b * (g[0] + g[1]));
+    out.atom_positions = positions;
+    out.atom_types = types;
+    out.system = system;
+    return KHANIJ_OK;
+}
+
+# A layer for drawing: its thickness in m, and the ages of its base and top in Ma.
+struct KhanijLayerView { name: cstring; rock_type: cstring; thickness: f64; age_base_ma: f64; age_top_ma: f64; }
+
+# A column for drawing: a vec of KhanijLayerView pointers from the bottom up, and its height in m.
+struct KhanijColumnView { layers; total_height: f64; }
+
+# Fills `out` with those layers and the sum of their thicknesses.
+fn khanij_column_view(layers, out: *KhanijColumnView): i64 {
+    var h: f64 = 0.0;
+    var l: f64 = 0.0;
+    var i = 0;
+    while (i < vec_len(layers)) {
+        var y: *KhanijLayerView = _khanij_ptr(vec_get(layers, i));
+        var sh, sl = _khanij_dd_add(h, l, y.thickness, 0.0);
+        h = sh; l = sl;
+        i = i + 1;
+    }
+    out.layers = layers;
+    out.total_height = h;
+    return KHANIJ_OK;
+}
+
+# A strike and dip at a point of the map, m, with its dip direction, for a symbol.
+struct KhanijStrikeDipMarker { x: f64; z: f64; strike_deg: f64; dip_deg: f64; dip_direction_deg: f64; }
+
+# Fills `out` for a measurement at (x, z).
+fn khanij_strike_dip_marker(x: f64, z: f64, s: *KhanijStrikeDip, out: *KhanijStrikeDipMarker): i64 {
+    out.x = x;
+    out.z = z;
+    out.strike_deg = s.strike_deg;
+    out.dip_deg = s.dip_deg;
+    out.dip_direction_deg = khanij_dip_direction(s);
+    return KHANIJ_OK;
+}

@@ -1,0 +1,105 @@
+# constants.tcyr — the measured numbers that khanij stands on, each written out from its source. ADR 003 gives Rust
+# 1.1.1's beside them.
+
+include "dist/khanij.cyr"
+
+# The very double.
+fn is(got: f64, want: f64, what: cstring): i64 { return assert(got == want, what); }
+
+# Within one part in 10^15: products of the constants, rounded.
+fn near(got: f64, want: f64, what: cstring): i64 {
+    return assert(_khanij_abs(got - want) <= 0.000000000000001 * _khanij_abs(want), what);
+}
+
+# The physical constants against their definitions.
+fn test_physics(): i64 {
+    test_group("physics");
+    is(KHANIJ_GAS_CONSTANT, 1.380649 * 6.02214076, "R = k N_A, exact in the SI since 2019");
+    is(KHANIJ_STANDARD_GRAVITY, 9.80665, "standard gravity, 3rd CGPM 1901");
+    is(KHANIJ_ZERO_CELSIUS_K, 273.15, "0 °C");
+    is(KHANIJ_SECONDS_PER_YEAR, 365.25 * 86400.0, "a Julian year");
+    var e: KhanijEulerPole;
+    e.latitude_deg = 0.0; e.longitude_deg = 0.0; e.omega_deg_per_myr = 180.0;
+    near(khanij_plate_max_velocity(&e), KHANIJ_PI * 6371.0087714,
+        "180° a million years on a sphere of R1 = 6371.0087714 km (GRS 80, Moritz 1980)");
+    return 0;
+}
+
+# Molar masses against sums of the CIAAW's weights.
+fn test_masses(): i64 {
+    test_group("molar masses, g/mol, from the standard atomic weights (CIAAW 2024)");
+    var o: f64 = 15.999;
+    near(KHANIJ_MASS_SIO2, 28.085 + 2.0 * o, "SiO2");
+    near(KHANIJ_MASS_AL2O3, 2.0 * 26.9815384 + 3.0 * o, "Al2O3");
+    near(KHANIJ_MASS_CAO, 40.078 + o, "CaO");
+    near(KHANIJ_MASS_NA2O, 2.0 * 22.98976928 + o, "Na2O");
+    near(KHANIJ_MASS_K2O, 2.0 * 39.0983 + o, "K2O");
+    near(KHANIJ_MASS_MGO, 24.305 + o, "MgO");
+    near(KHANIJ_MASS_FEO, 55.845 + o, "FeO");
+    near(KHANIJ_MASS_FE2O3, 2.0 * 55.845 + 3.0 * o, "Fe2O3");
+    var si, al = khanij_element_to_oxide(1.0, 1.0);
+    near(si, 60.083 / 28.085, "Si to SiO2");
+    near(al, 101.9600768 / 53.9630768, "Al to Al2O3");
+    return 0;
+}
+
+# Decay constants and half-lives against the papers they are from.
+fn test_decay(): i64 {
+    test_group("decay constants, a year");
+    is(khanij_isotope_decay_constant(KHANIJ_U238_PB206), 0.000000000155125, "U-238 (Steiger & Jaeger 1977)");
+    is(khanij_isotope_decay_constant(KHANIJ_U235_PB207), 0.00000000098485, "U-235 (Steiger & Jaeger 1977)");
+    is(khanij_isotope_decay_constant(KHANIJ_K40_AR40), 0.0000000005543, "K-40 (Steiger & Jaeger 1977)");
+    is(khanij_isotope_decay_constant(KHANIJ_RB87_SR87), 0.000000000013972, "Rb-87 (Villa et al. 2015)");
+    is(khanij_isotope_half_life_years(KHANIJ_C14), 5730.0, "C-14's half-life (Godwin 1962)");
+    near(khanij_isotope_decay_constant(KHANIJ_C14), 0.0001209680943385594, "... and its constant, ln 2/5730");
+    is(khanij_isotope_decay_constant(KHANIJ_SM147_ND143), 0.00000000000654, "Sm-147 (Lugmair & Marti 1978)");
+    is(khanij_isotope_decay_constant(KHANIJ_LU176_HF176), 0.00000000001867, "Lu-176 (Soederlund et al. 2004)");
+    near(khanij_isotope_branching_fraction(KHANIJ_K40_AR40), 0.0581 / 0.5543, "the share of K-40 that becomes Ar-40");
+    var e, t = khanij_c14_age(0.5);
+    near(t, 5730.0, "half of the C-14 is one half-life");
+    var f, l = khanij_c14_conventional_age(0.5);
+    near(l, 8033.0 * 0.6931471805599453, "the conventional age keeps Libby's 8033 a (Stuiver & Polach 1977)");
+    return 0;
+}
+
+# A cell's a and c, in Å.
+fn cell(c: *KhanijUnitCell, a: f64, z: f64, what: cstring): i64 { return assert(c.a == a && c.c == z, what); }
+
+# Cells, conductivities and hardnesses as their sources print them.
+fn test_tables(): i64 {
+    test_group("unit cells, angstroms");
+    cell(khanij_unit_cell_halite(), 5.6401, 5.6401, "halite (Walker et al. 2004)");
+    cell(khanij_unit_cell_quartz(), 4.9137, 5.4047, "quartz (Kihara 1990)");
+    cell(khanij_unit_cell_calcite(), 4.9896, 17.061, "calcite (Effenberger et al. 1981)");
+    cell(khanij_unit_cell_diamond(), 3.56672, 3.56672, "diamond (Straumanis & Aka 1951)");
+    test_group("saturated conductivity, mm/h (Rawls, Brakensiek & Saxton 1982)");
+    is(khanij_hydraulic_conductivity(KHANIJ_TEXTURE_SAND), 210.0, "sand");
+    is(khanij_hydraulic_conductivity(KHANIJ_TEXTURE_LOAMY_SAND), 61.1, "loamy sand");
+    is(khanij_hydraulic_conductivity(KHANIJ_TEXTURE_SANDY_LOAM), 25.9, "sandy loam");
+    is(khanij_hydraulic_conductivity(KHANIJ_TEXTURE_LOAM), 13.2, "loam");
+    is(khanij_hydraulic_conductivity(KHANIJ_TEXTURE_SILT_LOAM), 6.8, "silt loam");
+    is(khanij_hydraulic_conductivity(KHANIJ_TEXTURE_SILT), 6.8, "silt, which has silt loam's");
+    is(khanij_hydraulic_conductivity(KHANIJ_TEXTURE_SANDY_CLAY_LOAM), 4.3, "sandy clay loam");
+    is(khanij_hydraulic_conductivity(KHANIJ_TEXTURE_CLAY_LOAM), 2.3, "clay loam");
+    is(khanij_hydraulic_conductivity(KHANIJ_TEXTURE_SILTY_CLAY_LOAM), 1.5, "silty clay loam");
+    is(khanij_hydraulic_conductivity(KHANIJ_TEXTURE_SANDY_CLAY), 1.2, "sandy clay");
+    is(khanij_hydraulic_conductivity(KHANIJ_TEXTURE_SILTY_CLAY), 0.9, "silty clay");
+    is(khanij_hydraulic_conductivity(KHANIJ_TEXTURE_CLAY), 0.6, "clay");
+    test_group("hardness");
+    is(khanij_mohs_to_vickers(10.0), 10000.0, "diamond's 10 is 10000 HV");
+    return 0;
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_physics();
+    test_masses();
+    test_decay();
+    test_tables();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

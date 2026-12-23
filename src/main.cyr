@@ -1,0 +1,4 @@
+# Nothing: khanij is a library, and this is what `cyrius build` builds.
+fn main() { return 0; }
+var r = main();
+sys_exit_group(r);

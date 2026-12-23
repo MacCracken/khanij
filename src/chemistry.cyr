@@ -1,0 +1,205 @@
+# chemistry.cyr — the bridge to kimiya: mineral stability, reactions, lattice energy and ion data. A bundle of its
+# own, dist/khanij-chemistry.cyr, included after hisab's, kimiya's and khanij's (Rust's `chemistry` feature).
+#
+# kimiya's tabulated energies and entropies are decimals of at most three places. The sums below take them as those
+# decimals, so that a reaction's ΔG does not carry the rounding of each entry into a difference that cancels.
+
+# An amount of a substance in a reaction: its formula with its phase, as kimiya writes it ("CaCO3(s)"), and its
+# coefficient.
+struct KhanijSpecies { formula: cstring; amount: f64; }
+
+enum KhanijThermoProperty {
+    KHANIJ_THERMO_GIBBS = 0;        # ΔG_f°, kJ/mol
+    KHANIJ_THERMO_ENTHALPY = 1;     # ΔH_f°, kJ/mol
+    KHANIJ_THERMO_ENTROPY = 2;      # S°, J/(mol·K)
+}
+
+# A property of a formula in kimiya's table: (code, value). KHANIJ_ERR_NOT_FOUND for one it does not have.
+#must_use
+fn _khanij_thermo(property, formula: cstring): (i64, f64) {
+    var h = lookup_thermochem(formula);
+    if (h == 0) { return (KHANIJ_ERR_NOT_FOUND, F64_NAN); }
+    var x: f64 = thermochem_data_delta_gf_kj(h);
+    if (property == KHANIJ_THERMO_ENTHALPY) { x = thermochem_data_delta_hf_kj(h); }
+    if (property == KHANIJ_THERMO_ENTROPY) { x = thermochem_data_s_standard_j(h); }
+    return (KHANIJ_OK, x);
+}
+
+# The standard Gibbs energy of formation at 25 °C, kJ/mol: (code, value).
+#must_use
+fn khanij_gibbs_formation(formula: cstring): (i64, f64) {
+    var e, x = _khanij_thermo(KHANIJ_THERMO_GIBBS, formula);
+    return (e, x);
+}
+
+# The standard enthalpy of formation at 25 °C, kJ/mol: (code, value).
+#must_use
+fn khanij_enthalpy_formation(formula: cstring): (i64, f64) {
+    var e, x = _khanij_thermo(KHANIJ_THERMO_ENTHALPY, formula);
+    return (e, x);
+}
+
+# The standard molar entropy at 25 °C, J/(mol·K): (code, value).
+#must_use
+fn khanij_standard_entropy(formula: cstring): (i64, f64) {
+    var e, x = _khanij_thermo(KHANIJ_THERMO_ENTROPY, formula);
+    return (e, x);
+}
+
+# G = ΔH − T·ΔS/1000, kJ/mol, for ΔH in kJ/mol, ΔS in J/(mol·K) and T in kelvin, both taken as constant in T.
+#must_use
+#pure
+fn khanij_gibbs_at_temperature(delta_h_kj: f64, delta_s_j_per_k: f64, temperature_k: f64): f64 {
+    var ah, al = _khanij_two_prod(1000.0, delta_h_kj);
+    var bh, bl = _khanij_two_prod(temperature_k, delta_s_j_per_k);
+    var h, l = _khanij_dd_sub(ah, al, bh, bl);
+    return h / 1000.0;
+}
+
+# Which of two formulas is stable at T by G = ΔH_f° − T·S°, the first on a tie: (code, formula). For polymorphs of one
+# composition only, since the elements' entropies are left out. KHANIJ_ERR_NOT_FOUND for a formula kimiya does not have.
+#must_use
+fn khanij_stable_polymorph(phase_a: cstring, phase_b: cstring, temperature_k: f64): (i64, cstring) {
+    var a = lookup_thermochem(phase_a);
+    var b = lookup_thermochem(phase_b);
+    if (a == 0 || b == 0) { return (KHANIJ_ERR_NOT_FOUND, 0); }
+    if (_khanij_nan(temperature_k) == 1) { return (KHANIJ_ERR_DOMAIN, 0); }
+    # 1000·G_b − 1000·G_a in thousandths: exact decimals, compared exactly
+    var ha: f64 = _khanij_thousandths(thermochem_data_delta_hf_kj(a));
+    var hb: f64 = _khanij_thousandths(thermochem_data_delta_hf_kj(b));
+    var sa: f64 = _khanij_thousandths(thermochem_data_s_standard_j(a));
+    var sb: f64 = _khanij_thousandths(thermochem_data_s_standard_j(b));
+    var ph, pl = _khanij_two_prod(1000.0, hb - ha);
+    var qh, ql = _khanij_two_prod(temperature_k, sb - sa);
+    var dh, dl = _khanij_dd_sub(ph, pl, qh, ql);
+    if (dh < 0.0) { return (KHANIJ_OK, phase_b); }
+    return (KHANIJ_OK, phase_a);
+}
+
+# 1000·x as the whole number it stands for, for a table's decimal of at most three places.
+#must_use
+#pure
+fn _khanij_thousandths(x: f64): f64 { return f64_round(1000.0 * x); }
+
+# Σ n·x over the products less that over the reactants, in thousandths, as a double-double: (code, high, low).
+#must_use
+fn _khanij_reaction_sum(property, products: *KhanijSpecies, n, reactants: *KhanijSpecies, m): (i64, f64, f64) {
+    var h: f64 = 0.0;
+    var l: f64 = 0.0;
+    var i = 0;
+    while (i < n + m) {
+        var s: *KhanijSpecies = products + i;
+        if (i >= n) { s = reactants + (i - n); }
+        var e, x = _khanij_thermo(property, s.formula);
+        if (e != KHANIJ_OK) { return (e, F64_NAN, F64_NAN); }
+        var ph, pl = _khanij_two_prod(s.amount, _khanij_thousandths(x));
+        if (i >= n) { ph = -ph; pl = -pl; }
+        var ah, al = _khanij_dd_add(h, l, ph, pl);
+        h = ah; l = al;
+        i = i + 1;
+    }
+    return (KHANIJ_OK, h, l);
+}
+
+#must_use
+fn _khanij_reaction(property, products: *KhanijSpecies, n, reactants: *KhanijSpecies, m): (i64, f64) {
+    var e, h, l = _khanij_reaction_sum(property, products, n, reactants, m);
+    if (e != KHANIJ_OK) { return (e, F64_NAN); }
+    return (KHANIJ_OK, h / 1000.0);
+}
+
+# A reaction's ΔG° at 25 °C, kJ: Σ n·ΔG_f° of the n products less that of the m reactants. KHANIJ_ERR_NOT_FOUND when
+# kimiya lacks one.
+#must_use
+fn khanij_reaction_gibbs(products: *KhanijSpecies, n, reactants: *KhanijSpecies, m): (i64, f64) {
+    var e, x = _khanij_reaction(KHANIJ_THERMO_GIBBS, products, n, reactants, m);
+    return (e, x);
+}
+
+# A reaction's ΔH° at 25 °C, kJ.
+#must_use
+fn khanij_reaction_enthalpy(products: *KhanijSpecies, n, reactants: *KhanijSpecies, m): (i64, f64) {
+    var e, x = _khanij_reaction(KHANIJ_THERMO_ENTHALPY, products, n, reactants, m);
+    return (e, x);
+}
+
+# A reaction's ΔS° at 25 °C, J/K.
+#must_use
+fn khanij_reaction_entropy(products: *KhanijSpecies, n, reactants: *KhanijSpecies, m): (i64, f64) {
+    var e, x = _khanij_reaction(KHANIJ_THERMO_ENTROPY, products, n, reactants, m);
+    return (e, x);
+}
+
+# 1 when a reaction runs by itself at 25 °C: ΔG° < 0. (code, answer)
+#must_use
+fn khanij_is_reaction_spontaneous(products: *KhanijSpecies, n, reactants: *KhanijSpecies, m): (i64, i64) {
+    var e, h, l = _khanij_reaction_sum(KHANIJ_THERMO_GIBBS, products, n, reactants, m);
+    if (e == KHANIJ_OK && h < 0.0) { return (KHANIJ_OK, 1); }
+    return (e, 0);
+}
+
+# Where a reaction's ΔG crosses 0, K: T = 1000·ΔH°/ΔS°. KHANIJ_ERR_DOMAIN when |ΔS°| < 1e-10 J/K or T is not positive:
+# ΔG has one sign at every temperature.
+#must_use
+fn khanij_equilibrium_temperature(products: *KhanijSpecies, n, reactants: *KhanijSpecies, m): (i64, f64) {
+    var e, hh, hl = _khanij_reaction_sum(KHANIJ_THERMO_ENTHALPY, products, n, reactants, m);
+    if (e != KHANIJ_OK) { return (e, F64_NAN); }
+    var f, sh, sl = _khanij_reaction_sum(KHANIJ_THERMO_ENTROPY, products, n, reactants, m);
+    if (f != KHANIJ_OK) { return (f, F64_NAN); }
+    if (_khanij_abs(sh) < 0.0000001) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }          # in thousandths
+    var th, tl = _khanij_dd_div(1000.0 * hh, 1000.0 * hl, sh, sl);
+    if (!(th > 0.0)) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    return (KHANIJ_OK, th);
+}
+
+# ── molecules ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# A formula as kimiya's molecule, its elements by atomic number. KHANIJ_ERR_DOMAIN for a formula without atoms.
+fn khanij_formula_to_molecule(f: *KhanijFormula, out: *KmMolecule): i64 {
+    var pairs: i64[238];
+    var n = 0;
+    var z = 1;
+    while (z <= KHANIJ_ELEMENTS) {
+        if (f.counts[z] > 0) {
+            if (f.counts[z] > 0xFFFFFFFF) { return KHANIJ_ERR_DOMAIN; }
+            pairs[2 * n] = z;
+            pairs[2 * n + 1] = f.counts[z];
+            n = n + 1;
+        }
+        z = z + 1;
+    }
+    if (n == 0) { return KHANIJ_ERR_DOMAIN; }
+    var m: KmMolecule = KmMolecule_new(&pairs, n);
+    if (m.atoms == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+    *out = m;
+    return KHANIJ_OK;
+}
+
+# A mineral as kimiya's molecule.
+fn khanij_mineral_molecule(m: *KhanijMineral, out: *KmMolecule): i64 {
+    var f: KhanijFormula;
+    var e = khanij_mineral_parsed_formula(m, &f);
+    if (e != KHANIJ_OK) { return e; }
+    return khanij_formula_to_molecule(&f, out);
+}
+
+# ── ions ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# An ionic crystal's lattice energy by Born and Landé, J/mol, negative when bound: from the Madelung constant, the
+# charges' sizes, the nearest distance in metres and the Born exponent (5–12). KHANIJ_ERR_DOMAIN for what kimiya's
+# born_lande_lattice_energy refuses.
+#must_use
+fn khanij_lattice_energy(madelung: f64, z_cation, z_anion, r0_m: f64, born_exponent: f64): (i64, f64) {
+    var t, u = born_lande_lattice_energy(madelung, z_cation, z_anion, r0_m, born_exponent);
+    if (is_err_result(t) == 1) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    var x: f64 = u;
+    return (KHANIJ_OK, x);
+}
+
+# Shannon's radius of an ion, pm: (code, value). KHANIJ_ERR_NOT_FOUND for one kimiya does not have.
+#must_use
+fn khanij_ionic_radius(symbol: cstring, charge): (i64, f64) {
+    var h = lookup_ionic_radius(symbol, charge);
+    if (h == 0) { return (KHANIJ_ERR_NOT_FOUND, F64_NAN); }
+    return (KHANIJ_OK, ionic_radius_radius_pm(h));
+}

@@ -1,0 +1,324 @@
+# structures.tcyr — formulas, maps, columns, profiles, curves, budgets and what soorat draws.
+
+include "dist/khanij.cyr"
+
+# A formula's atoms, in all and of two elements.
+fn atoms(text: cstring, total, a: cstring, na, b: cstring, nb): i64 {
+    var f: KhanijFormula;
+    assert_eq(khanij_formula_parse(text, &f), KHANIJ_OK, text);
+    assert_eq(khanij_formula_total_atoms(&f), total, "... its atoms");
+    assert_eq(khanij_formula_count(&f, a), na, a);
+    return assert_eq(khanij_formula_count(&f, b), nb, b);
+}
+
+# A text that is refused, with the formula left as it was.
+fn no_formula(text: cstring): i64 {
+    var f: KhanijFormula;
+    f.counts[1] = 77;
+    assert_eq(khanij_formula_parse(text, &f), KHANIJ_ERR_INVALID_MINERAL, text);
+    return assert_eq(f.counts[1], 77, "... leaves the record alone");
+}
+
+# Subscripts, groups, hydrates and solid solutions, and what is no formula.
+fn test_formulas(): i64 {
+    test_group("formulas");
+    atoms("SiO2", 3, "Si", 1, "O", 2);
+    atoms("SiO₂", 3, "Si", 1, "O", 2);
+    atoms("Mg₃Si₄O₁₀(OH)₂", 21, "O", 12, "H", 2);
+    atoms("K[AlSi3O8]", 13, "Si", 3, "K", 1);
+    atoms("CaSO4·2H2O", 12, "O", 6, "H", 4);
+    atoms("CuSO4*5H2O", 21, "O", 9, "H", 10);
+    atoms("(Mg,Fe)2SiO4", 9, "Mg", 2, "Fe", 2);
+    atoms("Ca10(PO4)6(OH)2", 44, "P", 6, "Ca", 10);
+    atoms("Co", 1, "Co", 1, "C", 0);
+    atoms("CO", 2, "C", 1, "O", 1);
+    no_formula("");
+    no_formula("Xx2");
+    no_formula("SiO0");
+    no_formula("Si(O2");
+    no_formula("SiO2)");
+    no_formula("(SiO2]");
+    no_formula("()2");
+    no_formula("Ca2+");
+    no_formula("si");
+    no_formula("H4294967296");
+    atoms("H4294967295", 4294967295, "H", 4294967295, "O", 0);
+    var m: KhanijMineral;
+    var f: KhanijFormula;
+    khanij_mineral_corundum(&m);
+    var e, w = khanij_mineral_molecular_weight(&m);
+    assert(e == KHANIJ_OK && _khanij_abs(w - KHANIJ_MASS_AL2O3) < 0.00000000000005,
+      "corundum weighs what the oxide does");
+    khanij_mineral_quartz(&m);
+    e, w = khanij_mineral_molecular_weight(&m);
+    assert(e == KHANIJ_OK && w == KHANIJ_MASS_SIO2, "... and quartz");
+    khanij_formula_parse("RaSO4", &f);
+    e, w = khanij_formula_molecular_weight(&f);
+    assert(e == KHANIJ_ERR_NOT_FOUND && w != w, "radium has no standard atomic weight");
+    khanij_mineral_muscovite(&m);
+    assert_eq(khanij_mineral_parsed_formula(&m, &f), KHANIJ_OK, "a preset's formula");
+    assert_eq(khanij_formula_count(&f, "K"), 1, "... has its potassium");
+    return 0;
+}
+
+# Fills a unit of a map.
+fn unit(u: *KhanijGeologicUnit, name: cstring, rock: cstring, age: f64): i64 {
+    u.name = name; u.rock_type = rock; u.age_ma = age; return 0;
+}
+
+# Maps: their cells, their edges, and sizes that are refused.
+fn test_grid(): i64 {
+    test_group("maps");
+    var u: KhanijGeologicUnit;
+    unit(&u, "A", "Granite", 300.0);
+    var e, g = khanij_grid_new(3, 2, 100.0);
+    assert_eq(e, KHANIJ_OK, "a map of 3 by 2");
+    assert_eq(khanij_grid_get(g, 2, 1), 0, "... is empty");
+    assert_eq(khanij_grid_set(g, 2, 1, &u), KHANIJ_OK, "a unit is put in");
+    unit(&u, "B", "Shale", 100.0);
+    var a: *KhanijGeologicUnit = khanij_grid_get(g, 2, 1);
+    assert_streq(a.name, "A", "... as a copy");
+    khanij_grid_set(g, 0, 0, &u);
+    unit(&u, "C", "Granite", 50.0);
+    khanij_grid_set(g, 1, 0, &u);
+    assert_eq(khanij_grid_set(g, 3, 0, &u), KHANIJ_ERR_DOMAIN, "past the edge");
+    assert_eq(khanij_grid_set(g, 0, -1, &u), KHANIJ_ERR_DOMAIN, "before it");
+    assert_eq(khanij_grid_get(g, 0, 2), 0, "nothing is past the edge");
+    var v: KhanijGridView;
+    assert_eq(khanij_grid_view(g, &v), KHANIJ_OK, "its view");
+    assert_eq(vec_len(v.rock_types), 3, "... has two rocks and `empty`");
+    assert_streq(vec_get(v.rock_types, 0), "empty", "... first");
+    assert(vec_get(v.cells, 0) == 1 && vec_get(v.cells, 1) == 2 && vec_get(v.cells, 2) == 0 && vec_get(v.cells, 5) == 2,
+      "... cells row by row");
+    var e2, bad = khanij_grid_new(-1, 2, 1.0);
+    assert(e2 == KHANIJ_ERR_DOMAIN && bad == 0, "a negative size");
+    var e3, big = khanij_grid_new(0x7FFFFFFFFFFFFFFF, 0x7FFFFFFFFFFFFFFF, 1.0);
+    assert(e3 == KHANIJ_ERR_OUT_OF_MEMORY && big == 0, "a size whose product passes 64 bits");
+    var e4, none = khanij_grid_new(0, 5, 1.0);
+    assert_eq(e4, KHANIJ_OK, "an empty map");
+    assert_eq(khanij_grid_get(none, 0, 0), 0, "... has nothing");
+    khanij_grid_fill(g, &u);
+    a = khanij_grid_get(g, 1, 1);
+    assert_streq(a.name, "C", "a filled map");
+    return 0;
+}
+
+# Columns: ten beds of 0.1 m are 1 m, and the layer at a depth.
+fn test_column(): i64 {
+    test_group("columns");
+    var c: *KhanijStratigraphicColumn = khanij_column_new();
+    for (var i = 0; i < 10; i = i + 1) {
+        assert_eq(khanij_column_add_layer(c, "bed", 0.1, "Shale"), KHANIJ_OK, "a bed of 0.1 m");
+    }
+    assert(khanij_column_thickness(c) == 1.0, "ten of them are 1 m");
+    var y: *KhanijGeologicLayer = _khanij_ptr(vec_get(c.layers, 4));
+    assert(y.depth_top_m == 0.4, "the fifth begins at 0.4 m");
+    assert_eq(khanij_column_layer_at_depth(c, 0.4), y, "... and is the layer there");
+    assert_eq(khanij_column_layer_at_depth(c, 1.0), 0, "the bottom is in no layer");
+    assert_eq(khanij_column_layer_at_depth(c, -0.1), 0, "nor is the air");
+    assert_eq(khanij_column_layer_at_depth(c, F64_NAN), 0, "nor a NaN");
+    assert_eq(khanij_column_add_layer(c, "x", -1.0, "x"), KHANIJ_ERR_DOMAIN, "a negative thickness");
+    assert_eq(khanij_column_add_layer(c, "x", F64_INFINITY, "x"), KHANIJ_ERR_DOMAIN, "an infinite one");
+    assert_eq(khanij_column_add_layer(c, "x", F64_NAN, "x"), KHANIJ_ERR_DOMAIN, "a NaN");
+    assert_eq(vec_len(c.layers), 10, "... add nothing");
+    var layers = vec_new();
+    var l: *KhanijLayerView = _khanij_slots(5);
+    l.name = "a"; l.rock_type = "Shale"; l.thickness = 0.1; l.age_base_ma = 2.0; l.age_top_ma = 1.0;
+    for (var k = 0; k < 10; k = k + 1) { vec_push(layers, l); }
+    var view: KhanijColumnView;
+    khanij_column_view(layers, &view);
+    assert(view.total_height == 1.0, "a column's view adds up the same");
+    return 0;
+}
+
+# The dip direction of a strike.
+fn dip(strike: f64, want: f64, what: cstring): i64 {
+    var s: KhanijStrikeDip;
+    s.strike_deg = strike;
+    s.dip_deg = 30.0;
+    var m: KhanijStrikeDipMarker;
+    khanij_strike_dip_marker(3.0, 4.0, &s, &m);
+    assert(m.x == 3.0 && m.z == 4.0 && m.dip_deg == 30.0, "a marker keeps what it is given");
+    assert(m.dip_direction_deg == want, what);
+    return assert(khanij_dip_direction(&s) == want, "... from the function too");
+}
+
+# Strike and dip, and a crystal's lattice.
+fn test_views(): i64 {
+    test_group("markers and cells");
+    dip(0.0, 90.0, "north dips east");
+    dip(300.0, 30.0, "300 dips to 30");
+    dip(270.0, 0.0, "270 dips to 0, not 360");
+    dip(-90.0, 0.0, "-90 as well");
+    dip(-100.0, 350.0, "-100 dips to 350");
+    dip(720.0, 90.0, "two turns are none");
+    var v: KhanijCrystalView;
+    assert_eq(khanij_crystal_view(khanij_unit_cell_halite(), KHANIJ_CUBIC, &v), KHANIJ_OK, "halite's cell");
+    var off = 0;
+    for (var i = 0; i < 9; i = i + 1) {
+        var want: f64 = 0.0;
+        if (i % 4 == 0) { want = 5.6401; }
+        if (v.lattice_vectors[i] != want) { off = off + 1; }
+    }
+    assert_eq(off, 0, "... has exact right angles");
+    assert_eq(vec_len(v.atom_positions), 0, "... and no atoms");
+    assert_eq(khanij_crystal_view(khanij_unit_cell_new(1.0, 1.0, 1.0, 90.0, 60.0, 170.0), KHANIJ_TRICLINIC, &v),
+      KHANIJ_ERR_DOMAIN, "angles that close no cell");
+    assert_eq(khanij_unit_cell_is_cubic(khanij_unit_cell_halite()), 1, "halite is cubic");
+    assert_eq(khanij_unit_cell_is_hexagonal(khanij_unit_cell_quartz()), 1, "quartz's axes are hexagonal");
+    assert_eq(khanij_unit_cell_is_cubic(khanij_unit_cell_quartz()), 0, "... not cubic");
+    assert_eq(khanij_unit_cell_is_orthorhombic(khanij_unit_cell_orthorhombic(1.0, 2.0, 3.0)), 1,
+      "three edges, three right angles");
+    assert_eq(khanij_unit_cell_is_tetragonal(khanij_unit_cell_orthorhombic(2.0, 2.0, 3.0)), 1, "two equal edges");
+    var sb = str_builder_new();
+    khanij_miller_index_write(khanij_miller_index_new(1, -1, 0), sb);
+    var s = str_builder_build(sb);
+    assert(str_len(s) == 8, "a plane's text");
+    assert(memeq(str_data(s), "(1 -1 0)", 8) == 1, "... as Rust writes it");
+    return 0;
+}
+
+# A new soil horizon.
+fn horizon(type, top: f64, bottom: f64, organic: f64, ph: f64, texture): *KhanijSoilHorizon {
+    var h: *KhanijSoilHorizon = _khanij_slots(7);
+    h.horizon_type = type;
+    h.depth_top_cm = top;
+    h.depth_bottom_cm = bottom;
+    h.organic_matter = organic;
+    h.ph = ph;
+    h.texture = texture;
+    h.color = "brown";
+    return h;
+}
+
+# The order of a soil of up to three horizons.
+fn order(a: *KhanijSoilHorizon, b: *KhanijSoilHorizon, c: *KhanijSoilHorizon, want, what: cstring): i64 {
+    var p: KhanijSoilProfile;
+    p.location = "here";
+    p.horizons = vec_new();
+    if (a != 0) { vec_push(p.horizons, a); }
+    if (b != 0) { vec_push(p.horizons, b); }
+    if (c != 0) { vec_push(p.horizons, c); }
+    return assert_eq(khanij_soil_profile_classify(&p), want, what);
+}
+
+# The order of a soil from its horizons.
+fn test_soils(): i64 {
+    test_group("soil profiles");
+    var loam = KHANIJ_TEXTURE_LOAM;
+    var clay = KHANIJ_TEXTURE_CLAY;
+    order(horizon(KHANIJ_HORIZON_O, 0.0, 45.0, 0.6, 4.5, loam), 0, 0, KHANIJ_ORDER_HISTOSOL, "45 cm of peat");
+    order(horizon(KHANIJ_HORIZON_O, 0.0, 39.0, 0.6, 4.5, loam), 0, 0, KHANIJ_ORDER_ENTISOL, "39 cm are too thin");
+    order(horizon(KHANIJ_HORIZON_A, 0.0, 30.0, 0.02, 7.0, clay), horizon(KHANIJ_HORIZON_B, 30.0, 90.0, 0.01, 7.0, clay),
+      0, KHANIJ_ORDER_VERTISOL, "clay on clay");
+    order(horizon(KHANIJ_HORIZON_A, 0.0, 30.0, 0.04, 6.8, loam), horizon(KHANIJ_HORIZON_B, 30.0, 90.0, 0.01, 7.0, loam),
+      0, KHANIJ_ORDER_MOLLISOL, "a prairie");
+    order(horizon(KHANIJ_HORIZON_A, 0.0, 10.0, 0.02, 4.5, loam), horizon(KHANIJ_HORIZON_E, 10.0, 25.0, 0.0, 4.5, loam),
+      horizon(KHANIJ_HORIZON_B, 25.0, 60.0, 0.01, 5.0, loam), KHANIJ_ORDER_SPODOSOL, "a pine forest");
+    order(horizon(KHANIJ_HORIZON_A, 0.0, 10.0, 0.02, 5.2, loam),
+      horizon(KHANIJ_HORIZON_B, 10.0, 200.0, 0.01, 5.0, clay), 0, KHANIJ_ORDER_OXISOL, "a rain forest");
+    order(horizon(KHANIJ_HORIZON_A, 0.0, 10.0, 0.005, 8.0, loam), 0, 0, KHANIJ_ORDER_ARIDISOL, "a desert");
+    order(horizon(KHANIJ_HORIZON_A, 0.0, 10.0, 0.02, 5.2, loam), horizon(KHANIJ_HORIZON_B, 10.0, 60.0, 0.01, 5.0, clay),
+      0, KHANIJ_ORDER_ULTISOL, "an acid clay below");
+    order(horizon(KHANIJ_HORIZON_A, 0.0, 10.0, 0.02, 6.2, loam), horizon(KHANIJ_HORIZON_B, 10.0, 60.0, 0.01, 6.0, clay),
+      0, KHANIJ_ORDER_ALFISOL, "a richer clay below");
+    order(horizon(KHANIJ_HORIZON_A, 0.0, 10.0, 0.02, 6.2, loam), horizon(KHANIJ_HORIZON_B, 10.0, 60.0, 0.01, 6.0, loam),
+      0, KHANIJ_ORDER_INCEPTISOL, "little change");
+    var p: KhanijSoilProfile;
+    p.location = "here";
+    p.horizons = vec_new();
+    var e, om = khanij_soil_profile_topsoil_organic_matter(&p);
+    assert(e == KHANIJ_ERR_NOT_FOUND && om != om, "no topsoil");
+    vec_push(p.horizons, horizon(KHANIJ_HORIZON_B, 30.0, 110.0, 0.01, 6.0, loam));
+    vec_push(p.horizons, horizon(KHANIJ_HORIZON_A, 0.0, 30.0, 0.04, 6.0, loam));
+    e, om = khanij_soil_profile_topsoil_organic_matter(&p);
+    assert(e == KHANIJ_OK && om == 0.04, "a topsoil's organic matter");
+    assert(khanij_soil_profile_depth(&p) == 110.0, "the depth, whatever the order");
+    return 0;
+}
+
+# Blocks as (tonnes, grade).
+var blocks: f64[8] = {100.0, 0.1, 100.0, 0.2, 100.0, 0.3, 100.0, 0.4};
+var spaced: f64[6] = {1.0, 0.01, 1.0, 0.06, 1.0, 0.11};
+var faint: f64[4] = {1.0, 0.00000000000000001, 1.0, 0.00000000000000002};
+
+# Tonnage-grade curves, and the points of a velocity profile.
+fn test_ore(): i64 {
+    test_group("tonnage and grade");
+    var e, p, n = khanij_tonnage_grade_curve(_khanij_ptr(&blocks), 4, 3);
+    assert(e == KHANIJ_OK && n == 4, "cutoffs at 0.1, 0.2, 0.3, 0.4");
+    var q: *f64 = _khanij_ptr(p);
+    assert(q[1] == 400.0 && q[4] == 300.0 && q[7] == 100.0 && q[10] == 100.0,
+      "0.3 is under the third cutoff, 3 × the double 0.1");
+    assert(q[2] == 0.25 && q[5] == 0.3 && q[8] == 0.4 && q[11] == 0.4, "the mean grades");
+    assert(q[6] == 0.30000000000000004, "... which is a tie between two doubles, and goes to the even one");
+    e, p, n = khanij_tonnage_grade_curve(_khanij_ptr(&spaced), 3, 2);
+    q = _khanij_ptr(p);
+    assert(q[3] == 0.06 && q[4] == 2.0, "0.06 is the cutoff halfway from 0.01 to 0.11, and a block of it counts");
+    e, p, n = khanij_tonnage_grade_curve(_khanij_ptr(&faint), 2, 1);
+    assert_eq(n, 2, "two faint grades are two grades");
+    faint[3] = faint[1];
+    e, p, n = khanij_tonnage_grade_curve(_khanij_ptr(&faint), 2, 50);
+    assert_eq(n, 1, "one grade is one point");
+    e, p, n = khanij_tonnage_grade_curve(_khanij_ptr(&faint), 0, 5);
+    assert(e == KHANIJ_OK && n == 0, "no blocks");
+    e, p, n = khanij_tonnage_grade_curve(_khanij_ptr(&faint), 2, 0);
+    assert(e == KHANIJ_OK && n == 0, "no steps");
+    faint[3] = F64_NAN;
+    e, p, n = khanij_tonnage_grade_curve(_khanij_ptr(&faint), 2, 5);
+    assert(e == KHANIJ_ERR_DOMAIN && p == 0, "a NaN grade");
+    faint[3] = 0.5;
+    e, p, n = khanij_tonnage_grade_curve(_khanij_ptr(&faint), 2, 1000000000);
+    assert_eq(n, KHANIJ_MAX_CUTOFF_STEPS + 1, "no more than the most cutoffs");
+    var m: KhanijMaterial;
+    khanij_material_granite(&m);
+    var f, w, k = khanij_velocity_depth_profile(&m, 15.0, 25.0, 10.0, 2);
+    assert(f == KHANIJ_OK && k == 3, "a profile of two steps");
+    var r: *f64 = _khanij_ptr(w);
+    assert(r[0] == 0.0 && r[3] == 5.0 && r[6] == 10.0, "... at 0, 5 and 10 km");
+    return 0;
+}
+
+# Fills a sediment source with five equal grain fractions.
+fn source(s: *KhanijSedimentSource, rate: f64): i64 {
+    s.name = "s";
+    s.production_rate = rate;
+    for (var i = 0; i < 5; i = i + 1) { s.grain_fractions[i] = 0.2; }
+    return 0;
+}
+
+# What is produced, carried and left.
+fn test_budget(): i64 {
+    test_group("a sediment budget");
+    var s: KhanijSedimentSource;
+    source(&s, 1000.0);
+    var k: KhanijSedimentSink;
+    k.name = "fan"; k.capacity = 300.0; k.accumulated = 100.0;
+    var r: KhanijBudget;
+    assert_eq(khanij_compute_budget(&s, 1, 600.0, &k, 1, &r), KHANIJ_OK, "1000 t/yr made, 600 carried, 300 settling");
+    assert(r.total_production == 1000.0 && r.total_deposition == 300.0 && r.total_export == 300.0
+      && r.net_change == 400.0, "... 300 stay, 300 leave, 400 wait");
+    assert_eq(khanij_compute_budget(&s, 0, 600.0, &k, 0, &r), KHANIJ_OK, "nothing at all");
+    assert(r.total_production == 0.0 && r.net_change == 0.0, "... is nothing");
+    var w: KhanijWeatheringReaction;
+    assert_eq(khanij_weathering_reaction("cAlCiTe", &w), KHANIJ_OK, "a reaction by name, in any case");
+    assert_eq(khanij_weathering_reaction("Unobtainium", &w), KHANIJ_ERR_NOT_FOUND, "... or not");
+    return 0;
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_formulas();
+    test_grid();
+    test_column();
+    test_views();
+    test_soils();
+    test_ore();
+    test_budget();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

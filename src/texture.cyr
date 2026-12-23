@@ -1,0 +1,122 @@
+# texture.cyr — grain size, sorting, roundness, and igneous and metamorphic textures.
+
+# The Udden–Wentworth classes, finest first.
+enum KhanijGrainSize {
+    KHANIJ_GRAIN_CLAY = 0;                  # below 1/256 mm
+    KHANIJ_GRAIN_SILT = 1;                  # to 1/16
+    KHANIJ_GRAIN_VERY_FINE_SAND = 2;        # to 1/8
+    KHANIJ_GRAIN_FINE_SAND = 3;             # to 1/4
+    KHANIJ_GRAIN_MEDIUM_SAND = 4;           # to 1/2
+    KHANIJ_GRAIN_COARSE_SAND = 5;           # to 1
+    KHANIJ_GRAIN_VERY_COARSE_SAND = 6;      # to 2
+    KHANIJ_GRAIN_GRANULE = 7;               # to 4
+    KHANIJ_GRAIN_PEBBLE = 8;                # to 64
+    KHANIJ_GRAIN_COBBLE = 9;                # to 256
+    KHANIJ_GRAIN_BOULDER = 10;
+}
+
+# Where each class ends, mm, which is where the next begins.
+var _khanij_grain_ends: f64[10] = {0.00390625, 0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 64.0, 256.0};
+
+# A class's sizes, mm, as (least, most); NaNs for a value that is no class.
+#must_use
+fn khanij_grain_size_range(size): (f64, f64) {
+    if (size < 0 || size > KHANIJ_GRAIN_BOULDER) { return (F64_NAN, F64_NAN); }
+    var lo: f64 = 0.0;
+    var hi: f64 = F64_INFINITY;
+    if (size > 0) { lo = _khanij_grain_ends[size - 1]; }
+    if (size < KHANIJ_GRAIN_BOULDER) { hi = _khanij_grain_ends[size]; }
+    return (lo, hi);
+}
+
+# φ at a class's coarse end: 8 for clay, 4 for silt, 0 for coarse sand, −8 for cobble, −∞ for boulder.
+#must_use
+fn khanij_grain_size_phi(size): f64 {
+    var lo, hi = khanij_grain_size_range(size);
+    return khanij_mm_to_phi(hi);
+}
+
+# The class of a diameter, mm; KHANIJ_NONE for a NaN or a negative one.
+#must_use
+fn khanij_classify_grain_size(diameter_mm: f64): i64 {
+    if (!(diameter_mm >= 0.0)) { return KHANIJ_NONE; }
+    var k = 0;
+    while (k < KHANIJ_GRAIN_BOULDER) {
+        if (diameter_mm < _khanij_grain_ends[k]) { return k; }
+        k = k + 1;
+    }
+    return KHANIJ_GRAIN_BOULDER;
+}
+
+# The diameter 2^(−φ), mm.
+#must_use
+fn khanij_phi_to_mm(phi: f64): f64 { return ganita_f64_pow_cr(2.0, -phi); }
+
+# φ = −log₂ d for a diameter in mm.
+#must_use
+fn khanij_mm_to_phi(diameter_mm: f64): f64 { return 0.0 - ganita_f64_log2_cr(diameter_mm); }
+
+# Folk and Ward's (1957) sorting.
+enum KhanijSorting {
+    KHANIJ_SORTING_VERY_WELL = 0;               # σ below 0.35 φ
+    KHANIJ_SORTING_WELL = 1;                    # to 0.5
+    KHANIJ_SORTING_MODERATELY_WELL = 2;         # to 0.71
+    KHANIJ_SORTING_MODERATE = 3;                # to 1
+    KHANIJ_SORTING_POOR = 4;                    # to 2
+    KHANIJ_SORTING_VERY_POOR = 5;               # to 4
+    KHANIJ_SORTING_EXTREMELY_POOR = 6;
+}
+var _khanij_sorting_ends: f64[6] = {0.35, 0.5, 0.71, 1.0, 2.0, 4.0};
+
+# The sorting of an inclusive graphic standard deviation, (φ84 − φ16)/4 + (φ95 − φ5)/6.6; KHANIJ_NONE for a NaN or a
+# negative one.
+#must_use
+fn khanij_classify_sorting(std_dev_phi: f64): i64 {
+    if (!(std_dev_phi >= 0.0)) { return KHANIJ_NONE; }
+    var k = 0;
+    while (k < KHANIJ_SORTING_EXTREMELY_POOR) {
+        if (std_dev_phi < _khanij_sorting_ends[k]) { return k; }
+        k = k + 1;
+    }
+    return KHANIJ_SORTING_EXTREMELY_POOR;
+}
+
+# Powers' (1953) roundness, most angular first.
+enum KhanijRoundness {
+    KHANIJ_ROUNDNESS_VERY_ANGULAR = 0;
+    KHANIJ_ROUNDNESS_ANGULAR = 1;
+    KHANIJ_ROUNDNESS_SUB_ANGULAR = 2;
+    KHANIJ_ROUNDNESS_SUB_ROUNDED = 3;
+    KHANIJ_ROUNDNESS_ROUNDED = 4;
+    KHANIJ_ROUNDNESS_WELL_ROUNDED = 5;
+}
+
+enum KhanijIgneousTexture {
+    KHANIJ_IGNEOUS_PHANERITIC = 0;      # crystals to be seen: granite
+    KHANIJ_IGNEOUS_APHANITIC = 1;       # too fine to see: basalt
+    KHANIJ_IGNEOUS_PORPHYRITIC = 2;     # large crystals in a fine matrix
+    KHANIJ_IGNEOUS_GLASSY = 3;          # obsidian
+    KHANIJ_IGNEOUS_VESICULAR = 4;       # gas bubbles: pumice
+    KHANIJ_IGNEOUS_GRANOBLASTIC = 5;    # a metamorphic texture, never the classifier's answer
+    KHANIJ_IGNEOUS_PEGMATITIC = 6;      # crystals above 3 cm
+}
+
+# The texture of an igneous rock from its mean grain size in mm and two flags, 1 or 0. KHANIJ_NONE when the size decides
+# and is a NaN or negative.
+#must_use
+#pure
+fn khanij_classify_igneous_texture(avg_grain_size_mm: f64, has_phenocrysts, is_glassy): i64 {
+    if (is_glassy != 0) { return KHANIJ_IGNEOUS_GLASSY; }
+    if (has_phenocrysts != 0) { return KHANIJ_IGNEOUS_PORPHYRITIC; }
+    if (!(avg_grain_size_mm >= 0.0)) { return KHANIJ_NONE; }
+    if (avg_grain_size_mm > 30.0) { return KHANIJ_IGNEOUS_PEGMATITIC; }
+    if (avg_grain_size_mm > 1.0) { return KHANIJ_IGNEOUS_PHANERITIC; }
+    return KHANIJ_IGNEOUS_APHANITIC;
+}
+
+enum KhanijMetamorphicFabric {
+    KHANIJ_FABRIC_MASSIVE = 0;
+    KHANIJ_FABRIC_FOLIATED = 1;         # slate, phyllite, schist
+    KHANIJ_FABRIC_LINEATED = 2;
+    KHANIJ_FABRIC_BANDED = 3;           # gneiss
+}

@@ -1,0 +1,38 @@
+# fluids.tcyr — the bridge to pravash, as a program has it: pravash's bundle, khanij's, then the bridge.
+
+include "lib/pravash.cyr"
+include "dist/khanij.cyr"
+include "src/fluids.cyr"
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_group("khanij's fluids as pravash's materials");
+    var f: KhanijFluid;
+    var m: PvFluidMaterial;
+    khanij_fluid_brine(0.1, &f);
+    assert_eq(khanij_fluid_material(&f, &m), KHANIJ_OK, "a brine");
+    assert(m.density == f.density && m.viscosity == f.viscosity && m.surface_tension == f.surface_tension
+        && m.speed_of_sound == f.speed_of_sound, "... keeps its numbers");
+    khanij_fluid_groundwater(&f);
+    assert_eq(khanij_fluid_material(&f, &m), KHANIJ_OK, "groundwater");
+    f.density = -1.0;
+    assert_eq(khanij_fluid_material(&f, &m), KHANIJ_ERR_DOMAIN, "a fluid lighter than nothing");
+
+    test_group("the start of a surface water run");
+    var c: PvFluidConfig = khanij_surface_water_config(10.0, 5.0, 0.2);
+    assert(c.bounds_max.x == 10.0 && c.bounds_max.y == 5.0 && c.smoothing_radius == 0.2, "its size");
+    var t, code = c.validate();
+    assert_eq(is_err_result(t), 0, "... which pravash takes");
+    c = khanij_surface_water_config(10.0, 5.0, -1.0);
+    t, code = c.validate();
+    assert_eq(is_err_result(t), 1, "... and a negative radius it does not");
+    var p: PvFluidParticle = khanij_water_particle(1.0, 2.0);
+    assert(p.position.x == 1.0 && p.position.y == 2.0 && p.mass == 1.0 && p.velocity.x == 0.0,
+        "a kilogram of still water");
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

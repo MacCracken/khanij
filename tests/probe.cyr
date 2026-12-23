@@ -1,0 +1,7 @@
+# probe.cyr — the core behind the truth gate and the bits gate (ADR 002).
+#
+#     cyrius build tests/probe.cyr build/probe && python3 -I -B scripts/oracle/truth.py --run build/probe
+
+include "dist/khanij.cyr"
+include "tests/probe_core.cyr"
+include "tests/probe_driver.cyr"

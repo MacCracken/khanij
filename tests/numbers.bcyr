@@ -1,0 +1,37 @@
+# numbers.bcyr — every numerical function, at the first row the truth gate keeps for it in tests/golden_core.cyr, called
+# through the probe's table: a figure to compare with the same figure of an earlier run (scripts/bench-history.sh), not
+# with another library.
+
+include "dist/khanij.cyr"
+include "tests/probe_core.cyr"
+include "tests/golden_core.cyr"
+
+const WINDOWS = 9;          # the least of them is the one to read on a busy computer
+
+# Times each bench.
+fn main(): i64 {
+    alloc_init();
+    var o: f64[16];
+    var last = -1;
+    var at = 0;
+    for (var r = 0; r < GOLDEN_ROWS; r = r + 1) {
+        var c = golden[at];
+        if (c != last) {
+            var b = bench_new(case_name(c));
+            var calls = 512;
+            if (streq(case_name(c), "intrusion_cooling_time") == 1) { calls = 32; }
+            for (var w = 0; w < WINDOWS; w = w + 1) {
+                bench_batch_start(b);
+                for (var i = 0; i < calls; i = i + 1) { case_run(c, &golden + 8 * (at + 1), &o); }
+                bench_batch_stop(b, calls);
+            }
+            bench_report(b);
+        }
+        last = c;
+        at = at + 1 + case_inputs(c) + 2 * case_outputs(c);
+    }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

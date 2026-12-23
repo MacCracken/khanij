@@ -1,0 +1,116 @@
+# basic.cyr — a little of everything: minerals, formulas, crystals, rocks, soil, weathering, time and ore. Rust 1.1.1's
+# basic.rs.
+#
+#   cyrius build docs/examples/basic.cyr build/basic && ./build/basic
+
+include "dist/khanij.cyr"
+
+# Prints a C string.
+fn put(s: cstring): i64 { return print(s, strlen(s)); }
+
+# Prints x with `places` decimals.
+fn say(x: f64, places): i64 {
+    var text[400];
+    return print(&text, fmt_float_fixed_buf(load64(&x), &text, places));
+}
+
+# Prints an enum's name, which is its JSON text without the quotes.
+fn say_name(type, value): i64 {
+    var e, text = khanij_to_json(type, value);
+    if (e != KHANIJ_OK) { return put("none"); }
+    return print(text + 1, strlen(text) - 2);
+}
+
+# Prints `what` and a formula's count of an element.
+fn say_count(what: cstring, f: *KhanijFormula, symbol: cstring): i64 {
+    put(what);
+    return print_num(khanij_formula_count(f, symbol));
+}
+
+# Runs the example: 0, or 1 when a call refuses.
+fn main() {
+    alloc_init();
+    println("=== Minerals ===");
+    var quartz: KhanijMineral;
+    var diamond: KhanijMineral;
+    khanij_mineral_quartz(&quartz);
+    khanij_mineral_diamond(&diamond);
+    put(quartz.name); put(": hardness "); say(quartz.hardness, 0); put(", density "); say(quartz.density, 2);
+    put(" g/cm³, ");
+    say_name(KHANIJ_JSON_CRYSTAL_SYSTEM, quartz.crystal_system); println("");
+    put("Diamond scratches quartz? ");
+    if (khanij_mohs_scratches(diamond.hardness, quartz.hardness) == 1) { println("true"); } else { println("false"); }
+    put("Diamond Vickers hardness: "); say(khanij_mohs_to_vickers(diamond.hardness), 0); println(" HV");
+
+    println("\n=== Formula Parser ===");
+    var f: KhanijFormula;
+    if (khanij_formula_parse("Mg₃Si₄O₁₀(OH)₂", &f) != KHANIJ_OK) { return 1; }
+    say_count("Talc: Mg=", &f, "Mg"); say_count(", Si=", &f, "Si"); say_count(", O=", &f, "O");
+    say_count(", H=", &f, "H"); println("");
+    if (khanij_formula_parse("CaSO4·2H2O", &f) != KHANIJ_OK) { return 1; }
+    say_count("Gypsum: Ca=", &f, "Ca"); say_count(", S=", &f, "S"); say_count(", O=", &f, "O");
+    say_count(", H=", &f, "H"); println("");
+    var e, weight = khanij_formula_molecular_weight(&f);
+    if (e != KHANIJ_OK) { return 1; }
+    put("Gypsum weighs "); say(weight, 3); println(" g/mol");
+
+    println("\n=== Crystal Systems ===");
+    put("Cubic: "); print_num(khanij_symmetry_order(KHANIJ_CUBIC)); put(" symmetry ops, Triclinic: ");
+    print_num(khanij_symmetry_order(KHANIJ_TRICLINIC)); println("");
+
+    println("\n=== Rock Cycle ===");
+    var granite: KhanijRock;
+    khanij_rock_granite(&granite);
+    put(granite.name); put(": "); say_name(KHANIJ_JSON_ROCK_TYPE, granite.rock_type); put(", density ");
+    say(granite.density, 1); println(" g/cm³");
+    put("Igneous + Weathering → ");
+    say_name(KHANIJ_JSON_ROCK_TYPE, khanij_rock_cycle_next(KHANIJ_ROCK_IGNEOUS, KHANIJ_PROCESS_WEATHERING));
+    println("");
+
+    println("\n=== Rock Density ===");
+    put("Sandstone bulk density (15% porosity, water-filled): "); say(khanij_bulk_density(2.65, 0.15, 1.0), 2);
+    println(" g/cm³");
+
+    println("\n=== Soil ===");
+    var soil: KhanijSoilComposition;
+    if (khanij_soil_composition_init(&soil, 0.55, 0.15, 0.3) != KHANIJ_OK) { return 1; }
+    put("Sand "); say(soil.sand, 2); put(", Silt "); say(soil.silt, 2); put(", Clay "); say(soil.clay, 2); put(" → ");
+    say_name(KHANIJ_JSON_SOIL_TEXTURE, khanij_soil_texture(&soil)); println("");
+
+    println("\n=== Weathering ===");
+    put("Physical (25°C range, 60% moisture): "); say(khanij_physical_weathering_rate(25.0, 0.6), 3); println("");
+    put("Chemical (20°C mean, 1200mm rain): "); say(khanij_chemical_weathering_rate(20.0, 1200.0), 3); println("");
+    put("Erosion (40mm/h rain, 15° slope, 50% cover): "); say(khanij_erosion_rate(40.0, 15.0, 0.5), 3); println("");
+
+    println("\n=== Geologic Timescale ===");
+    var at: KhanijStratigraphicPosition;
+    if (khanij_classify_age(150.0, &at) != KHANIJ_OK) { return 1; }
+    put("150 Ma: "); put(khanij_era_name(at.era)); put(" era, "); put(khanij_period_name(at.period));
+    println(" period");
+    var jurassic: KhanijTimeInterval;
+    if (khanij_period_interval(KHANIJ_PERIOD_JURASSIC, &jurassic) != KHANIJ_OK) { return 1; }
+    put("Jurassic: "); say(jurassic.start_ma, 1); put("-"); say(jurassic.end_ma, 1); println(" Ma");
+
+    println("\n=== Ore Deposits ===");
+    var gold: KhanijOreDeposit;
+    if (khanij_ore_deposit_init(&gold, "Gold", KHANIJ_DEPOSIT_VEIN, 0.01, 200.0, 50000.0) != KHANIJ_OK) { return 1; }
+    put(gold.mineral); put(" "); say_name(KHANIJ_JSON_DEPOSIT_TYPE, gold.deposit_type); put(": grade ");
+    say(gold.grade, 2); put(", ");
+    say(khanij_ore_contained_metal(&gold), 0); println("t contained metal");
+    put("High-grade deposit viable? ");
+    if (khanij_is_economically_viable(0.05, 1000000.0, 5000.0, 100000000.0) == 1) {
+        println("true");
+    } else {
+        println("false");
+    }
+
+    println("\n=== Hydrothermal Ore Formation ===");
+    put("Alteration at 400°C: "); say_name(KHANIJ_JSON_ALTERATION_ZONE, khanij_classify_alteration(400.0)); println("");
+    put("Gold precipitation rate at 300°C: "); say(khanij_precipitation_rate(300.0, 300.0), 2); println("");
+    put("Enhanced ore grade: "); say(khanij_estimated_ore_grade(0.000001, 300.0, 300.0, 0.1, 0.001), 4);
+    println(" (background: 0.001)");
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

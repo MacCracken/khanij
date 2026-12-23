@@ -31,18 +31,19 @@ Include:
 
 ## Scope
 
-This policy covers the `khanij` crate and its published API. Vulnerabilities in
+This policy covers the khanij library, its bundles and its published API. Vulnerabilities in
 upstream dependencies should be reported to the respective maintainers; we will
 track and update our dependency pins as fixes become available.
 
-Security concerns for this crate primarily involve:
+Security concerns for this library primarily involve:
 
+- **Text from outside**: formulas and JSON documents that crash the parsers or make them read or write out of bounds
 - **Denial of service**: Inputs that cause excessive computation or memory usage
 - **Numerical overflow**: Calculations that produce incorrect results silently
 - **Dependency vulnerabilities**: Issues in upstream crates
 
-We run `cargo audit` and `cargo deny` in CI to catch known dependency
-vulnerabilities.
+CI fuzzes both parsers with bounds checks and poisoned memory, and checks every
+vendored library in `lib/` against `cyrius.lock`.
 
 ## Disclosure
 

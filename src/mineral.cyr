@@ -1,0 +1,164 @@
+# mineral.cyr — Mohs hardness and minerals.
+
+# The Vickers hardness, kgf/mm², of the Mohs scale's minerals: talc, gypsum, calcite, fluorite, apatite, orthoclase,
+# quartz, topaz, corundum, diamond.
+var _khanij_vickers: f64[10] = {27.0, 61.0, 157.0, 315.0, 535.0, 795.0, 1120.0, 1427.0, 2060.0, 10000.0};
+
+# KHANIJ_OK when a Mohs hardness is from 1 to 10, else KHANIJ_ERR_INVALID_HARDNESS.
+#must_use
+#pure
+fn khanij_mohs_check(mohs: f64): i64 {
+    if (mohs >= 1.0 && mohs <= 10.0) { return KHANIJ_OK; }
+    return KHANIJ_ERR_INVALID_HARDNESS;
+}
+
+# 1 when a mineral of Mohs hardness `a` scratches one of `b`.
+#must_use
+#pure
+fn khanij_mohs_scratches(a: f64, b: f64): i64 {
+    if (a > b) { return 1; }
+    return 0;
+}
+
+# The Vickers hardness, kgf/mm², of a Mohs hardness (simplified, ±20 %): log-linear between the scale's minerals and
+# exact at them. Between 0 and 1 it is talc's, above 10 diamond's; 0 for 0 or less.
+#must_use
+fn khanij_mohs_to_vickers(mohs: f64): f64 {
+    if (_khanij_nan(mohs) == 1) { return F64_NAN; }
+    if (mohs <= 0.0) { return 0.0; }
+    if (mohs <= 1.0) { return 27.0; }
+    if (mohs >= 10.0) { return 10000.0; }
+    var i = f64_to(f64_floor(mohs));
+    var lo: f64 = _khanij_vickers[i - 1];
+    var hi: f64 = _khanij_vickers[i];
+    return lo * ganita_f64_pow_cr(hi / lo, mohs - f64_from(i));
+}
+
+# The Knoop hardness of a Mohs hardness (simplified): 1.05 × Vickers.
+#must_use
+fn khanij_mohs_to_knoop(mohs: f64): f64 { return 21.0 * khanij_mohs_to_vickers(mohs) / 20.0; }
+
+# The Mohs hardness of a Vickers hardness, khanij_mohs_to_vickers' inverse. KHANIJ_ERR_DOMAIN outside 27 to 10000.
+#must_use
+fn khanij_mohs_from_vickers(hv: f64): (i64, f64) {
+    if (!(hv >= 27.0 && hv <= 10000.0)) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    var i = 1;
+    while (hv > _khanij_vickers[i]) { i = i + 1; }
+    var hi: f64 = _khanij_vickers[i];
+    var lo: f64 = _khanij_vickers[i - 1];
+    var m: f64 = f64_from(i) + ganita_f64_ln_cr(hv / lo) / ganita_f64_ln_cr(hi / lo);
+    return (KHANIJ_OK, m);
+}
+
+enum KhanijLuster {
+    KHANIJ_LUSTER_METALLIC = 0;
+    KHANIJ_LUSTER_VITREOUS = 1;
+    KHANIJ_LUSTER_PEARLY = 2;
+    KHANIJ_LUSTER_SILKY = 3;
+    KHANIJ_LUSTER_RESINOUS = 4;
+    KHANIJ_LUSTER_ADAMANTINE = 5;
+    KHANIJ_LUSTER_WAXY = 6;
+    KHANIJ_LUSTER_EARTHY = 7;
+    KHANIJ_LUSTER_DULL = 8;
+}
+
+# A mineral: Mohs hardness, density in g/cm³, a KhanijCrystalSystem and a KhanijLuster.
+struct KhanijMineral { name: cstring; formula: cstring; hardness: f64; density: f64; crystal_system; luster;
+    color: cstring; }
+
+fn _khanij_mineral_set(m: *KhanijMineral, name: cstring, formula: cstring, hardness: f64, density: f64, crystal_system,
+    luster, color: cstring): i64 {
+    m.name = name;
+    m.formula = formula;
+    m.hardness = hardness;
+    m.density = density;
+    m.crystal_system = crystal_system;
+    m.luster = luster;
+    m.color = color;
+    return KHANIJ_OK;
+}
+
+# Quartz, SiO₂.
+fn khanij_mineral_quartz(m: *KhanijMineral): i64 {
+    return _khanij_mineral_set(m, "Quartz", "SiO₂", 7.0, 2.65, KHANIJ_TRIGONAL, KHANIJ_LUSTER_VITREOUS,
+        "colorless/white");
+}
+
+# Feldspar, KAlSi₃O₈.
+fn khanij_mineral_feldspar(m: *KhanijMineral): i64 {
+    return _khanij_mineral_set(m, "Feldspar", "KAlSi₃O₈", 6.0, 2.56, KHANIJ_MONOCLINIC, KHANIJ_LUSTER_VITREOUS,
+        "white/pink");
+}
+
+# Calcite, CaCO₃.
+fn khanij_mineral_calcite(m: *KhanijMineral): i64 {
+    return _khanij_mineral_set(m, "Calcite", "CaCO₃", 3.0, 2.71, KHANIJ_TRIGONAL, KHANIJ_LUSTER_VITREOUS,
+        "white/colorless");
+}
+
+# Diamond, C.
+fn khanij_mineral_diamond(m: *KhanijMineral): i64 {
+    return _khanij_mineral_set(m, "Diamond", "C", 10.0, 3.52, KHANIJ_CUBIC, KHANIJ_LUSTER_ADAMANTINE, "colorless");
+}
+
+# Talc, Mg₃Si₄O₁₀(OH)₂.
+fn khanij_mineral_talc(m: *KhanijMineral): i64 {
+    return _khanij_mineral_set(m, "Talc", "Mg₃Si₄O₁₀(OH)₂", 1.0, 2.75, KHANIJ_MONOCLINIC, KHANIJ_LUSTER_PEARLY,
+        "white/green");
+}
+
+# Olivine, (Mg,Fe)₂SiO₄.
+fn khanij_mineral_olivine(m: *KhanijMineral): i64 {
+    return _khanij_mineral_set(m, "Olivine", "(Mg,Fe)₂SiO₄", 6.5, 3.3, KHANIJ_ORTHORHOMBIC, KHANIJ_LUSTER_VITREOUS,
+        "green");
+}
+
+# Pyrite, FeS₂.
+fn khanij_mineral_pyrite(m: *KhanijMineral): i64 {
+    return _khanij_mineral_set(m, "Pyrite", "FeS₂", 6.0, 5.01, KHANIJ_CUBIC, KHANIJ_LUSTER_METALLIC, "brass-yellow");
+}
+
+# Magnetite, Fe₃O₄.
+fn khanij_mineral_magnetite(m: *KhanijMineral): i64 {
+    return _khanij_mineral_set(m, "Magnetite", "Fe₃O₄", 5.5, 5.17, KHANIJ_CUBIC, KHANIJ_LUSTER_METALLIC, "black");
+}
+
+# Halite, NaCl.
+fn khanij_mineral_halite(m: *KhanijMineral): i64 {
+    return _khanij_mineral_set(m, "Halite", "NaCl", 2.5, 2.17, KHANIJ_CUBIC, KHANIJ_LUSTER_VITREOUS, "colorless/white");
+}
+
+# Gypsum, CaSO₄·2H₂O.
+fn khanij_mineral_gypsum(m: *KhanijMineral): i64 {
+    return _khanij_mineral_set(m, "Gypsum", "CaSO₄·2H₂O", 2.0, 2.31, KHANIJ_MONOCLINIC, KHANIJ_LUSTER_VITREOUS,
+        "white/colorless");
+}
+
+# Muscovite, KAl₂(AlSi₃O₁₀)(OH)₂.
+fn khanij_mineral_muscovite(m: *KhanijMineral): i64 {
+    return _khanij_mineral_set(m, "Muscovite", "KAl₂(AlSi₃O₁₀)(OH)₂", 2.5, 2.82, KHANIJ_MONOCLINIC,
+        KHANIJ_LUSTER_VITREOUS, "colorless/silver");
+}
+
+# Fluorite, CaF₂.
+fn khanij_mineral_fluorite(m: *KhanijMineral): i64 {
+    return _khanij_mineral_set(m, "Fluorite", "CaF₂", 4.0, 3.18, KHANIJ_CUBIC, KHANIJ_LUSTER_VITREOUS,
+        "purple/green/yellow");
+}
+
+# Apatite, Ca₅(PO₄)₃(F,Cl,OH).
+fn khanij_mineral_apatite(m: *KhanijMineral): i64 {
+    return _khanij_mineral_set(m, "Apatite", "Ca₅(PO₄)₃(F,Cl,OH)", 5.0, 3.19, KHANIJ_HEXAGONAL, KHANIJ_LUSTER_VITREOUS,
+        "green/blue");
+}
+
+# Corundum, Al₂O₃.
+fn khanij_mineral_corundum(m: *KhanijMineral): i64 {
+    return _khanij_mineral_set(m, "Corundum", "Al₂O₃", 9.0, 4.02, KHANIJ_TRIGONAL, KHANIJ_LUSTER_ADAMANTINE, "varies");
+}
+
+# Topaz, Al₂SiO₄(F,OH)₂.
+fn khanij_mineral_topaz(m: *KhanijMineral): i64 {
+    return _khanij_mineral_set(m, "Topaz", "Al₂SiO₄(F,OH)₂", 8.0, 3.53, KHANIJ_ORTHORHOMBIC, KHANIJ_LUSTER_VITREOUS,
+        "colorless/yellow/blue");
+}

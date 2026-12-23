@@ -1,0 +1,97 @@
+# glaciology.cyr — ice flow, sliding, mass balance and isostasy.
+
+const _KHANIJ_RHO_ICE = 917.0;                  # kg/m³
+const _KHANIJ_RHO_MANTLE = 3300.0;
+# Cuffey & Paterson (2010), eq. 3.35 and Table 3.4: A* at T* = −10 °C (Pa⁻³ s⁻¹), and the activation energies below and
+# above it (J/mol).
+const _KHANIJ_GLEN_A = 0.00000000000000000000000035;
+const _KHANIJ_GLEN_T = 263.15;
+const _KHANIJ_GLEN_Q_COLD = 60000.0;
+const _KHANIJ_GLEN_Q_WARM = 115000.0;
+const _KHANIJ_ICE_SHEET_WAVELENGTH_M = 3000000.0;
+
+enum KhanijGlacierType {
+    KHANIJ_GLACIER_ALPINE = 0;          # a valley glacier, held by topography
+    KHANIJ_GLACIER_ICE_SHEET = 1;       # continental: Greenland, Antarctica
+    KHANIJ_GLACIER_ICE_CAP = 2;         # a dome smaller than an ice sheet
+    KHANIJ_GLACIER_PIEDMONT = 3;        # a valley glacier that spreads on a plain
+    KHANIJ_GLACIER_TIDE_WATER = 4;      # ends in the sea and calves
+}
+
+# Glen's rate factor A(T), Pa⁻³ s⁻¹ (n = 3): A*·exp(−(Q/R)(1/T − 1/T*)). Above 0 °C it is held at the melting point. A
+# NaN below absolute zero.
+#must_use
+fn khanij_glen_rate_factor(temperature_c: f64): f64 {
+    if (_khanij_nan(temperature_c) == 1) { return F64_NAN; }
+    var c: f64 = temperature_c;
+    if (c > 0.0) { c = 0.0; }
+    var th, tl = _khanij_kelvin(c);
+    if (th < 0.0) { return F64_NAN; }
+    if (th == 0.0) { return 0.0; }
+    var dh, dl = _khanij_two_sum(c, 10.0);
+    var q: f64 = _KHANIJ_GLEN_Q_WARM;
+    if (c < -10.0) { q = _KHANIJ_GLEN_Q_COLD; }
+    return _KHANIJ_GLEN_A * _khanij_arrhenius(q, th, tl, _KHANIJ_GLEN_T, dh, dl);
+}
+
+# Glen's flow law: the strain rate A(T)·τⁿ, s⁻¹, for a deviatoric stress in Pa. A(T) is calibrated for n = 3 and its
+# units are Pa⁻³ s⁻¹; another exponent needs its own.
+#must_use
+fn khanij_glen_flow_law(stress_pa: f64, temperature_c: f64, n: f64): f64 {
+    return khanij_glen_rate_factor(temperature_c) * ganita_f64_pow_cr(stress_pa, n);
+}
+
+# Weertman's sliding velocity k·τ_b³/N, m/s, with k = 1e-15 (SI); N is the effective pressure, overburden less water
+# pressure, Pa. ∞ at N = 0, where the ice floats, and a NaN below it.
+#must_use
+fn khanij_basal_sliding_velocity(basal_shear_stress: f64, effective_pressure: f64): f64 {
+    if (effective_pressure < 0.0) { return F64_NAN; }
+    var t: f64 = basal_shear_stress;
+    var n: f64 = effective_pressure + 0.0;
+    return t * t * t / (1000000000000000.0 * n);
+}
+
+# Accumulation less ablation, m/yr of water.
+#must_use
+#pure
+fn khanij_mass_balance(accumulation_m_yr: f64, ablation_m_yr: f64): f64 { return accumulation_m_yr - ablation_m_yr; }
+
+# The equilibrium line altitude as the mean of summit and terminus, m: a first guess, for a symmetric balance gradient.
+#must_use
+#pure
+fn khanij_equilibrium_line_altitude(summit_m: f64, terminus_m: f64): f64 { return (summit_m + terminus_m) / 2.0; }
+
+# The crust's depression under ice in isostatic balance, m: H·ρ_ice/ρ_mantle.
+#must_use
+#pure
+fn khanij_isostatic_depression(ice_thickness_m: f64): f64 {
+    return ice_thickness_m * _KHANIJ_RHO_ICE / _KHANIJ_RHO_MANTLE;
+}
+
+# The relaxation time of a load of wavelength λ on a viscous half-space, years: 4πη/(ρ_m·g·λ) (Turcotte & Schubert 2014,
+# eq. 6.94). A NaN for a wavelength that is not positive.
+#must_use
+#pure
+fn khanij_isostatic_relaxation_time(viscosity_pa_s: f64, wavelength_m: f64): f64 {
+    if (!(wavelength_m > 0.0)) { return F64_NAN; }
+    var weight: f64 = _KHANIJ_RHO_MANTLE * KHANIJ_STANDARD_GRAVITY;
+    return 4.0 * KHANIJ_PI * viscosity_pa_s / (weight * wavelength_m) / KHANIJ_SECONDS_PER_YEAR;
+}
+
+# khanij_isostatic_relaxation_time for a continental ice sheet, λ = 3000 km: about 4.1 kyr at 10²¹ Pa·s. A linear mantle
+# relaxes at a rate that does not depend on the depression, so there is no argument for it.
+#must_use
+#pure
+fn khanij_isostatic_rebound_time(viscosity_pa_s: f64): f64 {
+    return khanij_isostatic_relaxation_time(viscosity_pa_s, _KHANIJ_ICE_SHEET_WAVELENGTH_M);
+}
+
+# The surface velocity from internal deformation in the shallow-ice approximation, m/yr, for a slope in radians and n =
+# 3: (2A/(n + 1))·(ρ g sin α)ⁿ·H^(n+1). It leaves out sliding; the depth average is 4/5 of it.
+#must_use
+fn khanij_ice_surface_velocity(surface_slope: f64, thickness_m: f64, temperature_c: f64): f64 {
+    var a: f64 = khanij_glen_rate_factor(temperature_c);
+    var s: f64 = _KHANIJ_RHO_ICE * KHANIJ_STANDARD_GRAVITY * ganita_f64_sin_cr(surface_slope);
+    var h: f64 = thickness_m;
+    return 0.5 * a * (s * s * s) * (h * h * h * h) * KHANIJ_SECONDS_PER_YEAR;
+}

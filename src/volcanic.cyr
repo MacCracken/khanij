@@ -1,0 +1,112 @@
+# volcanic.cyr — explosivity, magma, eruption columns and lava.
+
+# The Volcanic Explosivity Index, 0 to 8.
+enum KhanijVei {
+    KHANIJ_VEI_0 = 0; KHANIJ_VEI_1 = 1; KHANIJ_VEI_2 = 2; KHANIJ_VEI_3 = 3; KHANIJ_VEI_4 = 4;
+    KHANIJ_VEI_5 = 5; KHANIJ_VEI_6 = 6; KHANIJ_VEI_7 = 7; KHANIJ_VEI_8 = 8;
+}
+
+# The least ejecta of each index, m³, and a cap of 10¹³ for the last.
+var _khanij_vei_bounds: f64[10] = {0.0, 10000.0, 1000000.0, 10000000.0, 100000000.0, 1000000000.0, 10000000000.0,
+    100000000000.0, 1000000000000.0, 10000000000000.0};
+
+# The ejecta volumes of an index as (least, most), m³; NaNs for a value that is no index.
+#must_use
+fn khanij_vei_ejecta_volume_m3(vei): (f64, f64) {
+    if (vei < 0 || vei > 8) { return (F64_NAN, F64_NAN); }
+    var lo: f64 = _khanij_vei_bounds[vei];
+    var hi: f64 = _khanij_vei_bounds[vei + 1];
+    return (lo, hi);
+}
+
+# A word for a VEI, or an empty string for a number that is none.
+#must_use
+#pure
+fn khanij_vei_description(vei): cstring {
+    match vei {
+        0 => { return "non-explosive, effusive"; }
+        1 => { return "gentle"; }
+        2 => { return "explosive"; }
+        3 => { return "severe"; }
+        4 => { return "cataclysmic"; }
+        5 => { return "paroxysmal"; }
+        6 => { return "colossal"; }
+        7 => { return "super-colossal"; }
+        8 => { return "mega-colossal"; }
+        _ => { return ""; }
+    }
+}
+
+# The index of an ejecta volume, m³: 0 below 10⁴, 8 from 10¹² up. KHANIJ_NONE for a NaN or a negative volume.
+#must_use
+fn khanij_classify_vei(ejecta_volume_m3: f64): i64 {
+    var v = 8;
+    while (v > 0) {
+        var least: f64 = _khanij_vei_bounds[v];
+        if (ejecta_volume_m3 >= least) { return v; }
+        v = v - 1;
+    }
+    if (ejecta_volume_m3 >= 0.0) { return 0; }
+    return KHANIJ_NONE;
+}
+
+# A magma's oxides, wt%; feo is all iron as FeO.
+struct KhanijMagmaComposition { sio2: f64; al2o3: f64; feo: f64; mgo: f64; cao: f64; na2o: f64; k2o: f64; }
+
+enum KhanijMagmaType {
+    KHANIJ_MAGMA_ULTRAMAFIC = 0;        # SiO₂ < 45 wt%
+    KHANIJ_MAGMA_MAFIC = 1;             # 45 to 52
+    KHANIJ_MAGMA_INTERMEDIATE = 2;      # 52 to 63
+    KHANIJ_MAGMA_FELSIC = 3;            # 63 and more
+}
+
+# The magma type of a silica content, wt%; KHANIJ_NONE for a NaN or a negative share.
+#must_use
+#pure
+fn khanij_classify_magma(sio2: f64): i64 {
+    if (sio2 < 0.0) { return KHANIJ_NONE; }
+    if (sio2 < 45.0) { return KHANIJ_MAGMA_ULTRAMAFIC; }
+    if (sio2 < 52.0) { return KHANIJ_MAGMA_MAFIC; }
+    if (sio2 < 63.0) { return KHANIJ_MAGMA_INTERMEDIATE; }
+    if (sio2 >= 63.0) { return KHANIJ_MAGMA_FELSIC; }
+    return KHANIJ_NONE;
+}
+
+# A relative index of magma viscosity: exp(−6.4 + 0.05·SiO₂ + 26000/T). NOT a calibrated viscosity: it gives about 10⁶
+# Pa·s for a basalt at 1200 °C, where 10 to 100 is measured (Giordano et al. 2008). Use it to rank compositions only. +∞
+# at absolute zero and below.
+#must_use
+fn khanij_magma_viscosity(sio2_percent: f64, temperature_c: f64): f64 {
+    var th, tl = _khanij_kelvin(temperature_c);
+    if (th <= 0.0) { return F64_INFINITY; }
+    var ah, al = _khanij_dd_div(26000.0, 0.0, th, tl);
+    var bh, bl = _khanij_dd_div(sio2_percent, 0.0, 20.0, 0.0);
+    var ch, cl = _khanij_dd_div(-32.0, 0.0, 5.0, 0.0);
+    var dh, dl = _khanij_dd_add(ah, al, bh, bl);
+    var h, l = _khanij_dd_add(dh, dl, ch, cl);
+    return _khanij_exp_dd(h, l);
+}
+
+# The height of an eruption column, km, for a mass flux in kg/s: 0.236·Q^(1/4) (Wilson & Walker 1987; Sparks 1986).
+# 0 for no flux.
+#must_use
+fn khanij_eruption_column_height(mass_flux_kg_s: f64): f64 {
+    if (mass_flux_kg_s <= 0.0) { return 0.0; }
+    return 0.236 * ganita_f64_pow_cr(mass_flux_kg_s, 0.25);
+}
+
+# The runout of a pyroclastic flow, km, from the energy cone (Malin & Sheridan 1982): H/tan α, where H is the height the
+# flow collapses from and α the Heim angle in degrees, held to [0.5, 89]. 0 when H is not positive.
+#must_use
+fn khanij_pyroclastic_flow_runout(column_height_km: f64, slope_degrees: f64): f64 {
+    if (column_height_km <= 0.0) { return 0.0; }
+    return column_height_km / _khanij_tand(_khanij_clamp(slope_degrees, 0.5, 89.0));
+}
+
+# Jeffreys' velocity of a viscous sheet on a slope, m/s: ρ g h² sin α/(3μ). 0 when any argument is not positive.
+#must_use
+fn khanij_lava_flow_velocity(slope_degrees: f64, viscosity: f64, thickness_m: f64, density: f64): f64 {
+    if (viscosity <= 0.0 || thickness_m <= 0.0 || density <= 0.0 || slope_degrees <= 0.0) { return 0.0; }
+    return density * KHANIJ_STANDARD_GRAVITY * thickness_m * thickness_m * _khanij_sind(slope_degrees)
+    / (3.0 * viscosity);
+}

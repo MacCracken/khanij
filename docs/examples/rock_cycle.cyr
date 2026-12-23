@@ -1,0 +1,84 @@
+# rock_cycle.cyr — rocks, the cycle between them, their density and porosity, and what weathering makes. Rust 1.1.1's
+# rock_cycle.rs.
+#
+#   cyrius build docs/examples/rock_cycle.cyr build/rock_cycle && ./build/rock_cycle
+
+include "dist/khanij.cyr"
+
+# Prints a C string.
+fn put(s: cstring): i64 { return print(s, strlen(s)); }
+
+# Prints x with `places` decimals.
+fn say(x: f64, places): i64 {
+    var text[400];
+    return print(&text, fmt_float_fixed_buf(load64(&x), &text, places));
+}
+
+# Prints an enum's name, which is its JSON text without the quotes.
+fn say_name(type, value): i64 {
+    var e, text = khanij_to_json(type, value);
+    if (e != KHANIJ_OK) { return put("none"); }
+    return print(text + 1, strlen(text) - 2);
+}
+
+var MIX: f64[6] = {2.65, 0.3, 2.56, 0.6, 2.82, 0.1};       # density and share of quartz, feldspar and mica
+var SIZES: f64[5] = {0.002, 0.05, 0.3, 2.5, 70.0};         # mm
+
+# Prints one line about a rock.
+fn say_rock(r: *KhanijRock): i64 {
+    put(r.name); put(" | "); say_name(KHANIJ_JSON_ROCK_TYPE, r.rock_type); put(" | density "); say(r.density, 2);
+    put(" g/cm3 | porosity "); say(r.porosity * 100.0, 1); return println("%");
+}
+
+# Runs the example: 0, or 1 when a call refuses.
+fn main() {
+    alloc_init();
+    println("=== Rock Inventory ===");
+    var rock: KhanijRock;
+    khanij_rock_granite(&rock); say_rock(&rock);
+    khanij_rock_sandstone(&rock); say_rock(&rock);
+    khanij_rock_marble(&rock); say_rock(&rock);
+
+    println("\n=== The Rock Cycle ===");
+    var now = KHANIJ_ROCK_IGNEOUS;
+    put("Igneous");
+    for (var process = KHANIJ_PROCESS_WEATHERING; process <= KHANIJ_PROCESS_MELTING; process = process + 1) {
+        now = khanij_rock_cycle_next(now, process);
+        put(" -> "); say_name(KHANIJ_JSON_GEOLOGICAL_PROCESS, process); put(" -> ");
+        say_name(KHANIJ_JSON_ROCK_TYPE, now);
+    }
+    println("");
+    put("Granite to gneiss: ");
+    say_name(KHANIJ_JSON_ROCK_TYPE, khanij_rock_cycle_next(KHANIJ_ROCK_IGNEOUS, KHANIJ_PROCESS_METAMORPHISM));
+    println("");
+    put("Weathered marble: ");
+    say_name(KHANIJ_JSON_ROCK_TYPE, khanij_rock_cycle_next(KHANIJ_ROCK_METAMORPHIC, KHANIJ_PROCESS_WEATHERING));
+    println("");
+
+    println("\n=== Density & Porosity Analysis ===");
+    var phi: f64 = khanij_porosity_from_density(2.25, 2.65);
+    put("Porosity of 2.25 g/cm3 rock with 2.65 g/cm3 grains: "); say(phi * 100.0, 1); println("%");
+    put("Water-saturated bulk density: "); say(khanij_bulk_density(2.65, phi, 1.0), 3); println(" g/cm3");
+    put("Air-dry bulk density: "); say(khanij_bulk_density(2.65, phi, 0.001), 3); println(" g/cm3");
+    put("Granite mineral mix (qtz 30%, fsp 60%, mica 10%): ");
+    say(khanij_bulk_density_from_minerals(&MIX, 3, 0.01, 1.0), 3); println(" g/cm3");
+
+    println("\n=== Weathering Rates ===");
+    put("Physical weathering (30 C range, 70% moisture): "); say(khanij_physical_weathering_rate(30.0, 0.7), 3);
+    println("");
+    put("Chemical weathering (25 C mean, 1500 mm rain): "); say(khanij_chemical_weathering_rate(25.0, 1500.0), 3);
+    println("");
+    put("Erosion (bare slope 20 deg): "); say(khanij_erosion_rate(50.0, 20.0, 0.0), 2); println("");
+    put("Erosion (80% cover): "); say(khanij_erosion_rate(50.0, 20.0, 0.8), 2); println("");
+
+    println("\n=== Weathering Products: Grain Size ===");
+    for (var i = 0; i < 5; i = i + 1) {
+        var mm: f64 = SIZES[i];
+        put("  "); say(mm, 3); put(" mm -> "); say_name(KHANIJ_JSON_GRAIN_SIZE, khanij_classify_grain_size(mm));
+        println("");
+    }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

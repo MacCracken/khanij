@@ -1,0 +1,276 @@
+# classify.tcyr — every classifier at and beside its limits, the soil triangle against whole numbers, and what no class
+# fits.
+
+include "dist/khanij.cyr"
+
+# The double before a positive x.
+fn below(x: f64): f64 { return load_f64(load64(&x) - 1); }
+# The double after a positive x.
+fn above(x: f64): f64 { return load_f64(load64(&x) + 1); }
+# The double with these bits.
+fn load_f64(bits): f64 { var b = bits; return load64(&b); }
+
+# `f` gives class k from ends[k − 1], where class k − 1 stops, up to ends[k]; `ends` has n limits.
+fn ladder(f, ends: *f64, n, what: cstring): i64 {
+    for (var k = 0; k < n; k = k + 1) {
+        var lo: f64 = below(ends[k]);
+        assert_eq(fncall1(f, load64(&lo)), k, what);
+        assert_eq(fncall1(f, load64(ends + k)), k + 1, "... and at the limit the next");
+    }
+    var nan: f64 = F64_NAN;
+    assert_eq(fncall1(f, load64(&nan)), KHANIJ_NONE, "... and none for a NaN");
+    return 0;
+}
+
+var phi_ends: f64[6] = {0.35, 0.5, 0.71, 1.0, 2.0, 4.0};
+var grain_ends: f64[10] = {0.00390625, 0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 64.0, 256.0};
+var ph_ends: f64[10] = {3.45, 4.45, 5.05, 5.55, 6.05, 6.55, 7.35, 7.85, 8.45, 9.05};
+var ridge_ends: f64[4] = {20.0, 55.0, 75.0, 150.0};
+var vei_ends: f64[8] = {10000.0, 1000000.0, 10000000.0, 100000000.0, 1000000000.0, 10000000000.0, 100000000000.0,
+    1000000000000.0};
+var magma_ends: f64[3] = {45.0, 52.0, 63.0};
+
+# The classes that one number decides, each at its limit and at the double before it.
+fn test_ladders(): i64 {
+    test_group("classes by one number");
+    ladder(&khanij_classify_sorting, &phi_ends, 6, "sorting");
+    ladder(&khanij_classify_grain_size, &grain_ends, 10, "grain size");
+    ladder(&khanij_classify_ph, &ph_ends, 10, "pH");
+    ladder(&khanij_classify_ridge, &ridge_ends, 4, "ridge");
+    ladder(&khanij_classify_vei, &vei_ends, 8, "VEI");
+    ladder(&khanij_classify_magma, &magma_ends, 3, "magma");
+    assert_eq(khanij_classify_sorting(-0.1), KHANIJ_NONE, "a negative deviation");
+    assert_eq(khanij_classify_grain_size(-1.0), KHANIJ_NONE, "a negative diameter");
+    assert_eq(khanij_classify_ridge(-1.0), KHANIJ_NONE, "a negative rate");
+    assert_eq(khanij_classify_vei(-1.0), KHANIJ_NONE, "a negative volume");
+    assert_eq(khanij_classify_magma(-1.0), KHANIJ_NONE, "a negative share");
+    assert_eq(khanij_classify_ph(-1.0), KHANIJ_PH_ULTRA_ACID, "a negative pH, which acid mine water has");
+    assert_eq(khanij_classify_vei(0.0), 0, "no ejecta");
+
+    test_group("alteration, where a limit is in the cooler class");
+    assert_eq(khanij_classify_alteration(500.0), KHANIJ_ALTERATION_PHYLLIC, "500");
+    assert_eq(khanij_classify_alteration(above(500.0)), KHANIJ_ALTERATION_POTASSIC, "past 500");
+    assert_eq(khanij_classify_alteration(350.0), KHANIJ_ALTERATION_ARGILLIC, "350");
+    assert_eq(khanij_classify_alteration(250.0), KHANIJ_ALTERATION_PROPYLITIC, "250");
+    assert_eq(khanij_classify_alteration(150.0), KHANIJ_ALTERATION_UNALTERED, "150");
+    assert_eq(khanij_classify_alteration(F64_NAN), KHANIJ_NONE, "a NaN");
+
+    test_group("igneous textures");
+    assert_eq(khanij_classify_igneous_texture(5.0, 0, 0), KHANIJ_IGNEOUS_PHANERITIC, "granite");
+    assert_eq(khanij_classify_igneous_texture(0.1, 0, 0), KHANIJ_IGNEOUS_APHANITIC, "basalt");
+    assert_eq(khanij_classify_igneous_texture(1.0, 0, 0), KHANIJ_IGNEOUS_APHANITIC, "1 mm");
+    assert_eq(khanij_classify_igneous_texture(30.0, 0, 0), KHANIJ_IGNEOUS_PHANERITIC, "30 mm");
+    assert_eq(khanij_classify_igneous_texture(50.0, 0, 0), KHANIJ_IGNEOUS_PEGMATITIC, "pegmatite");
+    assert_eq(khanij_classify_igneous_texture(0.1, 1, 0), KHANIJ_IGNEOUS_PORPHYRITIC, "porphyry");
+    assert_eq(khanij_classify_igneous_texture(F64_NAN, 1, 1), KHANIJ_IGNEOUS_GLASSY, "obsidian, whatever its grains");
+    assert_eq(khanij_classify_igneous_texture(F64_NAN, 0, 0), KHANIJ_NONE, "a NaN that decides");
+    assert_eq(khanij_classify_igneous_texture(-1.0, 0, 0), KHANIJ_NONE, "a negative size");
+    return 0;
+}
+
+# The Soil Survey Manual's definitions in whole percents.
+fn usda(sand, silt, clay): i64 {
+    if (clay >= 40 && silt >= 40) { return KHANIJ_TEXTURE_SILTY_CLAY; }
+    if (clay >= 35 && sand > 45) { return KHANIJ_TEXTURE_SANDY_CLAY; }
+    if (clay >= 40) { return KHANIJ_TEXTURE_CLAY; }
+    if (clay >= 27 && sand <= 20) { return KHANIJ_TEXTURE_SILTY_CLAY_LOAM; }
+    if (clay >= 27 && sand <= 45) { return KHANIJ_TEXTURE_CLAY_LOAM; }
+    if (clay >= 20 && silt < 28 && sand > 45) { return KHANIJ_TEXTURE_SANDY_CLAY_LOAM; }
+    if (2 * silt + 3 * clay < 30) { return KHANIJ_TEXTURE_SAND; }
+    if (silt + 2 * clay < 30) { return KHANIJ_TEXTURE_LOAMY_SAND; }
+    if (silt >= 80 && clay < 12) { return KHANIJ_TEXTURE_SILT; }
+    if (silt >= 50) { return KHANIJ_TEXTURE_SILT_LOAM; }
+    if (clay < 7 || sand > 52) { return KHANIJ_TEXTURE_SANDY_LOAM; }
+    return KHANIJ_TEXTURE_LOAM;
+}
+
+# Every soil of whole percents that sum to 99, 100 or 101 against the Soil Survey Manual, and what is refused.
+fn test_soil(): i64 {
+    test_group("the soil triangle");
+    var c: KhanijSoilComposition;
+    for (var sum = 99; sum <= 101; sum = sum + 1) {
+        var tried = 0;
+        var wrong = 0;
+        for (var sand = 0; sand <= sum; sand = sand + 1) {
+            for (var silt = 0; silt <= sum - sand; silt = silt + 1) {
+                var clay = sum - sand - silt;
+                tried = tried + 1;
+                if (khanij_soil_composition_init(&c, f64_from(sand) / 100.0, f64_from(silt) / 100.0,
+                    f64_from(clay) / 100.0) != KHANIJ_OK) {
+                    wrong = wrong + 1; continue;
+                }
+                if (khanij_soil_texture(&c) != usda(sand, silt, clay)) { wrong = wrong + 1; }
+            }
+        }
+        assert_eq(tried, (sum + 1) * (sum + 2) / 2, "every composition in whole percents");
+        assert_eq(wrong, 0, "... has its class");
+    }
+    var bad = KHANIJ_ERR_INVALID_COMPOSITION;
+    assert_eq(khanij_soil_composition_init(&c, 0.33, 0.33, 0.32), bad, "98 %");
+    assert_eq(khanij_soil_composition_init(&c, 0.5, 0.5, 0.02), bad, "102 %");
+    assert_eq(khanij_soil_composition_init(&c, 1.1, -0.1, 0.0), bad, "a negative share");
+    assert_eq(khanij_soil_composition_init(&c, F64_NAN, 0.5, 0.5), bad, "a NaN");
+    assert_eq(khanij_soil_composition_init(&c, F64_INFINITY, 0.5, 0.5), bad, "an infinity");
+    return 0;
+}
+
+# One point of the diagram by both of its functions.
+fn tas(sio2: f64, alkali: f64, want, what: cstring): i64 {
+    assert_eq(khanij_try_classify_tas(sio2, alkali), want, what);
+    return assert_eq(khanij_classify_tas(sio2, alkali), want, what);
+}
+
+# A rock in each field, points beside two borders, what is off the diagram, and a net of points without a hole.
+fn test_tas(): i64 {
+    test_group("the total alkali-silica diagram");
+    tas(43.0, 1.5, KHANIJ_TAS_PICROBASALT, "picrobasalt");
+    tas(50.5, 2.8, KHANIJ_TAS_BASALT, "an ocean ridge's basalt");
+    tas(54.0, 3.5, KHANIJ_TAS_BASALTIC_ANDESITE, "basaltic andesite");
+    tas(60.0, 4.8, KHANIJ_TAS_ANDESITE, "andesite");
+    tas(67.0, 5.5, KHANIJ_TAS_DACITE, "dacite");
+    tas(75.0, 8.5, KHANIJ_TAS_RHYOLITE, "rhyolite");
+    tas(49.0, 6.0, KHANIJ_TAS_TRACHYBASALT, "trachybasalt");
+    tas(53.0, 7.0, KHANIJ_TAS_BASALTIC_TRACHYANDESITE, "basaltic trachyandesite");
+    tas(58.0, 8.5, KHANIJ_TAS_TRACHYANDESITE, "trachyandesite");
+    tas(65.0, 11.0, KHANIJ_TAS_TRACHYTE, "trachyte");
+    tas(57.0, 14.5, KHANIJ_TAS_PHONOLITE, "phonolite");
+    tas(44.0, 6.0, KHANIJ_TAS_TEPHRITE, "tephrite");
+    tas(49.0, 9.0, KHANIJ_TAS_PHONOTEPHRITE, "phonotephrite");
+    tas(53.0, 11.5, KHANIJ_TAS_TEPHRIPHONOLITE, "tephriphonolite");
+    tas(42.0, 11.0, KHANIJ_TAS_FOIDITE, "foidite");
+    assert_eq(khanij_try_classify_tas(38.0, 1.0), KHANIJ_NONE, "a picrite is in no field");
+    assert_eq(khanij_classify_tas(38.0, 1.0), KHANIJ_TAS_PICRITE, "... but has a name");
+    assert_eq(khanij_try_classify_tas(90.0, 3.0), KHANIJ_NONE, "past the diagram");
+    assert_eq(khanij_classify_tas(90.0, 3.0), KHANIJ_TAS_RHYOLITE, "... the nearest field");
+    assert_eq(khanij_classify_tas(F64_NAN, 3.0), KHANIJ_NONE, "a NaN");
+    assert_eq(khanij_classify_tas(50.0, F64_INFINITY), KHANIJ_NONE, "an infinity");
+
+    # the line from (52, 5) to (57, 5.9): y = 5 + 0.18 (x − 52). At x = 54.5 it is 5.45.
+    test_group("a point on the subalkaline line, by hundredths");
+    assert_eq(khanij_classify_tas(54.5, 5.44), KHANIJ_TAS_BASALTIC_ANDESITE, "below");
+    assert_eq(khanij_classify_tas(54.5, 5.46), KHANIJ_TAS_BASALTIC_TRACHYANDESITE, "above");
+    # trachyte and rhyolite part at 69 % up to 13 % alkalis (Le Maitre 2002)
+    assert_eq(khanij_classify_tas(68.9, 10.0), KHANIJ_TAS_TRACHYTE, "trachyte below 69 %");
+    assert_eq(khanij_classify_tas(69.1, 10.0), KHANIJ_TAS_RHYOLITE, "rhyolite above");
+    # every point of the diagram has a class
+    var none = 0;
+    for (var x = 350; x <= 875; x = x + 3) {
+        for (var y = 0; y <= 180; y = y + 3) {
+            if (khanij_classify_tas(f64_from(x) / 10.0, f64_from(y) / 10.0) == KHANIJ_NONE) { none = none + 1; }
+        }
+    }
+    assert_eq(none, 0, "no hole");
+    return 0;
+}
+
+# Shand's classes of alumina saturation, by the index and by the oxides.
+fn test_chemistry_classes(): i64 {
+    test_group("alumina saturation");
+    assert_eq(khanij_classify_asi(1.0), KHANIJ_ASI_METALUMINOUS, "1");
+    assert_eq(khanij_classify_asi(above(1.0)), KHANIJ_ASI_PERALUMINOUS, "past 1");
+    assert_eq(khanij_classify_asi(F64_NAN), KHANIJ_NONE, "a NaN");
+    assert_eq(khanij_classify_shand(16.0, 0.5, 3.0, 4.0), KHANIJ_ASI_PERALUMINOUS, "a two-mica granite");
+    assert_eq(khanij_classify_shand(14.0, 5.0, 3.5, 2.0), KHANIJ_ASI_METALUMINOUS, "a tonalite");
+    assert_eq(khanij_classify_shand(10.0, 0.3, 5.5, 4.8), KHANIJ_ASI_PERALKALINE, "a pantellerite");
+    assert_eq(khanij_classify_shand(F64_NAN, 1.0, 1.0, 1.0), KHANIJ_NONE, "a NaN");
+    return 0;
+}
+
+# The facies at t °C and p GPa.
+fn facies(t: f64, p: f64, want, what: cstring): i64 { return assert_eq(khanij_classify_facies(t, p), want, what); }
+
+# Each metamorphic facies, two limits, and the facies at a depth.
+fn test_facies(): i64 {
+    test_group("metamorphic facies");
+    facies(150.0, 0.2, KHANIJ_FACIES_ZEOLITE, "zeolite");
+    facies(200.0, 0.2, KHANIJ_FACIES_ZEOLITE, "200 °C");
+    facies(350.0, 0.4, KHANIJ_FACIES_GREENSCHIST, "greenschist");
+    facies(450.0, 0.4, KHANIJ_FACIES_GREENSCHIST, "450 °C");
+    facies(600.0, 0.6, KHANIJ_FACIES_AMPHIBOLITE, "amphibolite");
+    facies(800.0, 0.8, KHANIJ_FACIES_GRANULITE, "granulite");
+    facies(300.0, 1.0, KHANIJ_FACIES_BLUESCHIST, "blueschist");
+    facies(600.0, 2.0, KHANIJ_FACIES_ECLOGITE, "eclogite");
+    facies(600.0, 0.1, KHANIJ_FACIES_CONTACT_HORNFELS, "hornfels");
+    facies(F64_NAN, 0.1, KHANIJ_NONE, "a NaN temperature");
+    facies(600.0, F64_NAN, KHANIJ_NONE, "a NaN pressure");
+    assert_eq(khanij_facies_at_depth(15.0, 25.0, 15.0, 2700.0), KHANIJ_FACIES_GREENSCHIST,
+      "15 km down, 390 °C and 0.40 GPa");
+    assert_eq(khanij_facies_at_depth(40.0, 8.0, 15.0, 2900.0), KHANIJ_FACIES_BLUESCHIST,
+      "40 km down a slab, 335 °C and 1.14 GPa");
+    return 0;
+}
+
+# Flow and transport regimes, and the systems tracts of any phase.
+fn test_transport(): i64 {
+    test_group("flow, transport and systems tracts");
+    assert_eq(khanij_flow_regime(1000.0, 0.000499, 1.0, 0.001), KHANIJ_FLOW_LAMINAR, "a channel at Re 499");
+    assert_eq(khanij_flow_regime(1000.0, 0.0005, 1.0, 0.001), KHANIJ_FLOW_TRANSITIONAL, "Re 500");
+    assert_eq(khanij_flow_regime(1000.0, 0.001999, 1.0, 0.001), KHANIJ_FLOW_TRANSITIONAL, "Re 1999");
+    assert_eq(khanij_flow_regime(1000.0, 0.002, 1.0, 0.001), KHANIJ_FLOW_TURBULENT, "Re 2000");
+    assert_eq(khanij_flow_regime(-1.0, 1.0, 1.0, 0.001), KHANIJ_NONE, "a negative density");
+    assert_eq(khanij_transport_regime(0.0005, 0.001), KHANIJ_TRANSPORT_DEPOSITION, "sand in still water");
+    assert_eq(khanij_transport_regime(0.0005, 5.0), KHANIJ_TRANSPORT_EROSION, "sand in a flood");
+    assert_eq(khanij_transport_regime(F64_NAN, 1.0), KHANIJ_NONE, "a NaN grain");
+    assert_eq(khanij_classify_systems_tract(0.0), KHANIJ_TRACT_TRANSGRESSIVE, "phase 0");
+    assert_eq(khanij_classify_systems_tract(0.125), KHANIJ_TRACT_HIGHSTAND, "1/8");
+    assert_eq(khanij_classify_systems_tract(0.25), KHANIJ_TRACT_FALLING_STAGE, "1/4");
+    assert_eq(khanij_classify_systems_tract(0.75), KHANIJ_TRACT_LOWSTAND, "3/4");
+    assert_eq(khanij_classify_systems_tract(0.875), KHANIJ_TRACT_TRANSGRESSIVE, "7/8");
+    assert_eq(khanij_classify_systems_tract(-0.5), KHANIJ_TRACT_FALLING_STAGE, "half a cycle back");
+    assert_eq(khanij_classify_systems_tract(1000000.2), KHANIJ_TRACT_HIGHSTAND, "a million cycles on");
+    assert_eq(khanij_classify_systems_tract(F64_NAN), KHANIJ_NONE, "a NaN");
+    assert_eq(khanij_classify_failure_mode(F64_NAN, 1.0, 1.0, 0.5, 1.0), KHANIJ_FAILURE_STABLE,
+      "a NaN is stable, as Rust documents");
+    return 0;
+}
+
+# Ages on and beside the boundaries of the ICS chart.
+fn test_time(): i64 {
+    test_group("the time scale by age");
+    var p: KhanijStratigraphicPosition;
+    khanij_classify_age(66.0, &p);
+    assert(p.eon == KHANIJ_EON_PHANEROZOIC && p.era == KHANIJ_ERA_CENOZOIC, "66 Ma begins the Cenozoic");
+    assert(p.period == KHANIJ_PERIOD_PALEOGENE && p.epoch == KHANIJ_EPOCH_PALEOCENE, "... and the Paleocene");
+    khanij_classify_age(above(66.0), &p);
+    assert(p.era == KHANIJ_ERA_MESOZOIC && p.period == KHANIJ_PERIOD_CRETACEOUS && p.epoch == KHANIJ_NONE,
+      "a moment before, the Cretaceous");
+    khanij_classify_age(0.0, &p);
+    assert(p.period == KHANIJ_PERIOD_QUATERNARY && p.epoch == KHANIJ_EPOCH_HOLOCENE, "today");
+    khanij_classify_age(4567.0, &p);
+    assert(p.eon == KHANIJ_EON_HADEAN && p.era == KHANIJ_NONE && p.period == KHANIJ_NONE, "the Earth's age");
+    khanij_classify_age(4568.0, &p);
+    assert_eq(p.eon, KHANIJ_NONE, "before the Earth");
+    khanij_classify_age(-1.0, &p);
+    assert_eq(p.eon, KHANIJ_NONE, "tomorrow");
+    khanij_classify_age(F64_NAN, &p);
+    assert_eq(p.eon, KHANIJ_NONE, "a NaN");
+    var t: KhanijTimeInterval;
+    var gaps = 0;
+    var end: f64 = 538.8;
+    for (var k = 0; k < KHANIJ_PERIODS; k = k + 1) {
+        khanij_period_interval(k, &t);
+        if (t.start_ma != end) { gaps = gaps + 1; }
+        end = t.end_ma;
+        assert_eq(khanij_period_at_age(t.start_ma), k, "a period has its own start");
+        assert_eq(khanij_interval_contains(&t, khanij_interval_duration(&t) / 2.0 + t.end_ma), 1, "... and its middle");
+    }
+    assert(gaps == 0 && end == 0.0, "the periods leave no gap");
+    return 0;
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_ladders();
+    test_soil();
+    test_tas();
+    test_chemistry_classes();
+    test_facies();
+    test_transport();
+    test_time();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

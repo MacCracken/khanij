@@ -1,0 +1,221 @@
+# crystallography.cyr — unit cells, d-spacings and Bragg's law.
+
+# Lengths in Å, angles in degrees: α between b and c, β between a and c, γ between a and b.
+struct KhanijUnitCell { a: f64; b: f64; c: f64; alpha: f64; beta: f64; gamma: f64; }
+
+# The indices (h k l) of a lattice plane.
+struct KhanijMillerIndex { h; k; l; }
+
+# A new cell, or 0 when memory ran out.
+#must_use
+fn khanij_unit_cell_new(a: f64, b: f64, c: f64, alpha: f64, beta: f64, gamma: f64): *KhanijUnitCell {
+    var p: *KhanijUnitCell = _khanij_slots(6);
+    if (p == 0) { return 0; }
+    p.a = a; p.b = b; p.c = c;
+    p.alpha = alpha; p.beta = beta; p.gamma = gamma;
+    return p;
+}
+
+# A cubic cell of side a, Å.
+#must_use
+fn khanij_unit_cell_cubic(a: f64): *KhanijUnitCell { return khanij_unit_cell_new(a, a, a, 90.0, 90.0, 90.0); }
+
+# A hexagonal cell, or a trigonal one on hexagonal axes: a = b, γ = 120°.
+#must_use
+fn khanij_unit_cell_hexagonal(a: f64, c: f64): *KhanijUnitCell {
+    return khanij_unit_cell_new(a, a, c, 90.0, 90.0, 120.0);
+}
+
+# A rhombohedral lattice in the hexagonal setting.
+#must_use
+fn khanij_unit_cell_rhombohedral(a: f64, c: f64): *KhanijUnitCell { return khanij_unit_cell_hexagonal(a, c); }
+
+# An orthorhombic cell: three sides, right angles.
+#must_use
+fn khanij_unit_cell_orthorhombic(a: f64, b: f64, c: f64): *KhanijUnitCell {
+    return khanij_unit_cell_new(a, b, c, 90.0, 90.0, 90.0);
+}
+
+# Halite at 25 °C: a = 5.6401 Å (Walker et al. 2004, Am. Mineral. 89, 204; COD 9003308).
+#must_use
+fn khanij_unit_cell_halite(): *KhanijUnitCell { return khanij_unit_cell_cubic(5.6401); }
+
+# α-Quartz at 298 K: a = 4.9137, c = 5.4047 Å (Kihara 1990, Eur. J. Mineral. 2, 63; COD 9005017).
+#must_use
+fn khanij_unit_cell_quartz(): *KhanijUnitCell { return khanij_unit_cell_hexagonal(4.9137, 5.4047); }
+
+# Calcite: a = 4.9896, c = 17.0610 Å (Effenberger, Mereiter & Zemann 1981, Z. Kristallogr. 156, 233; COD 9017359).
+#must_use
+fn khanij_unit_cell_calcite(): *KhanijUnitCell { return khanij_unit_cell_rhombohedral(4.9896, 17.061); }
+
+# Diamond at 20 °C: a = 3.56672 Å (Straumanis & Aka 1951, J. Am. Chem. Soc. 73, 5643; COD 9012290).
+#must_use
+fn khanij_unit_cell_diamond(): *KhanijUnitCell { return khanij_unit_cell_cubic(3.56672); }
+
+# The three cosines as double-doubles in t[0..5], and 1 − cos²α − cos²β − cos²γ + 2 cos α cos β cos γ in t[6..7].
+fn _khanij_cell_metric(cell: *KhanijUnitCell, t: *f64): i64 {
+    var s: f64[4];
+    _khanij_sincosd_dd(cell.alpha, 0.0, &s);
+    t[0] = s[2]; t[1] = s[3];
+    _khanij_sincosd_dd(cell.beta, 0.0, &s);
+    t[2] = s[2]; t[3] = s[3];
+    _khanij_sincosd_dd(cell.gamma, 0.0, &s);
+    t[4] = s[2]; t[5] = s[3];
+    var h: f64 = 1.0;
+    var l: f64 = 0.0;
+    var i = 0;
+    while (i < 3) {
+        var ch: f64 = t[2 * i];
+        var cl: f64 = t[2 * i + 1];
+        var qh, ql = _khanij_dd_mul(ch, cl, ch, cl);
+        var nh, nl = _khanij_dd_sub(h, l, qh, ql);
+        h = nh; l = nl;
+        i = i + 1;
+    }
+    var ph, pl = _khanij_dd_mul(t[0], t[1], t[2], t[3]);
+    var rh, rl = _khanij_dd_mul(ph, pl, 2.0 * t[4], 2.0 * t[5]);
+    var fh, fl = _khanij_dd_add(h, l, rh, rl);
+    t[6] = fh; t[7] = fl;
+    return 0;
+}
+
+# The cell's volume, Å³: abc·√(1 − cos²α − cos²β − cos²γ + 2 cos α cos β cos γ). A NaN for angles no cell can have.
+#must_use
+fn khanij_unit_cell_volume(cell: *KhanijUnitCell): f64 {
+    var t: f64[8];
+    _khanij_cell_metric(cell, &t);
+    var h, l = _khanij_dd_sqrt(t[6], t[7]);
+    return cell.a * cell.b * cell.c * h;
+}
+
+const _KHANIJ_CELL_TOL = 0.000001;
+
+# 1 when |x − y| < 1e-6, the tolerance of the four tests below.
+#must_use
+#pure
+fn _khanij_near(x: f64, y: f64): i64 {
+    var d: f64 = _khanij_abs(x - y);
+    if (d < _KHANIJ_CELL_TOL) { return 1; }
+    return 0;
+}
+
+# 1 when |x − y| ≥ 1e-6.
+#must_use
+#pure
+fn _khanij_apart(x: f64, y: f64): i64 {
+    var d: f64 = _khanij_abs(x - y);
+    if (d >= _KHANIJ_CELL_TOL) { return 1; }
+    return 0;
+}
+
+#must_use
+fn _khanij_cell_right(cell: *KhanijUnitCell): i64 {
+    return _khanij_near(cell.alpha, 90.0) & _khanij_near(cell.beta, 90.0) & _khanij_near(cell.gamma, 90.0);
+}
+
+# a ≈ b ≈ c and every angle ≈ 90°.
+#must_use
+fn khanij_unit_cell_is_cubic(cell: *KhanijUnitCell): i64 {
+    return _khanij_near(cell.a, cell.b) & _khanij_near(cell.b, cell.c) & _khanij_cell_right(cell);
+}
+
+# a ≈ b, α ≈ β ≈ 90° and γ ≈ 120°.
+#must_use
+fn khanij_unit_cell_is_hexagonal(cell: *KhanijUnitCell): i64 {
+    return _khanij_near(cell.a, cell.b) & _khanij_near(cell.alpha, 90.0) & _khanij_near(cell.beta, 90.0)
+    & _khanij_near(cell.gamma, 120.0);
+}
+
+# a ≈ b ≠ c and every angle ≈ 90°.
+#must_use
+fn khanij_unit_cell_is_tetragonal(cell: *KhanijUnitCell): i64 {
+    return _khanij_near(cell.a, cell.b) & _khanij_apart(cell.a, cell.c) & _khanij_cell_right(cell);
+}
+
+# a, b and c all different and every angle ≈ 90°.
+#must_use
+fn khanij_unit_cell_is_orthorhombic(cell: *KhanijUnitCell): i64 {
+    return _khanij_apart(cell.a, cell.b) & _khanij_apart(cell.b, cell.c) & _khanij_apart(cell.a, cell.c)
+    & _khanij_cell_right(cell);
+}
+
+# The indices (h k l) on the heap.
+#must_use
+fn khanij_miller_index_new(h, k, l): *KhanijMillerIndex {
+    var p: *KhanijMillerIndex = _khanij_slots(3);
+    if (p == 0) { return 0; }
+    p.h = h; p.k = k; p.l = l;
+    return p;
+}
+
+# Appends "(h k l)" to a string builder.
+fn khanij_miller_index_write(m: *KhanijMillerIndex, sb): i64 {
+    str_builder_add_cstr(sb, "(");
+    str_builder_add_int(sb, m.h);
+    str_builder_add_cstr(sb, " ");
+    str_builder_add_int(sb, m.k);
+    str_builder_add_cstr(sb, " ");
+    str_builder_add_int(sb, m.l);
+    str_builder_add_cstr(sb, ")");
+    return KHANIJ_OK;
+}
+
+# The spacing of the (h k l) planes, Å, from the general (triclinic) reciprocal metric, so for every system:
+#   1/d² = [h² sin²α/a² + k² sin²β/b² + l² sin²γ/c² + 2hk(cos α cos β − cos γ)/(ab) + 2kl(cos β cos γ − cos α)/(bc)
+#           + 2hl(cos γ cos α − cos β)/(ac)] / (1 − cos²α − cos²β − cos²γ + 2 cos α cos β cos γ)
+# +∞ for (0 0 0), which is no plane; a NaN for angles no cell can have.
+#must_use
+fn khanij_d_spacing(cell: *KhanijUnitCell, hkl: *KhanijMillerIndex): f64 {
+    if (hkl.h == 0 && hkl.k == 0 && hkl.l == 0) { return F64_INFINITY; }
+    var t: f64[8];
+    _khanij_cell_metric(cell, &t);
+    var q: f64[6];              # h/a, k/b, l/c
+    var ih: f64 = f64_from(hkl.h);
+    var ik: f64 = f64_from(hkl.k);
+    var il: f64 = f64_from(hkl.l);
+    var ah, al = _khanij_dd_div(ih, 0.0, cell.a, 0.0);
+    var bh, bl = _khanij_dd_div(ik, 0.0, cell.b, 0.0);
+    var ch, cl = _khanij_dd_div(il, 0.0, cell.c, 0.0);
+    q[0] = ah; q[1] = al; q[2] = bh; q[3] = bl; q[4] = ch; q[5] = cl;
+    var sh: f64 = 0.0;
+    var sl: f64 = 0.0;
+    var i = 0;
+    while (i < 3) {
+        var j = (i + 1) % 3;
+        var k = (i + 2) % 3;
+        # (q_i sin θ_i)², with sin² = 1 − cos²
+        var c2h, c2l = _khanij_dd_mul(t[2 * i], t[2 * i + 1], t[2 * i], t[2 * i + 1]);
+        var s2h, s2l = _khanij_dd_sub(1.0, 0.0, c2h, c2l);
+        var q2h, q2l = _khanij_dd_mul(q[2 * i], q[2 * i + 1], q[2 * i], q[2 * i + 1]);
+        var uh, ul = _khanij_dd_mul(q2h, q2l, s2h, s2l);
+        var vh, vl = _khanij_dd_add(sh, sl, uh, ul);
+        # 2 q_i q_j (cos θ_i cos θ_j − cos θ_k)
+        var pch, pcl = _khanij_dd_mul(t[2 * i], t[2 * i + 1], t[2 * j], t[2 * j + 1]);
+        var dh, dl = _khanij_dd_sub(pch, pcl, t[2 * k], t[2 * k + 1]);
+        var qqh, qql = _khanij_dd_mul(2.0 * q[2 * i], 2.0 * q[2 * i + 1], q[2 * j], q[2 * j + 1]);
+        var wh, wl = _khanij_dd_mul(qqh, qql, dh, dl);
+        var xh, xl = _khanij_dd_add(vh, vl, wh, wl);
+        sh = xh; sl = xl;
+        i = i + 1;
+    }
+    var rh, rl = _khanij_dd_div(t[6], t[7], sh, sl);
+    var h, l = _khanij_dd_sqrt(rh, rl);
+    return h;
+}
+
+# The first-order Bragg angle θ in degrees: λ = 2d sin θ. KHANIJ_ERR_DOMAIN when λ > 2d (no diffraction), or when d or λ
+# is not positive and finite.
+#must_use
+fn khanij_bragg_angle(d_spacing: f64, wavelength: f64): (i64, f64) {
+    if (_khanij_positive(d_spacing) == 0 || _khanij_positive(wavelength) == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    var s: f64 = 0.5 * wavelength / d_spacing;
+    if (s > 1.0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    var t: f64 = _khanij_degrees(ganita_f64_asin_cr(s));
+    return (KHANIJ_OK, t);
+}
+
+# The wavelength λ = 2d sin θ, Å, for a first-order angle θ in degrees.
+#must_use
+fn khanij_bragg_wavelength(d_spacing: f64, angle_deg: f64): f64 {
+    return 2.0 * d_spacing * _khanij_sind(angle_deg);
+}

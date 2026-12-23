@@ -1,0 +1,93 @@
+# logging.tcyr — KHANIJ_LOG and the three warnings. It compiles them in whatever the command line says.
+
+#ifndef KHANIJ_LOGGING
+#define KHANIJ_LOGGING
+#endif
+
+include "dist/khanij.cyr"
+
+var seen = 0;
+var seen_level = -1;
+var seen_text: i64[64];
+
+# sakshi's hook: keeps the event.
+fn on_event(ts, level, category, msg, n, sixth): i64 {
+    seen = seen + 1;
+    seen_level = level;
+    if (n > 500) { n = 500; }
+    memcpy(&seen_text, msg, n);
+    store8(&seen_text + n, 0);
+    return 0;
+}
+
+# One warning came, at this level and in these words.
+fn heard(level, text: cstring, what: cstring): i64 {
+    assert_eq(seen, 1, what);
+    assert_eq(seen_level, level, "... at its level");
+    assert_streq(&seen_text, text, "... in these words");
+    seen = 0;
+    return 0;
+}
+
+# The level that a KHANIJ_LOG of this text sets.
+fn list(text: cstring, want): i64 { return assert_eq(_khanij_log_list(text), want, text); }
+
+# Words, numbers, targets and nonsense in KHANIJ_LOG.
+fn test_lists(): i64 {
+    test_group("what KHANIJ_LOG may say");
+    list("off", 0); list("error", 1); list("warn", 2); list("info", 3); list("debug", 4); list("trace", 5);
+    list("WARN", 2); list("4", 4); list("khanij=trace", 5); list("info,khanij=error", 1); list("khanij=error,info", 1);
+    list("khanij=error,khanij=debug", 4); list("error,debug", 4);
+    list("", -1); list("loud", -1); list("6", -1); list("info,loud", -1); list("khanij=", -1);
+    return 0;
+}
+
+# A map too large to make, which is worth a warning.
+fn refuse_three(): i64 {
+    var e, g = khanij_grid_new(0x7FFFFFFFFFFFFFFF, 0x7FFFFFFFFFFFFFFF, 1.0);
+    return e;
+}
+
+# The three warnings, their words, and silence below their level.
+fn test_warnings(): i64 {
+    test_group("the warnings");
+    var u: KhanijGeologicUnit;
+    u.name = "a"; u.rock_type = "b"; u.age_ma = 1.0;
+    var c: *KhanijStratigraphicColumn = khanij_column_new();
+    refuse_three();
+    assert_eq(seen, 0, "nothing is said before khanij_log_init");
+    var want = SK_WARN;
+    var text = getenv("KHANIJ_LOG");
+    if (text != 0) { if (_khanij_log_list(text) >= 0) { want = _khanij_log_list(text); } }
+    assert_eq(khanij_log_init(), want, "the level: warn, or what KHANIJ_LOG asks for");
+    assert_eq(khanij_log_init(), want, "... and the same again");
+    _khanij_log_level = SK_WARN;
+    sakshi_set_level(SK_WARN);
+    refuse_three();
+    heard(SK_WARN, "khanij::grid: the map is too large to allocate", "a map too large");
+    var e, g = khanij_grid_new(2, 2, 1.0);
+    khanij_grid_set(g, 2, 0, &u);
+    heard(SK_WARN, "khanij::grid: khanij_grid_set outside the map", "a unit outside the map");
+    khanij_column_add_layer(c, "x", -1.0, "x");
+    heard(SK_WARN, "khanij::grid: khanij_column_add_layer refused a thickness", "a negative thickness");
+    khanij_grid_set(g, 1, 0, &u);
+    khanij_column_add_layer(c, "x", 1.0, "x");
+    assert_eq(seen, 0, "nothing for what succeeds");
+    _khanij_log_level = SK_ERROR;
+    khanij_grid_set(g, 2, 0, &u);
+    assert_eq(seen, 0, "nothing at the level error");
+    return 0;
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    sakshi_set_emit_hook(&on_event);
+    test_lists();
+    test_warnings();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

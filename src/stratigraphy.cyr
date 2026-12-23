@@ -1,0 +1,121 @@
+# stratigraphy.cyr — sea-level cycles, systems tracts, accommodation, and Walther's law.
+
+enum KhanijSystemsTract {
+    KHANIJ_TRACT_LOWSTAND = 0;
+    KHANIJ_TRACT_TRANSGRESSIVE = 1;
+    KHANIJ_TRACT_HIGHSTAND = 2;
+    KHANIJ_TRACT_FALLING_STAGE = 3;
+}
+
+enum KhanijDepositionalEnvironment {
+    KHANIJ_ENV_FLUVIAL = 0;
+    KHANIJ_ENV_DELTAIC = 1;
+    KHANIJ_ENV_SHOREFACE = 2;
+    KHANIJ_ENV_SHELF = 3;
+    KHANIJ_ENV_DEEP_MARINE = 4;
+    KHANIJ_ENV_LACUSTRINE = 5;
+    KHANIJ_ENV_EOLIAN = 6;
+    KHANIJ_ENV_GLACIAL = 7;
+}
+
+# A sinusoidal sea-level cycle: half its range, m, and its length, years.
+struct KhanijSeaLevelCycle { amplitude_m: f64; period_years: f64; }
+
+# The sea level at a time, m: A·sin(2πt/P). The time is reduced by whole cycles exactly first.
+#must_use
+fn khanij_sea_level_at(c: *KhanijSeaLevelCycle, time_years: f64): f64 {
+    var t: f64 = time_years;
+    var p: f64 = c.period_years;
+    var r: f64 = f64_fmod(load64(&t), load64(&p));
+    if (_khanij_finite(r) == 0) { return F64_NAN; }
+    var ah, al = _khanij_two_prod(r, 360.0);
+    var dh, dl = _khanij_dd_div(ah, al, p, 0.0);
+    var s: f64[4];
+    _khanij_sincosd_dd(dh, dl, &s);
+    return c.amplitude_m * (s[0] + s[1]) + 0.0;
+}
+
+# The sign of 8r − k·p, exactly.
+#must_use
+fn _khanij_eighths(r: f64, k: f64, p: f64): i64 {
+    var t: f64[3];
+    var work: f64[3];
+    var h, l = _khanij_two_prod(-k, p);
+    t[0] = 8.0 * r; t[1] = h; t[2] = l;
+    return _khanij_exact_sign(&t, 3, &work);
+}
+
+# The tract at r/p of a cycle, for |r| < p.
+#must_use
+fn _khanij_tract(r: f64, p: f64): i64 {
+    if (_khanij_nan(r) == 1 || !(p > 0.0)) { return KHANIJ_NONE; }
+    var k: f64 = 0.0;
+    if (r < 0.0) { k = -8.0; }                  # a cycle back
+    if (_khanij_eighths(r, k + 1.0, p) < 0 || _khanij_eighths(r, k + 7.0, p) >= 0) {
+        return KHANIJ_TRACT_TRANSGRESSIVE;
+    }
+    if (_khanij_eighths(r, k + 2.0, p) < 0) { return KHANIJ_TRACT_HIGHSTAND; }
+    if (_khanij_eighths(r, k + 6.0, p) < 0) { return KHANIJ_TRACT_FALLING_STAGE; }
+    return KHANIJ_TRACT_LOWSTAND;
+}
+
+# The systems tract at a phase t/P of a cycle whose sea level is A·sin(2π·phase) (simplified: constant supply; Hunt &
+# Tucker 1992, Catuneanu 2006). Whole cycles do not count.
+#   0.25 to 0.75, falling: falling stage            0.75 to 0.875, a slow rise from the trough: lowstand
+#   0.875 to 0.125, the fastest rise: transgressive    0.125 to 0.25, a slowing rise to the peak: highstand
+# KHANIJ_NONE for a phase that is not finite.
+#must_use
+fn khanij_classify_systems_tract(phase: f64): i64 {
+    var one: f64 = 1.0;
+    var r: f64 = f64_fmod(load64(&phase), load64(&one));
+    return _khanij_tract(r, 1.0);
+}
+
+# The systems tract of a cycle at a time.
+#must_use
+fn khanij_systems_tract_at(c: *KhanijSeaLevelCycle, time_years: f64): i64 {
+    var t: f64 = time_years;
+    var p: f64 = c.period_years;
+    if (p < 0.0) { t = -t; p = -p; }
+    var r: f64 = f64_fmod(load64(&t), load64(&p));
+    return _khanij_tract(r, p);
+}
+
+# The change in accommodation, m: sea-level rise plus subsidence.
+#must_use
+#pure
+fn khanij_accommodation_space(sea_level_change_m: f64, subsidence_m: f64): f64 {
+    return sea_level_change_m + subsidence_m;
+}
+
+# Accommodation over sediment supply: above 1 a basin is underfilled, below 1 overfilled. IEEE division: ±∞ without
+# supply.
+#must_use
+#pure
+fn khanij_sediment_supply_ratio(accommodation: f64, sediment_supply: f64): f64 {
+    return accommodation / sediment_supply;
+}
+
+# Walther's law: the environments next to one, itself included, as KhanijDepositionalEnvironment values at `out`, which
+# has room for 5. Returns how many; 0 for a value that is no environment.
+fn khanij_walther_lateral_equivalent(environment, out: *i64): i64 {
+    var list = "";
+    match environment {
+        KHANIJ_ENV_FLUVIAL => { list = "01657"; }
+        KHANIJ_ENV_DELTAIC => { list = "01235"; }
+        KHANIJ_ENV_SHOREFACE => { list = "1236"; }
+        KHANIJ_ENV_SHELF => { list = "12347"; }
+        KHANIJ_ENV_DEEP_MARINE => { list = "34"; }
+        KHANIJ_ENV_LACUSTRINE => { list = "0157"; }
+        KHANIJ_ENV_EOLIAN => { list = "026"; }
+        KHANIJ_ENV_GLACIAL => { list = "7053"; }
+        _ => { list = ""; }
+    }
+    var n = strlen(list);
+    var i = 0;
+    while (i < n) { out[i] = load8(list + i) - 48; i = i + 1; }
+    return n;
+}
+
+# A parasequence's boundary: its depth in m, its age in Ma, and 1 when it is a marine flooding surface.
+struct KhanijParasequenceBoundary { depth_m: f64; age_ma: f64; flooding_surface; }

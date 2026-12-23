@@ -1,0 +1,55 @@
+# probe_driver.cyr — what tests/probe.cyr and tests/probe_bridge.cyr share: runs the cases that records on standard
+# input name, and writes each output's eight bytes. scripts/oracle/truth.py is on the other end of both pipes.
+
+var _in: i64[65536];
+var _out: i64[65536];
+
+# Reads n bytes into p: 1, or 0 at the end of the input.
+fn read_all(p, n): i64 {
+    var got = 0;
+    while (got < n) {
+        var r = file_read(0, p + got, n - got);
+        if (r <= 0) { return 0; }
+        got = got + r;
+    }
+    return 1;
+}
+
+# All n bytes at p to the standard output, since a pipe may take fewer at a time.
+fn write_all(p, n): i64 {
+    var put = 0;
+    while (put < n) {
+        var w = file_write(1, p + put, n - put);
+        if (w <= 0) { return 0; }
+        put = put + w;
+    }
+    return 1;
+}
+
+# Answers the rows on the standard input until it ends.
+fn main(): i64 {
+    alloc_init();
+    var head: i64[2];
+    var used = 0;
+    while (read_all(&head, 16) == 1) {
+        var c = head[0];
+        var wide = case_inputs(c);
+        var many = case_outputs(c);
+        var i = 0;
+        while (i < head[1]) {
+            if (read_all(&_in, 8 * wide) == 0) { return 1; }
+            if (used + many > 65536) {
+                if (write_all(&_out, 8 * used) == 0) { return 1; }
+                used = 0;
+            }
+            case_run(c, &_in, &_out + 8 * used);
+            used = used + many;
+            i = i + 1;
+        }
+    }
+    if (write_all(&_out, 8 * used) == 0) { return 1; }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

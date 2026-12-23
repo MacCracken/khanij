@@ -1,0 +1,55 @@
+# bridge.cyr — conversions between plain numbers of khanij and the other AGNOS science libraries. (Rust's
+# bridge::mohs_to_vickers is khanij_mohs_to_vickers.)
+
+# A rock's permeability, m², from its porosity and grain diameter (Kozeny–Carman): d²φ³/(180(1 − φ)²). +∞ at φ = 1, a
+# NaN outside 0 to 1.
+#must_use
+#pure
+fn khanij_porosity_to_permeability(porosity: f64, grain_diameter_m: f64): f64 {
+    var phi: f64 = porosity;
+    if (!(phi >= 0.0 && phi <= 1.0)) { return F64_NAN; }
+    var s: f64 = 1.0 - phi;
+    return grain_diameter_m * grain_diameter_m * (phi * phi * phi) / (180.0 * (s * s));
+}
+
+# The P-wave velocity, m/s, of an isotropic rock with Poisson's ratio 0.25: √(1.2E/ρ). A NaN for a density that is not
+# positive or a negative modulus.
+#must_use
+#pure
+fn khanij_elastic_to_p_wave_velocity(youngs_modulus_pa: f64, density_kg_m3: f64): f64 {
+    if (!(density_kg_m3 > 0.0) || !(youngs_modulus_pa >= 0.0)) { return F64_NAN; }
+    return f64_sqrt(6.0 * youngs_modulus_pa / (5.0 * density_kg_m3));
+}
+
+# The temperature, °C, at a depth in m under a gradient in °C/km.
+#must_use
+fn khanij_depth_to_temperature(surface_temperature_c: f64, depth_m: f64, gradient_c_per_km: f64): f64 {
+    var ph, pl = _khanij_two_prod(gradient_c_per_km, depth_m);
+    var qh, ql = _khanij_dd_div(ph, pl, 1000.0, 0.0);
+    var h, l = _khanij_dd_add(qh, ql, surface_temperature_c, 0.0);
+    return h;
+}
+
+# The upward heat flow k·dT/dz, W/m², for a temperature that rises with depth z.
+#must_use
+#pure
+fn khanij_conductivity_to_heat_flow(conductivity_w_per_m_k: f64, gradient_c_per_m: f64): f64 {
+    return conductivity_w_per_m_k * gradient_c_per_m;
+}
+
+# Silicon and aluminium in wt% as (SiO₂, Al₂O₃) in wt%, by the molar masses of geochemistry.cyr.
+#must_use
+#pure
+fn khanij_element_to_oxide(si_pct: f64, al_pct: f64): (f64, f64) {
+    var s: f64 = si_pct * KHANIJ_MASS_SIO2 / 28.085;
+    var a: f64 = al_pct * KHANIJ_MASS_AL2O3 / 53.9630768;
+    return (s, a);
+}
+
+# Metal from a tonne of ore, kg: grade % × recovery × 10. A NaN for a recovery outside 0 to 1.
+#must_use
+#pure
+fn khanij_grade_to_yield(grade_percent: f64, recovery_fraction: f64): f64 {
+    if (!(recovery_fraction >= 0.0 && recovery_fraction <= 1.0)) { return F64_NAN; }
+    return 10.0 * grade_percent * recovery_fraction;
+}

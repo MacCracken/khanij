@@ -1,0 +1,108 @@
+# twins.bcyr — some of Rust 1.1.1's criterion benches with their arguments, for docs/benchmarks-rust-v-cyrius.md.
+# `floor` is the loop with a call that does nothing.
+
+include "dist/khanij.cyr"
+
+const WINDOWS = 15;         # the least of them is the one to read on a busy computer
+
+var sink: f64[1];
+var halite = 0;             # unit cells
+var quartz = 0;
+var hkl: i64[3] = {1, 0, 1};
+var loam: f64[3];           # a KhanijSoilComposition
+var f: i64[119];            # a KhanijFormula
+var blocks: f64[200];
+
+# A call that does nothing.
+fn b_floor() { return 0; }
+# Rust's `mohs_to_vickers`.
+fn b_mohs_to_vickers() { sink[0] = khanij_mohs_to_vickers(7.0); return 0; }
+# Rust's `unit_cell_volume`.
+fn b_unit_cell_volume() { sink[0] = khanij_unit_cell_volume(halite); return 0; }
+# Rust's `d_spacing_quartz_101`.
+fn b_d_spacing_quartz_101() { sink[0] = khanij_d_spacing(quartz, &hkl); return 0; }
+# Rust's `soil_texture_classify`.
+fn b_soil_texture() { return khanij_soil_texture(&loam); }
+# Rust's `physical_weathering_rate`.
+fn b_physical_weathering() { sink[0] = khanij_physical_weathering_rate(25.0, 0.6); return 0; }
+# Rust's `chemical_weathering_rate`.
+fn b_chemical_weathering() { sink[0] = khanij_chemical_weathering_rate(20.0, 1200.0); return 0; }
+# Rust's `erosion_rate`.
+fn b_erosion() { sink[0] = khanij_erosion_rate(40.0, 15.0, 0.5); return 0; }
+# Rust's `formula_parse_simple`.
+fn b_formula_simple() { return khanij_formula_parse("SiO2", &f); }
+# Rust's `formula_parse_unicode`.
+fn b_formula_unicode() { return khanij_formula_parse("Mg₃Si₄O₁₀(OH)₂", &f); }
+# Rust's `classify_tas`.
+fn b_classify_tas() { return khanij_classify_tas(52.0, 5.0); }
+# Rust's `alumina_saturation_index`.
+fn b_asi() { sink[0] = khanij_alumina_saturation_index(14.0, 1.5, 3.5, 5.0); return 0; }
+# Rust's `c14_age`.
+fn b_c14_age() { var e, x = khanij_c14_age(0.5); return e; }
+# Rust's `isotope_system_age`.
+fn b_isotope_age() { var e, x = khanij_isotope_age(KHANIJ_C14, 1.0); return e; }
+# Rust's `glen_flow_law`.
+fn b_glen() { sink[0] = khanij_glen_flow_law(100000.0, -10.0, 3.0); return 0; }
+# Rust's `net_present_value`.
+fn b_npv() { var e, x = khanij_net_present_value(10000000.0, 7000000.0, 0.08, 10.0); return e; }
+# Rust's `tonnage_grade_curve_100_blocks`.
+fn b_tonnage() { var e, p, n = khanij_tonnage_grade_curve(&blocks, 100, 20); return e; }
+# Rust's `hjulstrom_erosion_velocity`.
+fn b_hjulstrom_erosion() { sink[0] = khanij_hjulstrom_erosion_velocity(0.00001); return 0; }
+# Rust's `well_function`.
+fn b_well_function() { sink[0] = khanij_well_function(0.01); return 0; }
+# Rust's `theis_drawdown`.
+fn b_theis() { sink[0] = khanij_theis_drawdown(0.01, 0.001, 0.0001, 10.0, 86400.0); return 0; }
+# Rust's `intrusion_cooling`.
+fn b_cooling() { sink[0] = khanij_intrusion_cooling(1473.15, 573.15, 500.0, 0.000001, 1000000.0); return 0; }
+# Rust's `mohr_coulomb_strength`.
+fn b_mohr() { sink[0] = khanij_mohr_coulomb_strength(50000000.0, 10000000.0, 0.5235987755982988); return 0; }
+# Rust's `mineral_weathering_rate`.
+fn b_mineral_weathering() { var e, x = khanij_mineral_weathering_rate("Olivine", 288.15); return e; }
+
+# Times WINDOWS windows of `calls` calls of `fp`.
+fn measure(name: cstring, fp, calls): i64 {
+    var b = bench_new(name);
+    for (var w = 0; w < WINDOWS; w = w + 1) {
+        bench_batch_start(b);
+        for (var i = 0; i < calls; i = i + 1) { fncall0(fp); }
+        bench_batch_stop(b, calls);
+    }
+    return bench_report(b);
+}
+
+# Times each bench.
+fn main(): i64 {
+    alloc_init();
+    halite = khanij_unit_cell_halite();
+    quartz = khanij_unit_cell_quartz();
+    if (khanij_soil_composition_init(&loam, 0.4, 0.4, 0.2) != KHANIJ_OK) { return 1; }
+    for (var i = 0; i < 100; i = i + 1) { blocks[2 * i] = 1000.0; blocks[2 * i + 1] = 0.001 * f64_from(i + 1); }
+    measure("floor", &b_floor, 65536);
+    measure("mohs_to_vickers", &b_mohs_to_vickers, 65536);
+    measure("unit_cell_volume", &b_unit_cell_volume, 16384);
+    measure("d_spacing_quartz_101", &b_d_spacing_quartz_101, 16384);
+    measure("soil_texture_classify", &b_soil_texture, 65536);
+    measure("physical_weathering_rate", &b_physical_weathering, 65536);
+    measure("chemical_weathering_rate", &b_chemical_weathering, 16384);
+    measure("erosion_rate", &b_erosion, 16384);
+    measure("formula_parse_simple", &b_formula_simple, 16384);
+    measure("formula_parse_unicode", &b_formula_unicode, 4096);
+    measure("classify_tas", &b_classify_tas, 65536);
+    measure("alumina_saturation_index", &b_asi, 65536);
+    measure("c14_age", &b_c14_age, 16384);
+    measure("isotope_system_age", &b_isotope_age, 16384);
+    measure("glen_flow_law", &b_glen, 16384);
+    measure("net_present_value", &b_npv, 16384);
+    measure("tonnage_grade_curve_100_blocks", &b_tonnage, 1024);
+    measure("hjulstrom_erosion_velocity", &b_hjulstrom_erosion, 16384);
+    measure("well_function", &b_well_function, 4096);
+    measure("theis_drawdown", &b_theis, 4096);
+    measure("intrusion_cooling", &b_cooling, 16384);
+    measure("mohr_coulomb_strength", &b_mohr, 16384);
+    measure("mineral_weathering_rate", &b_mineral_weathering, 16384);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

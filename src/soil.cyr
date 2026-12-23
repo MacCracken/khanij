@@ -1,0 +1,304 @@
+# soil.cyr — USDA texture, soil orders, horizons and profiles, pH, and estimates from texture.
+
+enum KhanijSoilTexture {
+    KHANIJ_TEXTURE_SAND = 0;
+    KHANIJ_TEXTURE_LOAMY_SAND = 1;
+    KHANIJ_TEXTURE_SANDY_LOAM = 2;
+    KHANIJ_TEXTURE_LOAM = 3;
+    KHANIJ_TEXTURE_SILT_LOAM = 4;
+    KHANIJ_TEXTURE_SILT = 5;
+    KHANIJ_TEXTURE_SANDY_CLAY_LOAM = 6;
+    KHANIJ_TEXTURE_CLAY_LOAM = 7;
+    KHANIJ_TEXTURE_SILTY_CLAY_LOAM = 8;
+    KHANIJ_TEXTURE_SANDY_CLAY = 9;
+    KHANIJ_TEXTURE_SILTY_CLAY = 10;
+    KHANIJ_TEXTURE_CLAY = 11;
+}
+
+# Mass fractions that sum to 1: sand coarser than 0.05 mm, silt, and clay finer than 0.002 mm.
+struct KhanijSoilComposition { sand: f64; silt: f64; clay: f64; }
+
+# Fills `out`. KHANIJ_ERR_INVALID_COMPOSITION, with `out` left as it was, unless every fraction is finite and ≥ 0 and
+# they sum to 1 within 0.01 (that is, 0.01 itself passes, whatever the fractions' rounding to doubles does).
+fn khanij_soil_composition_init(out: *KhanijSoilComposition, sand: f64, silt: f64, clay: f64): i64 {
+    if (_khanij_finite(sand) == 0 || _khanij_finite(silt) == 0 || _khanij_finite(clay) == 0 || sand < 0.0 || silt < 0.0
+      || clay < 0.0) {
+        return KHANIJ_ERR_INVALID_COMPOSITION;
+    }
+    var ah, al = _khanij_two_sum(sand, silt);
+    var bh, bl = _khanij_dd_add(ah, al, clay, 0.0);
+    var dh, dl = _khanij_dd_add(bh, bl, -1.0, 0.0);
+    if (_khanij_abs(dh) > 0.0100000000000003) { return KHANIJ_ERR_INVALID_COMPOSITION; }
+    out.sand = sand;
+    out.silt = silt;
+    out.clay = clay;
+    return KHANIJ_OK;
+}
+
+# 1 when silt + k·clay < limit. The three are decimals that were rounded to doubles, so a sum within that rounding of
+# the limit is on it.
+#must_use
+fn _khanij_below(silt: f64, k: f64, clay: f64, limit: f64): i64 {
+    var ph, pl = _khanij_two_prod(k, clay);
+    var sh, sl = _khanij_dd_add(ph, pl, silt, 0.0);
+    var dh, dl = _khanij_dd_add(sh, sl, -limit, 0.0);
+    if (dh < -0.0000000000000001) { return 1; }
+    return 0;
+}
+
+# The USDA texture class (Soil Survey Manual, Handbook 18):
+#   sand: silt + 1.5 clay < 15 %                       sandy clay loam: clay 20 to 35, silt < 28, sand > 45
+#   loamy sand: not sand, silt + 2 clay < 30           clay loam: clay 27 to 40, sand 20 to 45
+#   sandy loam: silt + 2 clay ≥ 30, and clay 7 to 20   silty clay loam: clay 27 to 40, sand ≤ 20
+#     with sand > 52, or clay < 7 with silt < 50       sandy clay: clay ≥ 35, sand > 45
+#   loam: clay 7 to 27, silt 28 to 50, sand ≤ 52       silty clay: clay ≥ 40, silt ≥ 40
+#   silt loam: silt ≥ 50 with clay 12 to 27, or        clay: clay ≥ 40, sand ≤ 45, silt < 40
+#     silt 50 to 80 with clay < 12                     silt: silt ≥ 80, clay < 12
+#must_use
+fn khanij_soil_texture(s: *KhanijSoilComposition): i64 {
+    var sand: f64 = s.sand;
+    var silt: f64 = s.silt;
+    var clay: f64 = s.clay;
+    if (clay >= 0.4 && silt >= 0.4) { return KHANIJ_TEXTURE_SILTY_CLAY; }
+    if (clay >= 0.35 && sand > 0.45) { return KHANIJ_TEXTURE_SANDY_CLAY; }
+    if (clay >= 0.4) { return KHANIJ_TEXTURE_CLAY; }
+    if (clay >= 0.27 && sand <= 0.2) { return KHANIJ_TEXTURE_SILTY_CLAY_LOAM; }
+    if (clay >= 0.27 && sand <= 0.45) { return KHANIJ_TEXTURE_CLAY_LOAM; }
+    if (clay >= 0.2 && silt < 0.28 && sand > 0.45) { return KHANIJ_TEXTURE_SANDY_CLAY_LOAM; }
+    if (_khanij_below(silt, 1.5, clay, 0.15) == 1) { return KHANIJ_TEXTURE_SAND; }
+    if (_khanij_below(silt, 2.0, clay, 0.3) == 1) { return KHANIJ_TEXTURE_LOAMY_SAND; }
+    if (silt >= 0.8 && clay < 0.12) { return KHANIJ_TEXTURE_SILT; }
+    if (silt >= 0.5) { return KHANIJ_TEXTURE_SILT_LOAM; }
+    if (clay < 0.07 || sand > 0.52) { return KHANIJ_TEXTURE_SANDY_LOAM; }
+    return KHANIJ_TEXTURE_LOAM;
+}
+
+# The twelve orders of USDA Soil Taxonomy.
+enum KhanijSoilOrder {
+    KHANIJ_ORDER_ALFISOL = 0;           # clay accumulation, moderate to high base saturation
+    KHANIJ_ORDER_ANDISOL = 1;           # volcanic ash
+    KHANIJ_ORDER_ARIDISOL = 2;          # dry, with salts or carbonates
+    KHANIJ_ORDER_ENTISOL = 3;           # recent, little development
+    KHANIJ_ORDER_GELISOL = 4;           # permafrost within 2 m
+    KHANIJ_ORDER_HISTOSOL = 5;          # organic: peat, muck
+    KHANIJ_ORDER_INCEPTISOL = 6;        # young, beginning horizons
+    KHANIJ_ORDER_MOLLISOL = 7;          # thick dark topsoil of grassland
+    KHANIJ_ORDER_OXISOL = 8;            # tropical, iron and aluminium oxides
+    KHANIJ_ORDER_SPODOSOL = 9;          # acidic forest, humus with Al and Fe below
+    KHANIJ_ORDER_ULTISOL = 10;          # weathered, clay accumulation, low base saturation
+    KHANIJ_ORDER_VERTISOL = 11;         # shrinking and swelling clay
+}
+const KHANIJ_SOIL_ORDERS = 12;
+
+# Where an order is typical.
+#must_use
+#pure
+fn khanij_soil_order_environment(order): cstring {
+    match order {
+        KHANIJ_ORDER_ALFISOL => { return "temperate deciduous forest"; }
+        KHANIJ_ORDER_ANDISOL => { return "volcanic regions"; }
+        KHANIJ_ORDER_ARIDISOL => { return "arid/semi-arid deserts"; }
+        KHANIJ_ORDER_ENTISOL => { return "recent deposits (floodplains, dunes)"; }
+        KHANIJ_ORDER_GELISOL => { return "permafrost regions (tundra)"; }
+        KHANIJ_ORDER_HISTOSOL => { return "wetlands (bogs, marshes)"; }
+        KHANIJ_ORDER_INCEPTISOL => { return "young landscapes (mountains, river terraces)"; }
+        KHANIJ_ORDER_MOLLISOL => { return "grasslands/prairies"; }
+        KHANIJ_ORDER_OXISOL => { return "tropical rainforest"; }
+        KHANIJ_ORDER_SPODOSOL => { return "coniferous forest (boreal/cool humid)"; }
+        KHANIJ_ORDER_ULTISOL => { return "subtropical humid forest"; }
+        KHANIJ_ORDER_VERTISOL => { return "seasonal wet-dry climates"; }
+        _ => { return ""; }
+    }
+}
+
+enum KhanijSoilFertility {
+    KHANIJ_FERTILITY_VERY_LOW = 0;
+    KHANIJ_FERTILITY_LOW = 1;
+    KHANIJ_FERTILITY_MODERATE = 2;
+    KHANIJ_FERTILITY_HIGH = 3;
+}
+
+# The typical fertility of an order; KHANIJ_NONE for a value that is no order.
+#must_use
+#pure
+fn khanij_soil_order_fertility(order): i64 {
+    match order {
+        KHANIJ_ORDER_ALFISOL => { return KHANIJ_FERTILITY_HIGH; }
+        KHANIJ_ORDER_ANDISOL => { return KHANIJ_FERTILITY_HIGH; }
+        KHANIJ_ORDER_ARIDISOL => { return KHANIJ_FERTILITY_LOW; }
+        KHANIJ_ORDER_ENTISOL => { return KHANIJ_FERTILITY_MODERATE; }
+        KHANIJ_ORDER_GELISOL => { return KHANIJ_FERTILITY_LOW; }
+        KHANIJ_ORDER_HISTOSOL => { return KHANIJ_FERTILITY_LOW; }
+        KHANIJ_ORDER_INCEPTISOL => { return KHANIJ_FERTILITY_MODERATE; }
+        KHANIJ_ORDER_MOLLISOL => { return KHANIJ_FERTILITY_HIGH; }
+        KHANIJ_ORDER_OXISOL => { return KHANIJ_FERTILITY_VERY_LOW; }
+        KHANIJ_ORDER_SPODOSOL => { return KHANIJ_FERTILITY_VERY_LOW; }
+        KHANIJ_ORDER_ULTISOL => { return KHANIJ_FERTILITY_VERY_LOW; }
+        KHANIJ_ORDER_VERTISOL => { return KHANIJ_FERTILITY_MODERATE; }
+        _ => { return KHANIJ_NONE; }
+    }
+}
+
+# The master horizons.
+enum KhanijHorizonType {
+    KHANIJ_HORIZON_O = 0;       # organic
+    KHANIJ_HORIZON_A = 1;       # topsoil
+    KHANIJ_HORIZON_E = 2;       # leached
+    KHANIJ_HORIZON_B = 3;       # subsoil, accumulation
+    KHANIJ_HORIZON_C = 4;       # weathered parent material
+    KHANIJ_HORIZON_R = 5;       # bedrock
+}
+
+# A horizon: depths in cm, organic matter as a fraction, a KhanijSoilTexture, and a colour (Munsell or words).
+struct KhanijSoilHorizon { horizon_type; depth_top_cm: f64; depth_bottom_cm: f64; organic_matter: f64; ph: f64; texture;
+    color: cstring; }
+
+# The horizon's thickness, cm.
+#must_use
+fn khanij_soil_horizon_thickness(h: *KhanijSoilHorizon): f64 { return h.depth_bottom_cm - h.depth_top_cm; }
+
+# A profile: a vec of KhanijSoilHorizon pointers from the top down, and a place.
+struct KhanijSoilProfile { horizons; location: cstring; }
+
+# The first horizon of a type, or 0.
+#must_use
+fn khanij_soil_profile_horizon(p: *KhanijSoilProfile, horizon_type): *KhanijSoilHorizon {
+    var i = 0;
+    while (i < vec_len(p.horizons)) {
+        var h: *KhanijSoilHorizon = _khanij_ptr(vec_get(p.horizons, i));
+        if (h.horizon_type == horizon_type) { return h; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# 1 when the profile has a horizon of the type.
+#must_use
+fn khanij_soil_profile_has_horizon(p: *KhanijSoilProfile, horizon_type): i64 {
+    if (khanij_soil_profile_horizon(p, horizon_type) != 0) { return 1; }
+    return 0;
+}
+
+# The depth of the deepest horizon's bottom, cm; 0 for a profile without horizons.
+#must_use
+fn khanij_soil_profile_depth(p: *KhanijSoilProfile): f64 {
+    var d: f64 = 0.0;
+    var i = 0;
+    while (i < vec_len(p.horizons)) {
+        var h: *KhanijSoilHorizon = _khanij_ptr(vec_get(p.horizons, i));
+        if (h.depth_bottom_cm > d) { d = h.depth_bottom_cm; }
+        i = i + 1;
+    }
+    return d;
+}
+
+# The A horizon's organic matter, a fraction. KHANIJ_ERR_NOT_FOUND without an A horizon.
+#must_use
+fn khanij_soil_profile_topsoil_organic_matter(p: *KhanijSoilProfile): (i64, f64) {
+    var a: *KhanijSoilHorizon = khanij_soil_profile_horizon(p, KHANIJ_HORIZON_A);
+    if (a == 0) { return (KHANIJ_ERR_NOT_FOUND, F64_NAN); }
+    return (KHANIJ_OK, a.organic_matter);
+}
+
+# The soil order of a profile (simplified): a short key in place of the taxonomy's diagnostic criteria. In order:
+# Histosol for more than 20 % organic matter in the A horizon or 40 cm of such O horizons; Vertisol for clay in A and B;
+# Mollisol for an A of more than 3 %, 25 cm and pH 5.5; Spodosol for an E with A below pH 5; Oxisol for a B thicker than
+# 100 cm below pH 5.5; Aridisol for an A under 1 % above pH 7.5; Ultisol and Alfisol for a clayey B below, or from, pH
+# 5.5; Entisol without a B; else Inceptisol.
+#must_use
+fn khanij_soil_profile_classify(p: *KhanijSoilProfile): i64 {
+    var oh: f64 = 0.0;
+    var ol: f64 = 0.0;
+    var i = 0;
+    while (i < vec_len(p.horizons)) {
+        var h: *KhanijSoilHorizon = _khanij_ptr(vec_get(p.horizons, i));
+        if (h.horizon_type == KHANIJ_HORIZON_O && h.organic_matter > 0.2) {
+            var th, tl = _khanij_dd_add(oh, ol, khanij_soil_horizon_thickness(h), 0.0);
+            oh = th; ol = tl;
+        }
+        i = i + 1;
+    }
+    var a: *KhanijSoilHorizon = khanij_soil_profile_horizon(p, KHANIJ_HORIZON_A);
+    var b: *KhanijSoilHorizon = khanij_soil_profile_horizon(p, KHANIJ_HORIZON_B);
+    if (oh >= 40.0) { return KHANIJ_ORDER_HISTOSOL; }
+    if (a != 0) {
+        if (a.organic_matter > 0.2) { return KHANIJ_ORDER_HISTOSOL; }
+        if (b != 0) {
+            if (a.texture == KHANIJ_TEXTURE_CLAY && b.texture == KHANIJ_TEXTURE_CLAY) { return KHANIJ_ORDER_VERTISOL; }
+        }
+        if (a.organic_matter > 0.03 && khanij_soil_horizon_thickness(a) > 25.0 && a.ph > 5.5) {
+            return KHANIJ_ORDER_MOLLISOL;
+        }
+        if (a.ph < 5.0 && khanij_soil_profile_has_horizon(p, KHANIJ_HORIZON_E) == 1) { return KHANIJ_ORDER_SPODOSOL; }
+    }
+    if (b != 0) {
+        if (khanij_soil_horizon_thickness(b) > 100.0 && b.ph < 5.5) { return KHANIJ_ORDER_OXISOL; }
+    }
+    if (a != 0) {
+        if (a.organic_matter < 0.01 && a.ph > 7.5) { return KHANIJ_ORDER_ARIDISOL; }
+    }
+    if (b == 0) { return KHANIJ_ORDER_ENTISOL; }
+    var t = b.texture;
+    if (b.ph < 5.5 && (t == KHANIJ_TEXTURE_CLAY || t == KHANIJ_TEXTURE_SANDY_CLAY || t == KHANIJ_TEXTURE_SILTY_CLAY)) {
+        return KHANIJ_ORDER_ULTISOL;
+    }
+    if (b.ph >= 5.5 && (t == KHANIJ_TEXTURE_CLAY || t == KHANIJ_TEXTURE_CLAY_LOAM || t == KHANIJ_TEXTURE_SANDY_CLAY_LOAM
+        || t == KHANIJ_TEXTURE_SILTY_CLAY_LOAM)) {
+        return KHANIJ_ORDER_ALFISOL;
+    }
+    return KHANIJ_ORDER_INCEPTISOL;
+}
+
+enum KhanijSoilPhClass {
+    KHANIJ_PH_ULTRA_ACID = 0;
+    KHANIJ_PH_EXTREMELY_ACID = 1;
+    KHANIJ_PH_VERY_STRONGLY_ACID = 2;
+    KHANIJ_PH_STRONGLY_ACID = 3;
+    KHANIJ_PH_MODERATELY_ACID = 4;
+    KHANIJ_PH_SLIGHTLY_ACID = 5;
+    KHANIJ_PH_NEUTRAL = 6;
+    KHANIJ_PH_SLIGHTLY_ALKALINE = 7;
+    KHANIJ_PH_MODERATELY_ALKALINE = 8;
+    KHANIJ_PH_STRONGLY_ALKALINE = 9;
+    KHANIJ_PH_VERY_STRONGLY_ALKALINE = 10;
+}
+
+# The NRCS publishes the classes to 0.1 unit (4.5 to 5.0, 5.1 to 5.5, …); these limits lie halfway between.
+var _khanij_ph_limits: f64[10] = {3.45, 4.45, 5.05, 5.55, 6.05, 6.55, 7.35, 7.85, 8.45, 9.05};
+
+# The USDA class of a pH; KHANIJ_NONE for a NaN.
+#must_use
+fn khanij_classify_ph(ph: f64): i64 {
+    if (_khanij_nan(ph) == 1) { return KHANIJ_NONE; }
+    var k = 0;
+    while (k < 10) {
+        if (ph < _khanij_ph_limits[k]) { return k; }
+        k = k + 1;
+    }
+    return KHANIJ_PH_VERY_STRONGLY_ALKALINE;
+}
+
+# The cation exchange capacity, meq/100 g (simplified): 0.5 × clay % + 2 × organic matter %, from fractions.
+#must_use
+#pure
+fn khanij_cation_exchange_capacity(clay_fraction: f64, organic_matter_fraction: f64): f64 {
+    return 50.0 * clay_fraction + 200.0 * organic_matter_fraction;
+}
+
+var _khanij_awc: f64[12] = {60.0, 80.0, 120.0, 170.0, 200.0, 180.0, 140.0, 170.0, 190.0, 130.0, 160.0, 150.0};
+var _khanij_ksat: f64[12] = {210.0, 61.1, 25.9, 13.2, 6.8, 6.8, 4.3, 2.3, 1.5, 1.2, 0.9, 0.6};
+
+# The available water capacity of a texture, mm per m of soil; a NaN for a value that is no texture.
+#must_use
+fn khanij_available_water_capacity(texture): f64 {
+    if (texture < 0 || texture > KHANIJ_TEXTURE_CLAY) { return F64_NAN; }
+    return _khanij_awc[texture];
+}
+
+# The saturated hydraulic conductivity of a texture, mm/h (Rawls, Brakensiek & Saxton 1982). They have no silt class; it
+# takes silt loam's. A NaN for a value that is no texture.
+#must_use
+fn khanij_hydraulic_conductivity(texture): f64 {
+    if (texture < 0 || texture > KHANIJ_TEXTURE_CLAY) { return F64_NAN; }
+    return _khanij_ksat[texture];
+}

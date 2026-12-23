@@ -1,0 +1,641 @@
+# json.cyr — every type as JSON, as serde_json wrote Rust 1.1.1's (the documents of each are read by the other).
+#
+#     var e, text = khanij_to_json(KHANIJ_JSON_UNIT_CELL, cell);
+#     var e2, back = khanij_from_json(KHANIJ_JSON_UNIT_CELL, text, strlen(text));
+#
+# A value is a struct's address, an enum's number, or a Mohs hardness's bits. One table describes every type; the enum
+# KhanijJsonType numbers its rows. Rust's rules hold: a field that is missing, given twice or of another kind is
+# refused, one the type does not have is passed over, an infinity or a NaN is written as null and refused on reading,
+# and a type whose constructor checks its fields checks them here. An object may not be given as an array of its fields,
+# which serde allows.
+
+enum KhanijJsonType {
+    KHANIJ_JSON_CRYSTAL_SYSTEM = 0;
+    KHANIJ_JSON_UNIT_CELL = 1;
+    KHANIJ_JSON_MILLER_INDEX = 2;
+    KHANIJ_JSON_ISOTOPE_SYSTEM = 3;
+    KHANIJ_JSON_ISOCHRON_POINT = 4;
+    KHANIJ_JSON_FORMULA = 5;
+    KHANIJ_JSON_MAJOR_OXIDES = 6;
+    KHANIJ_JSON_TAS = 7;
+    KHANIJ_JSON_ASI_CLASS = 8;
+    KHANIJ_JSON_METAMORPHIC_FACIES = 9;
+    KHANIJ_JSON_GLACIER_TYPE = 10;
+    KHANIJ_JSON_GEOLOGIC_UNIT = 11;
+    KHANIJ_JSON_STRIKE_DIP = 12;
+    KHANIJ_JSON_GEOLOGIC_GRID = 13;
+    KHANIJ_JSON_GEOLOGIC_LAYER = 14;
+    KHANIJ_JSON_STRATIGRAPHIC_COLUMN = 15;
+    KHANIJ_JSON_TRANSPORT_REGIME = 16;
+    KHANIJ_JSON_HYDROTHERMAL_CONDITIONS = 17;
+    KHANIJ_JSON_ALTERATION_ZONE = 18;
+    KHANIJ_JSON_GRID_VIEW = 19;
+    KHANIJ_JSON_CRYSTAL_VIEW = 20;
+    KHANIJ_JSON_COLUMN_VIEW = 21;
+    KHANIJ_JSON_LAYER_VIEW = 22;
+    KHANIJ_JSON_STRIKE_DIP_MARKER = 23;
+    KHANIJ_JSON_MOHS_HARDNESS = 24;
+    KHANIJ_JSON_MINERAL = 25;
+    KHANIJ_JSON_LUSTER = 26;
+    KHANIJ_JSON_DEPOSIT_TYPE = 27;
+    KHANIJ_JSON_RESOURCE_CATEGORY = 28;
+    KHANIJ_JSON_ORE_DEPOSIT = 29;
+    KHANIJ_JSON_TONNAGE_GRADE_POINT = 30;
+    KHANIJ_JSON_ROCK_TYPE = 31;
+    KHANIJ_JSON_GEOLOGICAL_PROCESS = 32;
+    KHANIJ_JSON_ROCK = 33;
+    KHANIJ_JSON_FAILURE_MODE = 34;
+    KHANIJ_JSON_SEDIMENT_SOURCE = 35;
+    KHANIJ_JSON_SEDIMENT_SINK = 36;
+    KHANIJ_JSON_BUDGET = 37;
+    KHANIJ_JSON_SOIL_TEXTURE = 38;
+    KHANIJ_JSON_SOIL_COMPOSITION = 39;
+    KHANIJ_JSON_SOIL_ORDER = 40;
+    KHANIJ_JSON_SOIL_FERTILITY = 41;
+    KHANIJ_JSON_HORIZON_TYPE = 42;
+    KHANIJ_JSON_SOIL_HORIZON = 43;
+    KHANIJ_JSON_SOIL_PROFILE = 44;
+    KHANIJ_JSON_SOIL_PH_CLASS = 45;
+    KHANIJ_JSON_SYSTEMS_TRACT = 46;
+    KHANIJ_JSON_DEPOSITIONAL_ENVIRONMENT = 47;
+    KHANIJ_JSON_SEA_LEVEL_CYCLE = 48;
+    KHANIJ_JSON_PARASEQUENCE_BOUNDARY = 49;
+    KHANIJ_JSON_BOUNDARY_TYPE = 50;
+    KHANIJ_JSON_EULER_POLE = 51;
+    KHANIJ_JSON_RIDGE_TYPE = 52;
+    KHANIJ_JSON_SUBDUCTION_ZONE = 53;
+    KHANIJ_JSON_GRAIN_SIZE = 54;
+    KHANIJ_JSON_SORTING = 55;
+    KHANIJ_JSON_ROUNDNESS = 56;
+    KHANIJ_JSON_IGNEOUS_TEXTURE = 57;
+    KHANIJ_JSON_METAMORPHIC_FABRIC = 58;
+    KHANIJ_JSON_TIME_INTERVAL = 59;
+    KHANIJ_JSON_EON = 60;
+    KHANIJ_JSON_ERA = 61;
+    KHANIJ_JSON_PERIOD = 62;
+    KHANIJ_JSON_EPOCH = 63;
+    KHANIJ_JSON_STRATIGRAPHIC_POSITION = 64;
+    KHANIJ_JSON_VEI = 65;
+    KHANIJ_JSON_MAGMA_COMPOSITION = 66;
+    KHANIJ_JSON_MAGMA_TYPE = 67;
+    KHANIJ_JSON_WEATHERING_REACTION = 68;
+    KHANIJ_JSON_WEATHERING_TYPE = 69;
+    KHANIJ_JSON_MATERIAL = 70;
+    KHANIJ_JSON_STRESS = 71;
+    KHANIJ_JSON_ATMOSPHERE = 72;
+    KHANIJ_JSON_FLUID = 73;
+    KHANIJ_JSON_FLOW_REGIME = 74;
+    KHANIJ_JSON_MINERAL_SHARE = 75;
+    KHANIJ_JSON_ORE_BLOCK = 76;
+    KHANIJ_JSON_VELOCITY_POINT = 77;
+}
+const KHANIJ_JSON_TYPES = 78;
+
+# The table, a row a type, each ended by `;`: `Name=variant,…` for an enum, `Name:field:kind,…` for a struct in the
+# order of its slots. A kind is
+#   f a finite f64    s a string    b a bool    l a list of names, as an array
+#   u a count    w one of 16 bits    y one of 8 bits    i a signed one of 32 bits
+#   Name another type of the table    ?Name one that may be null    [kind a vec of them    # a grid's cells
+#   a digit before f or u: that many in a row, as an array; 9f: three rows of three
+var _khanij_json_rows =
+"CrystalSystem=Cubic,Tetragonal,Orthorhombic,Hexagonal,Trigonal,Monoclinic,Triclinic;UnitCell:a:f,b:f,c:f,"
+    + "alpha:f,beta:f,gamma:f;MillerIndex:h:i,k:i,l:i;IsotopeSystem=U238Pb206,U235Pb207,K40Ar40,Rb87Sr87,C14,"
+    + "Sm147Nd143,Lu176Hf176;IsochronPoint:x:f,y:f;Formula:elements:%;MajorOxides:sio2:f,tio2:f,al2o3:f,fe2o3:f,"
+    + "feo:f,mno:f,mgo:f,cao:f,na2o:f,k2o:f,p2o5:f,h2o:f;TasClassification=Picrite,Picrobasalt,Basalt,"
+    + "BasalticAndesite,Andesite,Dacite,Rhyolite,Trachybasalt,BasalticTrachyandesite,Trachyandesite,Trachyte,"
+    + "Phonolite,Tephrite,Phonotephrite,Tephriphonolite,Foidite;AsiClassification=Peraluminous,Metaluminous,"
+    + "Peralkaline;MetamorphicFacies=Zeolite,Greenschist,Amphibolite,Granulite,Blueschist,Eclogite,ContactHornfels;"
+    + "GlacierType=Alpine,IceSheet,IceCap,Piedmont,TideWater;GeologicUnit:name:s,rock_type:s,age_ma:f;"
+    + "StrikeDip:strike_deg:f,dip_deg:f;GeologicGrid:nx:u,ny:u,cell_size_m:f,cells:#;GeologicLayer:name:s,"
+    + "thickness_m:f,rock_type:s,depth_top_m:f;StratigraphicColumn:layers:[GeologicLayer;"
+    + "TransportRegime=Deposition,Transport,Erosion;HydrothermalConditions:temperature_k:f,pressure_pa:f,"
+    + "distance_m:f,flow_rate:f;AlterationZone=Potassic,Phyllic,Argillic,Propylitic,Unaltered;"
+    + "GeologicGridVisualization:cells:[w,ages:[f,dimensions:2u,cell_size:f,rock_types:[s;"
+    + "CrystalVisualization:lattice_vectors:9f,atom_positions:[3f,atom_types:[y,system:CrystalSystem;"
+    + "StratColumnVisualization:layers:[StratLayerViz,total_height:f;StratLayerViz:name:s,rock_type:s,thickness:f,"
+    + "age_base_ma:f,age_top_ma:f;StrikeDipMarker:position:2f,strike_deg:f,dip_deg:f,dip_direction_deg:f;"
+    + "MohsHardness;Mineral:name:s,formula:s,hardness:f,density:f,crystal_system:CrystalSystem,luster:Luster,"
+    + "color:s;Luster=Metallic,Vitreous,Pearly,Silky,Resinous,Adamantine,Waxy,Earthy,Dull;DepositType=Vein,Placer,"
+    + "Massive,Disseminated,Skarn,Porphyry;ResourceCategory=Inferred,Indicated,Measured;OreDeposit:mineral:s,"
+    + "deposit_type:DepositType,grade:f,depth_m:f,tonnage:f;TonnageGradePoint:cutoff_grade:f,"
+    + "tonnage_above_cutoff:f,average_grade_above_cutoff:f;RockType=Igneous,Sedimentary,Metamorphic;"
+    + "GeologicalProcess=Weathering,Metamorphism,Melting;Rock:name:s,rock_type:RockType,density:f,porosity:f,"
+    + "primary_minerals:[s;FailureMode=Brittle,Ductile,Stable;SedimentSource:name:s,production_rate:f,"
+    + "grain_fractions:5f;SedimentSink:name:s,capacity:f,accumulated:f;BudgetResult:total_production:f,"
+    + "total_deposition:f,total_export:f,net_change:f;SoilTexture=Sand,LoamySand,SandyLoam,Loam,SiltLoam,Silt,"
+    + "SandyClayLoam,ClayLoam,SiltyClayLoam,SandyClay,SiltyClay,Clay;SoilComposition:sand:f,silt:f,clay:f;"
+    + "SoilOrder=Alfisol,Andisol,Aridisol,Entisol,Gelisol,Histosol,Inceptisol,Mollisol,Oxisol,Spodosol,Ultisol,"
+    + "Vertisol;SoilFertility=VeryLow,Low,Moderate,High;HorizonType=O,A,E,B,C,R;"
+    + "SoilHorizon:horizon_type:HorizonType,depth_top_cm:f,depth_bottom_cm:f,organic_matter:f,ph:f,"
+    + "texture:SoilTexture,color:s;SoilProfile:horizons:[SoilHorizon,location:s;SoilPhClass=UltraAcid,"
+    + "ExtremelyAcid,VeryStronglyAcid,StronglyAcid,ModeratelyAcid,SlightlyAcid,Neutral,SlightlyAlkaline,"
+    + "ModeratelyAlkaline,StronglyAlkaline,VeryStronglyAlkaline;SystemsTract=LowstandST,TransgressiveST,"
+    + "HighstandST,FallingStageST;DepositionalEnvironment=Fluvial,Deltaic,Shoreface,Shelf,DeepMarine,Lacustrine,"
+    + "Eolian,Glacial;SeaLevelCycle:amplitude_m:f,period_years:f;ParasequenceBoundary:depth_m:f,age_ma:f,"
+    + "flooding_surface:b;BoundaryType=Divergent,Convergent,Transform;EulerPole:latitude_deg:f,longitude_deg:f,"
+    + "omega_deg_per_myr:f;RidgeType=UltraSlow,Slow,Intermediate,Fast,UltraFast;SubductionZone:dip_deg:f,"
+    + "convergence_rate_mm_yr:f,plate_age_ma:f;GrainSize=Clay,Silt,VeryFineSand,FineSand,MediumSand,CoarseSand,"
+    + "VeryCoarseSand,Granule,Pebble,Cobble,Boulder;Sorting=VeryWellSorted,WellSorted,ModeratelyWellSorted,"
+    + "ModeratelySorted,PoorlySorted,VeryPoorlySorted,ExtremelyPoorlySorted;Roundness=VeryAngular,Angular,"
+    + "SubAngular,SubRounded,Rounded,WellRounded;IgneousTexture=Phaneritic,Aphanitic,Porphyritic,Glassy,Vesicular,"
+    + "Granoblastic,Pegmatitic;MetamorphicFabric=Massive,Foliated,Lineated,Banded;TimeInterval:name:s,start_ma:f,"
+    + "end_ma:f;Eon=Hadean,Archean,Proterozoic,Phanerozoic;Era=Paleozoic,Mesozoic,Cenozoic;Period=Cambrian,"
+    + "Ordovician,Silurian,Devonian,Carboniferous,Permian,Triassic,Jurassic,Cretaceous,Paleogene,Neogene,"
+    + "Quaternary;Epoch=Paleocene,Eocene,Oligocene,Miocene,Pliocene,Pleistocene,Holocene;"
+    + "StratigraphicPosition:age_ma:f,eon:?Eon,era:?Era,period:?Period,epoch:?Epoch;Vei=V0,V1,V2,V3,V4,V5,V6,V7,V8;"
+    + "MagmaComposition:sio2:f,al2o3:f,feo:f,mgo:f,cao:f,na2o:f,k2o:f;MagmaType=Ultramafic,Mafic,Intermediate,"
+    + "Felsic;WeatheringReaction:parent:s,parent_formula:s,solid_products:l,dissolved_ions:l,"
+    + "weathering_type:WeatheringType,activation_energy_j:f;WeatheringType=Hydrolysis,Carbonation,Oxidation,"
+    + "Dissolution;Material:name:s,youngs_modulus:f,poisson_ratio:f,yield_strength:f,ultimate_tensile_strength:f,"
+    + "density:f,thermal_expansion:f;StressTensor:components:6f;AtmosphericState:temperature_k:f,pressure_pa:f,"
+    + "humidity_percent:f,altitude_m:f;FluidMaterial:density:f,viscosity:f,surface_tension:f,speed_of_sound:f;"
+    + "FlowRegime=Laminar,Transitional,Turbulent;MineralShare:density:f,fraction:f;OreBlock:tonnage:f,grade:f;"
+    + "VelocityPoint:depth_km:f,vp:f,vs:f;";
+
+# The number of the row whose name is the `n` bytes at `p`, or −1.
+#must_use
+fn _khanij_json_type(p, n): i64 {
+    var t = 0;
+    var i = 0;
+    while (load8(_khanij_json_rows + i) != 0) {
+        var c = load8(_khanij_json_rows + i + n);
+        if (memeq(_khanij_json_rows + i, p, n) == 1 && (c == 61 || c == 58 || c == 59)) { return t; }
+        while (load8(_khanij_json_rows + i) != 59) { i = i + 1; }
+        i = i + 1;
+        t = t + 1;
+    }
+    return 0 - 1;
+}
+
+# Where row `type` begins past its name: its `=`, `:` or `;`.
+#must_use
+fn _khanij_json_row(type): i64 {
+    var p = _khanij_json_rows;
+    var t = type;
+    while (t > 0) {
+        while (load8(p) != 59) { p = p + 1; }
+        p = p + 1;
+        t = t - 1;
+    }
+    while (load8(p) != 59 && load8(p) != 58 && load8(p) != 61) { p = p + 1; }
+    return p;
+}
+
+# The next word of a row at `p`: its length up to a `,`, `:` or `;`.
+#must_use
+fn _khanij_json_word(p): i64 {
+    var n = 0;
+    while (load8(p + n) != 44 && load8(p + n) != 58 && load8(p + n) != 59) { n = n + 1; }
+    return n;
+}
+
+# How many slots a field of the kind at `p` takes in its struct.
+#must_use
+fn _khanij_json_width(p): i64 {
+    var c = load8(p);
+    if (c >= 48 && c <= 57) { return c - 48; }
+    if (c == 37) { return 119; }
+    return 1;
+}
+
+# ── writing ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+fn _khanij_json_put(sb, p, n): i64 {
+    var i = 0;
+    while (i < n) { str_builder_putc(sb, load8(p + i)); i = i + 1; }
+    return 0;
+}
+
+fn _khanij_json_put_f64(sb, bits): i64 {
+    var text[64];
+    return _khanij_json_put(sb, &text, bayan_f64_to_json_serde(bits, &text));
+}
+
+# Writes a value of row `type`. KHANIJ_ERR_DOMAIN for an enum's value that is none of its own.
+fn _khanij_json_write(sb, type, value): i64 {
+    if (type == KHANIJ_JSON_MOHS_HARDNESS) { return _khanij_json_put_f64(sb, value); }
+    var p = _khanij_json_row(type);
+    if (load8(p) == 61) {
+        p = p + 1;
+        var k = 0;
+        while (load8(p) != 59) {
+            var n = _khanij_json_word(p);
+            if (k == value) {
+                str_builder_putc(sb, 34);
+                _khanij_json_put(sb, p, n);
+                str_builder_putc(sb, 34);
+                return KHANIJ_OK;
+            }
+            p = p + n;
+            if (load8(p) == 44) { p = p + 1; }
+            k = k + 1;
+        }
+        return KHANIJ_ERR_DOMAIN;
+    }
+    if (value == 0) { return KHANIJ_ERR_DOMAIN; }
+    var slot = value;
+    var sep = 123;
+    while (load8(p) != 59) {
+        p = p + 1;
+        var m = _khanij_json_word(p);
+        str_builder_putc(sb, sep);
+        str_builder_putc(sb, 34);
+        _khanij_json_put(sb, p, m);
+        str_builder_add_cstr(sb, "\":");
+        p = p + m + 1;
+        var e = _khanij_json_write_kind(sb, p, slot, value);
+        if (e != KHANIJ_OK) { return e; }
+        slot = slot + 8 * _khanij_json_width(p);
+        p = p + _khanij_json_word(p);
+        sep = 44;
+    }
+    str_builder_putc(sb, 125);
+    return KHANIJ_OK;
+}
+
+# Writes the field of the kind at `p` from the slot at `slot` of the struct at `whole`.
+fn _khanij_json_write_kind(sb, p, slot, whole): i64 {
+    var c = load8(p);
+    var n = _khanij_json_word(p);
+    var v = load64(slot);
+    var i = 0;
+    if (n == 1) {
+        if (c == 102) { return _khanij_json_put_f64(sb, v); }
+        if (c == 115) { str_builder_add_json_cstr(sb, v); return KHANIJ_OK; }
+        if (c == 98) {
+            if (v == 0) { str_builder_add_cstr(sb, "false"); } else { str_builder_add_cstr(sb, "true"); }
+            return KHANIJ_OK;
+        }
+        if (c == 108) {
+            str_builder_putc(sb, 91);
+            while (1 == 1) {
+                var q, len = _khanij_list_item(v, i);
+                if (len == 0) { break; }
+                if (i > 0) { str_builder_putc(sb, 44); }
+                str_builder_putc(sb, 34);
+                _khanij_json_put(sb, q, len);
+                str_builder_putc(sb, 34);
+                i = i + 1;
+            }
+            str_builder_putc(sb, 93);
+            return KHANIJ_OK;
+        }
+        if (c == 35) {                          # a grid's cells: nx·ny units or nulls
+            var g: *KhanijGeologicGrid = _khanij_ptr(whole);
+            str_builder_putc(sb, 91);
+            while (i < g.nx * g.ny) {
+                if (i > 0) { str_builder_putc(sb, 44); }
+                if (g.cells[i] == 0) { str_builder_add_cstr(sb, "null"); }
+                else { _khanij_json_write(sb, KHANIJ_JSON_GEOLOGIC_UNIT, g.cells[i]); }
+                i = i + 1;
+            }
+            str_builder_putc(sb, 93);
+            return KHANIJ_OK;
+        }
+        if (c == 37) {                          # a formula's counts, by symbol as Rust's BTreeMap orders them
+            var last = 0;
+            str_builder_putc(sb, 123);
+            while (1 == 1) {
+                var z = _khanij_json_next_symbol(last);
+                if (z == 0) { break; }
+                last = z;
+                var count = load64(slot + 8 * z);
+                if (count > 0) {
+                    var s, k = _khanij_list_item(_khanij_symbols, z - 1);
+                    if (i > 0) { str_builder_putc(sb, 44); }
+                    str_builder_putc(sb, 34);
+                    _khanij_json_put(sb, s, k);
+                    str_builder_add_cstr(sb, "\":");
+                    str_builder_add_int(sb, count);
+                    i = i + 1;
+                }
+            }
+            str_builder_putc(sb, 125);
+            return KHANIJ_OK;
+        }
+        if (c == 117 || c == 119 || c == 121 || c == 105) { str_builder_add_int(sb, v); return KHANIJ_OK; }
+    }
+    if (c == 63) {
+        if (v == KHANIJ_NONE) { str_builder_add_cstr(sb, "null"); return KHANIJ_OK; }
+        return _khanij_json_write(sb, _khanij_json_type(p + 1, n - 1), v);
+    }
+    if (c == 91) {
+        var step = 1;
+        if (load8(p + 1) == 51) { step = 3; }
+        str_builder_putc(sb, 91);
+        while (i < vec_len(v)) {
+            if (i > 0) { str_builder_putc(sb, 44); }
+            var item: i64[3];
+            item[0] = vec_get(v, i);
+            if (step == 3) { item[1] = vec_get(v, i + 1); item[2] = vec_get(v, i + 2); }
+            var e = _khanij_json_write_kind(sb, p + 1, &item, 0);
+            if (e != KHANIJ_OK) { return e; }
+            i = i + step;
+        }
+        str_builder_putc(sb, 93);
+        return KHANIJ_OK;
+    }
+    if (c >= 48 && c <= 57) {
+        var many = c - 48;
+        str_builder_putc(sb, 91);
+        while (i < many) {
+            if (i > 0) { str_builder_putc(sb, 44); }
+            if (many == 9 && i % 3 == 0) { str_builder_putc(sb, 91); }
+            _khanij_json_write_kind(sb, p + 1, slot + 8 * i, 0);
+            if (many == 9 && i % 3 == 2) { str_builder_putc(sb, 93); }
+            i = i + 1;
+        }
+        str_builder_putc(sb, 93);
+        return KHANIJ_OK;
+    }
+    return _khanij_json_write(sb, _khanij_json_type(p, n), v);
+}
+
+# The element whose symbol comes next after element z's in the order of their bytes (the first for 0), or 0.
+#must_use
+fn _khanij_json_next_symbol(z): i64 {
+    var after = 0;
+    if (z > 0) { after = _khanij_json_symbol_key(z); }
+    var best = 0;
+    var low = 0x10000;
+    var k = 1;
+    while (k <= KHANIJ_ELEMENTS) {
+        var key = _khanij_json_symbol_key(k);
+        if (key > after && key < low) { low = key; best = k; }
+        k = k + 1;
+    }
+    return best;
+}
+
+#must_use
+fn _khanij_json_symbol_key(z): i64 {
+    var s, n = _khanij_list_item(_khanij_symbols, z - 1);
+    var key = load8(s) << 8;
+    if (n == 2) { key = key + load8(s + 1); }
+    return key;
+}
+
+# The JSON of a value as a C string: (code, text). KHANIJ_ERR_DOMAIN for a type or an enum's value that does not exist,
+# or a struct at 0.
+#must_use
+fn khanij_to_json(type, value): (i64, cstring) {
+    if (type < 0 || type >= KHANIJ_JSON_TYPES) { return (KHANIJ_ERR_DOMAIN, 0); }
+    var sb = str_builder_new();
+    if (sb == 0) { return (KHANIJ_ERR_OUT_OF_MEMORY, 0); }
+    var e = _khanij_json_write(sb, type, value);
+    if (e != KHANIJ_OK) { return (e, 0); }
+    var s = str_builder_build(sb);
+    var text = _khanij_text_copy(str_data(s), str_len(s));
+    if (text == 0) { return (KHANIJ_ERR_OUT_OF_MEMORY, 0); }
+    return (KHANIJ_OK, text);
+}
+
+# ── reading ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# The node `v` as a value of row `type`: (code, value).
+fn _khanij_json_read(type, v): (i64, i64) {
+    if (type == KHANIJ_JSON_MOHS_HARDNESS) {
+        var x: f64[1];
+        var ex = _khanij_json_read_kind("f;", v, &x);
+        if (ex == KHANIJ_OK) { ex = khanij_mohs_check(x[0]); }
+        if (ex != KHANIJ_OK) { return (ex, 0); }
+        return (KHANIJ_OK, load64(&x));
+    }
+    var p = _khanij_json_row(type);
+    if (load8(p) == 61) {
+        if (bayan_json_v_is_str(v) == 0) { return (KHANIJ_ERR_DESERIALIZE, 0); }
+        var s = bayan_json_v_str(v);
+        var k = 0;
+        p = p + 1;
+        while (load8(p) != 59) {
+            var n = _khanij_json_word(p);
+            if (n == str_len(s)) { if (memeq(p, str_data(s), n) == 1) { return (KHANIJ_OK, k); } }
+            p = p + n;
+            if (load8(p) == 44) { p = p + 1; }
+            k = k + 1;
+        }
+        return (KHANIJ_ERR_DESERIALIZE, 0);
+    }
+    if (bayan_json_v_is_obj(v) == 0) { return (KHANIJ_ERR_DESERIALIZE, 0); }
+    var slots = 0;
+    var q = p;
+    while (load8(q) != 59) {
+        q = q + 1;
+        q = q + _khanij_json_word(q) + 1;
+        slots = slots + _khanij_json_width(q);
+        q = q + _khanij_json_word(q);
+    }
+    var out = _khanij_slots(slots + 2);         # two more, for a column's total
+    if (out == 0) { return (KHANIJ_ERR_OUT_OF_MEMORY, 0); }
+    var at = 0;
+    while (load8(p) != 59) {
+        p = p + 1;
+        var m = _khanij_json_word(p);
+        var name = _khanij_text_copy(p, m);
+        if (name == 0) { return (KHANIJ_ERR_OUT_OF_MEMORY, 0); }
+        p = p + m + 1;
+        var times = bayan_json_v_obj_count_by_cstr(v, name);
+        if (times > 1 || (times == 0 && load8(p) != 63)) { return (KHANIJ_ERR_DESERIALIZE, 0); }
+        var e = KHANIJ_OK;
+        if (times == 0) {
+            store64(out + 8 * at, KHANIJ_NONE);
+        } else {
+            e = _khanij_json_read_kind(p, bayan_json_v_obj_get_by_cstr(v, name), out + 8 * at);
+        }
+        if (e != KHANIJ_OK) { return (e, 0); }
+        at = at + _khanij_json_width(p);
+        p = p + _khanij_json_word(p);
+    }
+    var checked = _khanij_json_check(type, out);
+    if (checked != KHANIJ_OK) { return (checked, 0); }
+    return (KHANIJ_OK, out);
+}
+
+# Reads the node `v` as the kind at `p` into the slot at `slot`.
+fn _khanij_json_read_kind(p, v, slot): i64 {
+    var c = load8(p);
+    var n = _khanij_json_word(p);
+    var i = 0;
+    var e = KHANIJ_OK;
+    if (n == 1 && c == 102) {
+        if (bayan_json_v_is_float(v) == 0 && bayan_json_v_is_int(v) == 0 && bayan_json_v_is_uint(v) == 0) {
+            return KHANIJ_ERR_DESERIALIZE;
+        }
+        var x: f64 = bayan_json_v_float(v);
+        if (_khanij_finite(x) == 0) { return KHANIJ_ERR_DESERIALIZE; }
+        store64(slot, load64(&x));
+        return KHANIJ_OK;
+    }
+    if (n == 1 && c == 115) {
+        if (bayan_json_v_is_str(v) == 0) { return KHANIJ_ERR_DESERIALIZE; }
+        var s = bayan_json_v_str(v);
+        while (i < str_len(s)) {
+            if (load8(str_data(s) + i) == 0) { return KHANIJ_ERR_DESERIALIZE; }         # a C string cannot hold it
+            i = i + 1;
+        }
+        var text = _khanij_text_copy(str_data(s), str_len(s));
+        if (text == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+        store64(slot, text);
+        return KHANIJ_OK;
+    }
+    if (n == 1 && c == 98) {
+        if (bayan_json_v_is_bool(v) == 0) { return KHANIJ_ERR_DESERIALIZE; }
+        store64(slot, bayan_json_v_bool(v));
+        return KHANIJ_OK;
+    }
+    if (n == 1 && (c == 117 || c == 119 || c == 121 || c == 105)) {
+        if (bayan_json_v_is_int(v) == 0) { return KHANIJ_ERR_DESERIALIZE; }
+        var k = bayan_json_v_int(v);
+        var least = 0;
+        var most = 0x7FFFFFFFFFFFFFFF;
+        if (c == 119) { most = 65535; }
+        if (c == 121) { most = 255; }
+        if (c == 105) { least = -2147483648; most = 2147483647; }
+        if (k < least || k > most) { return KHANIJ_ERR_DESERIALIZE; }
+        store64(slot, k);
+        return KHANIJ_OK;
+    }
+    if (n == 1 && c == 108) {                   # a list of names, kept as one string
+        if (bayan_json_v_is_arr(v) == 0) { return KHANIJ_ERR_DESERIALIZE; }
+        var sb = str_builder_new();
+        if (sb == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+        while (i < bayan_json_v_arr_len(v)) {
+            var one: i64[1];
+            e = _khanij_json_read_kind("s;", bayan_json_v_arr_get(v, i), &one);
+            if (e != KHANIJ_OK) { return e; }
+            if (load8(one[0]) == 0 || strchr(one[0], 44) >= 0) { return KHANIJ_ERR_DESERIALIZE; }
+            if (i > 0) { str_builder_putc(sb, 44); }
+            str_builder_add_cstr(sb, one[0]);
+            i = i + 1;
+        }
+        var joined = str_builder_build(sb);
+        var list = _khanij_text_copy(str_data(joined), str_len(joined));
+        if (list == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+        store64(slot, list);
+        return KHANIJ_OK;
+    }
+    if (n == 1 && c == 35) {                    # a grid's cells, after nx, ny and cell_size_m
+        if (bayan_json_v_is_arr(v) == 0) { return KHANIJ_ERR_DESERIALIZE; }
+        var count = bayan_json_v_arr_len(v);
+        var nx = load64(slot - 24);
+        var ny = load64(slot - 16);
+        if (nx > 0 && ny > 0x0FFFFFFFFFFFFFFF / nx) { return KHANIJ_ERR_COMPUTATION; }
+        if (nx * ny != count) { return KHANIJ_ERR_COMPUTATION; }
+        var cells: *i64 = _khanij_slots(count + 1);
+        if (cells == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+        while (i < count) {
+            var node = bayan_json_v_arr_get(v, i);
+            if (bayan_json_v_is_null(node) == 0) {
+                var eu, unit = _khanij_json_read(KHANIJ_JSON_GEOLOGIC_UNIT, node);
+                if (eu != KHANIJ_OK) { return eu; }
+                cells[i] = unit;
+            }
+            i = i + 1;
+        }
+        store64(slot, cells);
+        return KHANIJ_OK;
+    }
+    if (n == 1 && c == 37) {                    # a formula's elements
+        if (bayan_json_v_is_obj(v) == 0) { return KHANIJ_ERR_DESERIALIZE; }
+        while (i < bayan_json_v_obj_len(v)) {
+            var key = bayan_json_v_obj_key(v, i);
+            var node2 = bayan_json_v_obj_val(v, i);
+            var z = _khanij_element(str_data(key), str_len(key));
+            if (z == 0 || bayan_json_v_is_int(node2) == 0) { return KHANIJ_ERR_DESERIALIZE; }
+            var atoms = bayan_json_v_int(node2);
+            if (atoms < 0 || atoms > _KHANIJ_MAX_COUNT) { return KHANIJ_ERR_DESERIALIZE; }
+            store64(slot + 8 * z, atoms);
+            i = i + 1;
+        }
+        return KHANIJ_OK;
+    }
+    if (c == 63) {
+        if (bayan_json_v_is_null(v)) { store64(slot, KHANIJ_NONE); return KHANIJ_OK; }
+        var eo, opt = _khanij_json_read(_khanij_json_type(p + 1, n - 1), v);
+        store64(slot, opt);
+        return eo;
+    }
+    if (c == 91) {
+        if (bayan_json_v_is_arr(v) == 0) { return KHANIJ_ERR_DESERIALIZE; }
+        var list2 = vec_new();
+        if (list2 == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+        while (i < bayan_json_v_arr_len(v)) {
+            var item: i64[3];
+            e = _khanij_json_read_kind(p + 1, bayan_json_v_arr_get(v, i), &item);
+            if (e != KHANIJ_OK) { return e; }
+            var bad = vec_push(list2, item[0]) < 0;
+            if (load8(p + 1) == 51) { bad = bad | (vec_push(list2, item[1]) < 0) | (vec_push(list2, item[2]) < 0); }
+            if (bad != 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+            i = i + 1;
+        }
+        store64(slot, list2);
+        return KHANIJ_OK;
+    }
+    if (c >= 48 && c <= 57) {
+        var many = c - 48;
+        if (many == 9) { many = 3; }
+        if (bayan_json_v_is_arr(v) == 0 || bayan_json_v_arr_len(v) != many) { return KHANIJ_ERR_DESERIALIZE; }
+        while (i < many) {
+            if (c == 57) { e = _khanij_json_read_kind("3f;", bayan_json_v_arr_get(v, i), slot + 24 * i); }
+            else { e = _khanij_json_read_kind(p + 1, bayan_json_v_arr_get(v, i), slot + 8 * i); }
+            if (e != KHANIJ_OK) { return e; }
+            i = i + 1;
+        }
+        return KHANIJ_OK;
+    }
+    var et, value = _khanij_json_read(_khanij_json_type(p, n), v);
+    store64(slot, value);
+    return et;
+}
+
+# What a type's constructor checks, for a struct read at `s`: KHANIJ_OK or its code. A column's depths and total are
+# made anew.
+fn _khanij_json_check(type, s): i64 {
+    if (type == KHANIJ_JSON_MINERAL) {
+        var m: *KhanijMineral = _khanij_ptr(s);
+        return khanij_mohs_check(m.hardness);
+    }
+    if (type == KHANIJ_JSON_SOIL_COMPOSITION) {
+        var c: *KhanijSoilComposition = _khanij_ptr(s);
+        return khanij_soil_composition_init(c, c.sand, c.silt, c.clay);
+    }
+    if (type == KHANIJ_JSON_ROCK) {
+        var r: *KhanijRock = _khanij_ptr(s);
+        return khanij_rock_init(r, r.name, r.rock_type, r.density, r.porosity, r.primary_minerals);
+    }
+    if (type == KHANIJ_JSON_ORE_DEPOSIT) {
+        var d: *KhanijOreDeposit = _khanij_ptr(s);
+        return khanij_ore_deposit_init(d, d.mineral, d.deposit_type, d.grade, d.depth_m, d.tonnage);
+    }
+    if (type == KHANIJ_JSON_ATMOSPHERE) {
+        var a: *KhanijAtmosphere = _khanij_ptr(s);
+        return khanij_atmosphere_init(a, a.temperature_k, a.pressure_pa, a.humidity_percent, a.altitude_m);
+    }
+    if (type == KHANIJ_JSON_STRATIGRAPHIC_COLUMN) {
+        var y: *KhanijStratigraphicColumn = _khanij_ptr(s);
+        var read = y.layers;
+        y.layers = vec_new();
+        if (y.layers == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+        var i = 0;
+        while (i < vec_len(read)) {
+            var l: *KhanijGeologicLayer = _khanij_ptr(vec_get(read, i));
+            var e = khanij_column_add_layer(y, l.name, l.thickness_m, l.rock_type);
+            if (e != KHANIJ_OK) { return e; }
+            i = i + 1;
+        }
+    }
+    return KHANIJ_OK;
+}
+
+# The value that the `n` bytes at `text`, one JSON document, hold: (code, value). KHANIJ_ERR_DESERIALIZE for a document
+# that is not JSON or not the type's, or the code of the check its fields fail.
+#must_use
+fn khanij_from_json(type, text, n): (i64, i64) {
+    if (type < 0 || type >= KHANIJ_JSON_TYPES) { return (KHANIJ_ERR_DOMAIN, 0); }
+    if (text == 0 || n < 0) { return (KHANIJ_ERR_DESERIALIZE, 0); }
+    var ps[_JP_STATE_SIZE];
+    var root = bayan_json_v_parse_opts(&ps, text, n, JSON_OPT_KEEP_DUPLICATES | JSON_OPT_KEEP_OUT_OF_RANGE, 0);
+    if (root == 0) { return (KHANIJ_ERR_DESERIALIZE, 0); }
+    var e, v = _khanij_json_read(type, root);
+    return (e, v);
+}

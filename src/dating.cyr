@@ -1,0 +1,228 @@
+# dating.cyr — ages from radioactive decay: U–Pb, K–Ar, Rb–Sr, Sm–Nd, Lu–Hf and ¹⁴C.
+
+# ⁴⁰K, yr⁻¹ (Steiger & Jäger 1977): the total constant, and the branch to ⁴⁰Ar (λₑ + λₑ′).
+const KHANIJ_K40_LAMBDA_TOTAL = 0.0000000005543;
+const KHANIJ_K40_LAMBDA_EC_AR = 0.0000000000581;
+# ¹⁴C: the Libby mean life, 5568 yr / ln 2 rounded by convention (Stuiver & Polach 1977), and the physical half-life.
+const KHANIJ_C14_LIBBY_MEAN_LIFE = 8033.0;
+const KHANIJ_C14_HALF_LIFE = 5730.0;
+const _KHANIJ_C14_LAMBDA = 0.0001209680943385594;       # ln 2 / 5730
+
+enum KhanijIsotopeSystem {
+    KHANIJ_U238_PB206 = 0;      # t½ = 4.468 Ga
+    KHANIJ_U235_PB207 = 1;      # t½ = 0.7038 Ga
+    KHANIJ_K40_AR40 = 2;        # t½ = 1.2505 Ga; 10.48 % of decays give ⁴⁰Ar
+    KHANIJ_RB87_SR87 = 3;       # t½ = 49.61 Ga (Villa et al. 2015, IUPAC–IUGS)
+    KHANIJ_C14 = 4;             # t½ = 5730 yr
+    KHANIJ_SM147_ND143 = 5;     # t½ = 106.0 Ga
+    KHANIJ_LU176_HF176 = 6;     # t½ = 37.1 Ga
+}
+
+# The fraction of the parent left after `time_years`: e^(−λt).
+#must_use
+fn khanij_parent_remaining(decay_constant: f64, time_years: f64): f64 {
+    return _khanij_exp_prod(-decay_constant, time_years);
+}
+
+# The age ln(1 + D*/P)/λ in years. KHANIJ_ERR_DOMAIN for a λ that is not positive and finite, or a ratio that is
+# negative or not finite. For a branched decay use khanij_isotope_age.
+#must_use
+fn khanij_age_from_ratio(decay_constant: f64, daughter_parent_ratio: f64): (i64, f64) {
+    if (_khanij_positive(decay_constant) == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    if (!(daughter_parent_ratio >= 0.0) || _khanij_finite(daughter_parent_ratio) == 0) {
+        return (KHANIJ_ERR_DOMAIN, F64_NAN);
+    }
+    var t: f64 = ganita_f64_log1p_cr(daughter_parent_ratio) / decay_constant;
+    return (KHANIJ_OK, t);
+}
+
+# t½ = ln 2 / λ.
+#must_use
+#pure
+fn khanij_half_life(decay_constant: f64): f64 { return KHANIJ_LN2 / decay_constant; }
+
+# λ = ln 2 / t½.
+#must_use
+#pure
+fn khanij_decay_constant(half_life_years: f64): f64 { return KHANIJ_LN2 / half_life_years; }
+
+# λ of a system, yr⁻¹; a NaN for a value that is no system.
+#must_use
+#pure
+fn khanij_isotope_decay_constant(system): f64 {
+    match system {
+        KHANIJ_U238_PB206 => { return 0.000000000155125; }
+        KHANIJ_U235_PB207 => { return 0.00000000098485; }
+        KHANIJ_K40_AR40 => { return KHANIJ_K40_LAMBDA_TOTAL; }
+        KHANIJ_RB87_SR87 => { return 0.000000000013972; }
+        KHANIJ_C14 => { return _KHANIJ_C14_LAMBDA; }
+        KHANIJ_SM147_ND143 => { return 0.00000000000654; }
+        KHANIJ_LU176_HF176 => { return 0.00000000001867; }
+        _ => { return F64_NAN; }
+    }
+}
+
+# t½ of a system, years.
+#must_use
+#pure
+fn khanij_isotope_half_life_years(system): f64 {
+    if (system == KHANIJ_C14) { return KHANIJ_C14_HALF_LIFE; }
+    return khanij_half_life(khanij_isotope_decay_constant(system));
+}
+
+# The ages a system is useful for, years, roughly.
+#must_use
+#pure
+fn khanij_isotope_useful_range(system): (f64, f64) {
+    match system {
+        KHANIJ_C14 => { return (100.0, 50000.0); }
+        KHANIJ_K40_AR40 => { return (100000.0, 4600000000.0); }
+        KHANIJ_U238_PB206 => { return (1000000.0, 4600000000.0); }
+        KHANIJ_U235_PB207 => { return (1000000.0, 4600000000.0); }
+        KHANIJ_RB87_SR87 => { return (10000000.0, 4600000000.0); }
+        KHANIJ_SM147_ND143 => { return (100000000.0, 4600000000.0); }
+        KHANIJ_LU176_HF176 => { return (100000000.0, 4600000000.0); }
+        _ => { return (F64_NAN, F64_NAN); }
+    }
+}
+
+# The fraction of the parent's decays that make the measured daughter, λ_d/λ: 0.581/5.543 for K–Ar, 1 for the others.
+#must_use
+#pure
+fn khanij_isotope_branching_fraction(system): f64 {
+    if (system == KHANIJ_K40_AR40) { return 0.581 / 5.543; }
+    return 1.0;
+}
+
+# The age in years from the radiogenic daughter / remaining parent ratio: ln(1 + (λ/λ_d)·D*/P)/λ.
+#must_use
+fn khanij_isotope_age(system, daughter_parent_ratio: f64): (i64, f64) {
+    if (system == KHANIJ_C14) {
+        if (!(daughter_parent_ratio >= 0.0) || _khanij_finite(daughter_parent_ratio) == 0) {
+            return (KHANIJ_ERR_DOMAIN, F64_NAN);
+        }
+        var y: f64 = KHANIJ_C14_HALF_LIFE * (ganita_f64_log1p_cr(daughter_parent_ratio) / KHANIJ_LN2);
+        return (KHANIJ_OK, y);
+    }
+    var r: f64 = daughter_parent_ratio;
+    if (system == KHANIJ_K40_AR40) { r = r * 5.543 / 0.581; }
+    var e, t = khanij_age_from_ratio(khanij_isotope_decay_constant(system), r);
+    return (e, t);
+}
+
+# 1 when a fraction of modern carbon is in (0, 1].
+#must_use
+#pure
+fn _khanij_c14_fraction(f: f64): i64 {
+    if (f > 0.0 && f <= 1.0) { return 1; }
+    return 0;
+}
+
+# The ¹⁴C decay age, years: −5730·log₂ F, from the physical half-life. It is neither a conventional radiocarbon age nor
+# a calibrated calendar age. KHANIJ_ERR_DOMAIN when F is not in (0, 1].
+#must_use
+fn khanij_c14_age(fraction_modern: f64): (i64, f64) {
+    if (_khanij_c14_fraction(fraction_modern) == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    var t: f64 = KHANIJ_C14_HALF_LIFE * (0.0 - ganita_f64_log2_cr(fraction_modern));
+    return (KHANIJ_OK, t);
+}
+
+# The conventional radiocarbon age, years BP: −8033·ln F (Stuiver & Polach 1977). It must be calibrated to be a date.
+#must_use
+fn khanij_c14_conventional_age(fraction_modern: f64): (i64, f64) {
+    if (_khanij_c14_fraction(fraction_modern) == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    var t: f64 = KHANIJ_C14_LIBBY_MEAN_LIFE * (0.0 - ganita_f64_ln_cr(fraction_modern));
+    return (KHANIJ_OK, t);
+}
+
+# The fraction of modern ¹⁴C left at an age: 2^(−t/5730).
+#must_use
+fn khanij_c14_fraction_remaining(age_years: f64): f64 {
+    var h, l = _khanij_dd_div(-age_years, 0.0, KHANIJ_C14_HALF_LIFE, 0.0);
+    var r: f64 = ganita_f64_pow_cr(2.0, h);
+    if (_khanij_positive(r) == 0) { return r; }
+    return f64_fma(r, l * KHANIJ_LN2, r);
+}
+
+# A point of an isochron: parent/stable and daughter/stable ratios (for Rb–Sr, ⁸⁷Rb/⁸⁶Sr and ⁸⁷Sr/⁸⁶Sr).
+struct KhanijIsochronPoint { x: f64; y: f64; }
+
+# The isochron through `n` points, stored one after the other at `points`: (code, age in years, initial ratio).
+# An ordinary least-squares line; its slope is (λ_d/λ)(e^(λt) − 1). It takes no uncertainties, as an error-weighted
+# (York) regression would. KHANIJ_ERR_DOMAIN with fewer than two points, a coordinate that is not finite, x values that
+# are all the same, or a negative slope.
+#must_use
+fn khanij_isochron_age(system, points: *KhanijIsochronPoint, n): (i64, f64, f64) {
+    if (n < 2 || system < 0 || system > KHANIJ_LU176_HF176) { return (KHANIJ_ERR_DOMAIN, F64_NAN, F64_NAN); }
+    var v: *f64 = points;
+    var xh: f64 = 0.0;
+    var xl: f64 = 0.0;
+    var yh: f64 = 0.0;
+    var yl: f64 = 0.0;
+    var i = 0;
+    var spread = 0;
+    while (i < n) {
+        var px: f64 = v[2 * i];
+        var py: f64 = v[2 * i + 1];
+        if (_khanij_finite(px) == 0 || _khanij_finite(py) == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN, F64_NAN); }
+        if (px != v[0]) { spread = 1; }
+        var ah, al = _khanij_dd_add(xh, xl, px, 0.0);
+        xh = ah; xl = al;
+        var bh, bl = _khanij_dd_add(yh, yl, py, 0.0);
+        yh = bh; yl = bl;
+        i = i + 1;
+    }
+    if (spread == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN, F64_NAN); }
+    var nf: f64 = f64_from(n);
+    var mxh, mxl = _khanij_dd_div(xh, xl, nf, 0.0);
+    var myh, myl = _khanij_dd_div(yh, yl, nf, 0.0);
+    var sxxh: f64 = 0.0;
+    var sxxl: f64 = 0.0;
+    var sxyh: f64 = 0.0;
+    var sxyl: f64 = 0.0;
+    i = 0;
+    while (i < n) {
+        var dxh, dxl = _khanij_dd_sub(v[2 * i], 0.0, mxh, mxl);
+        var dyh, dyl = _khanij_dd_sub(v[2 * i + 1], 0.0, myh, myl);
+        var ph, pl = _khanij_dd_mul(dxh, dxl, dxh, dxl);
+        var qh, ql = _khanij_dd_add(sxxh, sxxl, ph, pl);
+        sxxh = qh; sxxl = ql;
+        var rh, rl = _khanij_dd_mul(dxh, dxl, dyh, dyl);
+        var sh, sl = _khanij_dd_add(sxyh, sxyl, rh, rl);
+        sxyh = sh; sxyl = sl;
+        i = i + 1;
+    }
+    var kh, kl = _khanij_dd_div(sxyh, sxyl, sxxh, sxxl);
+    if (!(kh >= 0.0) || _khanij_finite(kh) == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN, F64_NAN); }
+    var gh, gl = _khanij_dd_mul(kh, kl, mxh, mxl);
+    var ih, il = _khanij_dd_sub(myh, myl, gh, gl);
+    var e, t = khanij_isotope_age(system, kh);
+    return (e, t, ih);
+}
+
+# The closure temperature of a mineral in a system, °C, roughly: below it the daughter no longer diffuses out.
+# KHANIJ_ERR_NOT_FOUND for a pair the table does not have. ASCII case is ignored.
+#must_use
+fn khanij_closure_temperature(system, mineral: cstring): (i64, f64) {
+    var t: f64 = F64_NAN;
+    var kspar = _khanij_is_one_of(mineral, "feldspar,k-feldspar,orthoclase,microcline,sanidine");
+    if (system == KHANIJ_K40_AR40) {
+        if (_khanij_ieq(mineral, "hornblende") == 1) { t = 530.0; }
+        elif (_khanij_ieq(mineral, "muscovite") == 1) { t = 350.0; }
+        elif (_khanij_ieq(mineral, "biotite") == 1) { t = 310.0; }
+        elif (kspar == 1) { t = 150.0; }
+    } elif (system == KHANIJ_U238_PB206 || system == KHANIJ_U235_PB207) {
+        if (_khanij_ieq(mineral, "zircon") == 1) { t = 900.0; }
+        elif (_khanij_ieq(mineral, "monazite") == 1) { t = 700.0; }
+        elif (_khanij_is_one_of(mineral, "titanite,sphene") == 1) { t = 600.0; }
+        elif (_khanij_ieq(mineral, "apatite") == 1) { t = 450.0; }
+    } elif (system == KHANIJ_RB87_SR87) {
+        if (_khanij_ieq(mineral, "muscovite") == 1) { t = 500.0; }
+        elif (_khanij_ieq(mineral, "biotite") == 1) { t = 310.0; }
+        elif (kspar == 1) { t = 200.0; }
+    } elif (system == KHANIJ_SM147_ND143 || system == KHANIJ_LU176_HF176) {
+        if (_khanij_ieq(mineral, "garnet") == 1) { t = 700.0; }
+    }
+    if (_khanij_nan(t) == 1) { return (KHANIJ_ERR_NOT_FOUND, t); }
+    return (KHANIJ_OK, t);
+}

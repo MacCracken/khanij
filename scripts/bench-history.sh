@@ -1,22 +1,12 @@
-#!/bin/bash
-# Run the criterion suite (all features, so the feature-gated benches run
-# too) and append the results to bench-history.csv.
+#!/usr/bin/env bash
+# Runs the benches and appends their least times to bench-history.csv (kept out of git: the figures are this computer's).
 #
-# Usage: ./scripts/bench-history.sh [label] [criterion args...]
-#   e.g. ./scripts/bench-history.sh "post-review" --noplot
+#   ./scripts/bench-history.sh "before the change"
 #
-# Each run is preceded by a `# <date> <git rev> <label>` header line so runs
-# can be told apart and compared (e.g. baseline vs post-review).
+# Each run starts with a line `# <date> <revision> <label>`; then `<bench>,<least>,<mean>`, as cyrius prints them.
 set -euo pipefail
-
-LABEL="${1:-}"
-shift || true
-REV="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
-if ! git diff --quiet HEAD 2>/dev/null; then
-    REV="${REV}-dirty"
-fi
-
-echo "# $(date -u +%Y-%m-%dT%H:%M:%SZ) ${REV} ${LABEL}" >> bench-history.csv
-cargo bench --all-features --bench benchmarks -- --output-format bencher "$@" 2>/dev/null \
-    | grep --line-buffered -E '^test .* bench:' \
-    | tee -a bench-history.csv
+cd "$(dirname "$0")/.."
+rev="$(git rev-parse --short HEAD 2> /dev/null || echo unknown)"
+git diff --quiet HEAD 2> /dev/null || rev="$rev-dirty"
+echo "# $(date -u +%Y-%m-%dT%H:%M:%SZ) $rev ${1:-}" >> bench-history.csv
+cyrius bench 2>&1 | sed -nE 's/^ *([^ :]+): ([^ ]+) avg \(min=([^ ]+) .*/\1,\3,\2/p' | tee -a bench-history.csv

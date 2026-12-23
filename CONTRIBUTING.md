@@ -1,61 +1,36 @@
 # Contributing to Khanij
 
-Thank you for your interest in contributing to Khanij! This document outlines how
-to get involved.
+Thank you for your interest. khanij is written in Cyrius; `cyrius.cyml` pins the version.
 
-## Getting Started
+## Set up
 
-1. Fork the repository and clone your fork
-2. Install Rust 1.100+ (see `rust-toolchain.toml`)
-3. Run `make check` to verify your environment
+1. Fork and clone the repository, and install the pinned [Cyrius](https://github.com/MacCracken/cyrius).
+2. `cyrius deps --features chemistry,fluids`
+3. `cyrius test`
 
-## Development Workflow
+The full check, `bash scripts/gates.sh`, also needs Python 3, MPFR, qemu-aarch64 and wine. Its parts can run alone: `files`, `truth`,
+`suites`, `foreign`, `last`.
 
-```bash
-make fmt       # Format code
-make clippy    # Lint
-make test      # Run all tests (unit + integration + doc-tests)
-make bench     # Run benchmarks
-make doc       # Build documentation
-make coverage  # Generate coverage report
-```
+## Rules
 
-## Pull Requests
+- **Accuracy.** Every numerical function has a case in `scripts/oracle/cases.py`, its formula written from the source and not from the code. It
+  passes the one limit, or it is repaired. The limit does not change ([ADR 002](docs/adr/002-truth-and-bits.md)).
+- **Sources.** A constant, a table or a formula names where it is from. No value is taken from another program's output.
+- **Refusals.** A question without an answer gets a `KHANIJ_ERR_*` with a NaN, a NaN, or `KHANIJ_NONE`. Library code never stops the program.
+- **Same bits.** Only ganita's `_cr` functions, `f64_fma`, `f64_sqrt` and plain arithmetic.
+- **Units** in names: `depth_m`, `temperature_k`, `pressure_pa`.
+- `#must_use` on what only computes, a comment on every function, lines of at most 120 characters, `cyrius fmt`.
+- A type has a row in `src/json.cyr` and a document in `tests/json_documents.cyr`.
+- A result that changes gets a line in `CHANGELOG.md`; one that differs from Rust 1.1.1, a row in
+  [ADR 003](docs/adr/003-divergences.md).
 
-- Keep PRs focused — one feature or fix per PR
-- Add doc-tests for any new public API items
-- Add unit tests for new logic
-- Run `make check` before submitting (runs fmt, clippy, test, doc)
-- Update `CHANGELOG.md` under an `[Unreleased]` heading
+[Getting started](docs/guides/getting-started.md#work-on-it) has the commands for a new function.
 
-## Code Style
+## Issues
 
-- Follow existing patterns in the codebase
-- Use `f64` for all numeric computations
-- Suffix parameter names with units (e.g., `depth_m`, `temperature_k`, `pressure_pa`)
-- Return `Option<T>` for functions that can fail — avoid panics
-- Add `#[must_use]` to pure functions
-- Keep doc-tests minimal (3-5 lines) with `assert!` verification
-
-## Adding a New Module
-
-1. Create `src/module_name.rs`
-2. Add `pub mod module_name;` to `src/lib.rs`
-3. Add re-exports for all public items in `src/lib.rs`
-4. Add doc-tests to every public function, struct, and enum
-5. Add unit tests in a `#[cfg(test)] mod tests` block
-6. Add integration tests in `tests/integration.rs`
-7. Add benchmarks in `benches/benchmarks.rs`
-
-## Reporting Issues
-
-Open an issue on [GitHub](https://github.com/MacCracken/khanij/issues) with:
-- What you expected to happen
-- What actually happened
-- Steps to reproduce
-- Rust version (`rustc --version`)
+Open one on [GitHub](https://github.com/MacCracken/khanij/issues) with what you called, what you got, what you expected and from which
+source, and `cyrius version`.
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under
-GPL-3.0-only, consistent with the project license.
+By contributing, you agree that your contributions are licensed under GPL-3.0-only, as the project is.

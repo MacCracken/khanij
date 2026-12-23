@@ -1,0 +1,24 @@
+# fluids.cyr — the bridge to pravash, the fluid simulation: khanij's fluids as its materials, and what a surface water
+# run starts from. A bundle of its own, dist/khanij-fluids.cyr, included after pravash's and khanij's (part of Rust's
+# `fluids` feature; the formulas of that feature are in hydrology.cyr and need no pravash).
+
+# A fluid of khanij_fluid_brine and the like as pravash's material. KHANIJ_ERR_DOMAIN for one that pravash refuses.
+fn khanij_fluid_material(f: *KhanijFluid, out: *PvFluidMaterial): i64 {
+    var t, code = PvFluidMaterial_custom(f.density, f.viscosity, f.surface_tension, f.speed_of_sound, out);
+    if (is_err_result(t) == 1) { return KHANIJ_ERR_DOMAIN; }
+    return KHANIJ_OK;
+}
+
+# pravash's settings for water in a vertical plane `width` by `height` metres, with that smoothing radius (0.1–1 m
+# usually) and the rest as PvFluidConfig_water_2d has it. pravash checks them when it runs: PvFluidConfig's validate.
+#must_use
+fn khanij_surface_water_config(width: f64, height: f64, smoothing_radius: f64): PvFluidConfig {
+    var c: PvFluidConfig = PvFluidConfig_water_2d();
+    c.smoothing_radius = smoothing_radius;
+    c.bounds_max = PvVec3_new(width, height, 0.0);
+    return c;
+}
+
+# A water particle of 1 kg at rest at (x, y).
+#must_use
+fn khanij_water_particle(x: f64, y: f64): PvFluidParticle { return PvFluidParticle_new_2d(x, y, 1.0); }

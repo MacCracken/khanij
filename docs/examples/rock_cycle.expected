@@ -1,0 +1,28 @@
+=== Rock Inventory ===
+Granite | Igneous | density 2.70 g/cm3 | porosity 1.0%
+Sandstone | Sedimentary | density 2.30 g/cm3 | porosity 15.0%
+Marble | Metamorphic | density 2.70 g/cm3 | porosity 0.5%
+
+=== The Rock Cycle ===
+Igneous -> Weathering -> Sedimentary -> Metamorphism -> Metamorphic -> Melting -> Igneous
+Granite to gneiss: Metamorphic
+Weathered marble: Sedimentary
+
+=== Density & Porosity Analysis ===
+Porosity of 2.25 g/cm3 rock with 2.65 g/cm3 grains: 15.1%
+Water-saturated bulk density: 2.401 g/cm3
+Air-dry bulk density: 2.250 g/cm3
+Granite mineral mix (qtz 30%, fsp 60%, mica 10%): 2.597 g/cm3
+
+=== Weathering Rates ===
+Physical weathering (30 C range, 70% moisture): 0.420
+Chemical weathering (25 C mean, 1500 mm rain): 0.247
+Erosion (bare slope 20 deg): 17.10
+Erosion (80% cover): 4.66
+
+=== Weathering Products: Grain Size ===
+  0.002 mm -> Clay
+  0.050 mm -> Silt
+  0.300 mm -> MediumSand
+  2.500 mm -> Granule
+  70.000 mm -> Cobble

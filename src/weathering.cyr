@@ -1,0 +1,203 @@
+# weathering.cyr — weathering and erosion indices, mineral dissolution kinetics, and the climate behind them.
+
+# A relative rate of physical weathering, 0 to 1: moisture × temperature range/50 °C. 0 when either is not positive.
+#must_use
+#pure
+fn khanij_physical_weathering_rate(temp_range_celsius: f64, moisture_fraction: f64): f64 {
+    if (_khanij_nan(temp_range_celsius) == 1 || _khanij_nan(moisture_fraction) == 1) { return F64_NAN; }
+    if (temp_range_celsius <= 0.0 || moisture_fraction <= 0.0) { return 0.0; }
+    return _khanij_clamp(temp_range_celsius * moisture_fraction / 50.0, 0.0, 1.0);
+}
+
+# A relative rate of chemical weathering, 0 to 1: (e^(0.07x) − 1)/(e^3.5 − 1), x = T + 10 held to 0 to 50 °C, times the
+# rainfall up to 2000 mm/yr.
+#must_use
+fn khanij_chemical_weathering_rate(mean_temp_celsius: f64, annual_rainfall_mm: f64): f64 {
+    var x: f64 = _khanij_clamp(mean_temp_celsius + 10.0, 0.0, 50.0);
+    var rain: f64 = _khanij_clamp(annual_rainfall_mm / 2000.0, 0.0, 1.0);
+    return ganita_f64_expm1_cr(7.0 * x / 100.0) / ganita_f64_expm1_cr(3.5) * rain;
+}
+
+# A relative erosion index after RUSLE's shape, not a soil loss in t/ha/yr: rainfall × sin θ × cover, where the cover
+# term falls from 1 for bare ground to e⁻³ under full cover: (1 − c) + c·e^(−3c). Cover is held to 0 to 1 and rainfall
+# to ≥ 0.
+#must_use
+fn khanij_erosion_rate(rainfall_intensity: f64, slope_degrees: f64, vegetation_cover: f64): f64 {
+    var s: f64 = _khanij_clamp(_khanij_sind(slope_degrees), 0.0, 1.0);
+    var c: f64 = _khanij_clamp(vegetation_cover, 0.0, 1.0);
+    var f: f64 = (1.0 - c) + c * _khanij_exp_prod(-3.0, c);
+    return _khanij_clamp(rainfall_intensity, 0.0, F64_INFINITY) * s * f;
+}
+
+# ── kinetics ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# The Arrhenius rate A·e^(−Eₐ/(RT)), in A's unit, for Eₐ in J/mol. KHANIJ_ERR_DOMAIN when T is not positive and finite,
+# or A or Eₐ not finite.
+#must_use
+fn khanij_arrhenius_weathering_rate(pre_exponential: f64, activation_energy_j: f64, temperature_k: f64): (i64, f64) {
+    if (_khanij_positive(temperature_k) == 0 || _khanij_finite(pre_exponential) == 0
+        || _khanij_finite(activation_energy_j) == 0) {
+        return (KHANIJ_ERR_DOMAIN, F64_NAN);
+    }
+    if (pre_exponential == 0.0) { return (KHANIJ_OK, 0.0); }
+    var bh, bl = _khanij_dd_mul(KHANIJ_GAS_CONSTANT, _KHANIJ_GAS_LO, temperature_k, 0.0);
+    var qh, ql = _khanij_dd_div(-activation_energy_j, 0.0, bh, bl);
+    var r: f64 = pre_exponential * _khanij_exp_dd(qh, ql);
+    return (KHANIJ_OK, r);
+}
+
+# The same rate under the name of Rust's mineral module.
+#must_use
+fn khanij_dissolution_rate(pre_exponential: f64, activation_energy_j: f64, temperature_k: f64): (i64, f64) {
+    var e, r = khanij_arrhenius_weathering_rate(pre_exponential, activation_energy_j, temperature_k);
+    return (e, r);
+}
+
+# The time for half of a mineral to dissolve, s, at a first-order rate constant: ln 2/k.
+#must_use
+fn khanij_dissolution_half_life(rate_constant: f64): (i64, f64) {
+    if (_khanij_positive(rate_constant) == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    var t: f64 = KHANIJ_LN2 / rate_constant;
+    return (KHANIJ_OK, t);
+}
+
+# What is left of `initial` after t seconds of first-order dissolution: C₀·e^(−kt).
+#must_use
+fn khanij_remaining_mineral_fraction(initial: f64, rate_constant: f64, time_seconds: f64): f64 {
+    return initial * _khanij_exp_prod(-rate_constant, time_seconds);
+}
+
+enum KhanijWeatheringType {
+    KHANIJ_WEATHERING_HYDROLYSIS = 0;
+    KHANIJ_WEATHERING_CARBONATION = 1;
+    KHANIJ_WEATHERING_OXIDATION = 2;
+    KHANIJ_WEATHERING_DISSOLUTION = 3;
+}
+
+# What a mineral weathers into. The lists are names with commas between them ("" for none). parent_formula is kimiya's
+# thermochemistry key, a stand-in where kimiya lacks the mineral. activation_energy_j is the neutral mechanism's of
+# Palandri & Kharaka (2004, USGS OFR 2004-1068).
+struct KhanijWeatheringReaction { parent: cstring; parent_formula: cstring; solid_products: cstring;
+    dissolved_ions: cstring;
+    weathering_type; activation_energy_j: f64; }
+
+const KHANIJ_WEATHERING_REACTIONS = 6;
+
+# Reaction i of the table (0 to 5): Feldspar, Calcite, Pyrite, Olivine, Halite, Gypsum.
+fn khanij_weathering_reaction_at(i, out: *KhanijWeatheringReaction): i64 {
+    if (i == 0) {
+        out.parent = "Feldspar"; out.parent_formula = "SiO2(s)"; out.solid_products = "Kaolinite (clay),Quartz";
+        out.dissolved_ions = "K⁺,HCO₃⁻"; out.weathering_type = KHANIJ_WEATHERING_HYDROLYSIS;
+        out.activation_energy_j = 38000.0;
+    } elif (i == 1) {
+        out.parent = "Calcite"; out.parent_formula = "CaCO3(s)"; out.solid_products = "";
+        out.dissolved_ions = "Ca²⁺,HCO₃⁻"; out.weathering_type = KHANIJ_WEATHERING_CARBONATION;
+        out.activation_energy_j = 23500.0;
+    } elif (i == 2) {
+        out.parent = "Pyrite"; out.parent_formula = "Fe2O3(s)"; out.solid_products = "Limonite (iron oxide)";
+        out.dissolved_ions = "Fe²⁺,SO₄²⁻,H⁺"; out.weathering_type = KHANIJ_WEATHERING_OXIDATION;
+        out.activation_energy_j = 56900.0;
+    } elif (i == 3) {
+        out.parent = "Olivine"; out.parent_formula = "MgO(s)"; out.solid_products = "Serpentine,Silica";
+        out.dissolved_ions = "Mg²⁺,HCO₃⁻"; out.weathering_type = KHANIJ_WEATHERING_HYDROLYSIS;
+        out.activation_energy_j = 79000.0;
+    } elif (i == 4) {
+        out.parent = "Halite"; out.parent_formula = "NaCl(s)"; out.solid_products = "";
+        out.dissolved_ions = "Na⁺,Cl⁻"; out.weathering_type = KHANIJ_WEATHERING_DISSOLUTION;
+        out.activation_energy_j = 7400.0;
+    } elif (i == 5) {
+        out.parent = "Gypsum"; out.parent_formula = "CaCO3(s)"; out.solid_products = "";
+        out.dissolved_ions = "Ca²⁺,SO₄²⁻"; out.weathering_type = KHANIJ_WEATHERING_DISSOLUTION;
+        out.activation_energy_j = 0.0;
+    } else { return KHANIJ_ERR_NOT_FOUND; }
+    return KHANIJ_OK;
+}
+
+# The reaction of a named mineral, ASCII case ignored.
+fn khanij_weathering_reaction(mineral_name: cstring, out: *KhanijWeatheringReaction): i64 {
+    if (mineral_name == 0) { return KHANIJ_ERR_NOT_FOUND; }
+    var i = _khanij_list_find("feldspar,calcite,pyrite,olivine,halite,gypsum", mineral_name, strlen(mineral_name), 1);
+    return khanij_weathering_reaction_at(i, out);
+}
+
+# log₁₀ of the neutral-mechanism rate at 25 °C, mol m⁻² s⁻¹ (Palandri & Kharaka 2004), in the table's order.
+var _khanij_log_k25: f64[6] = {-12.41, -5.81, -4.55, -10.64, -0.21, -2.79};
+
+# A mineral's dissolution rate far from equilibrium, mol m⁻² s⁻¹ of reactive surface:
+# k₂₅·exp(−(Eₐ/R)(1/T − 1/298.15)). Pyrite's is for unit O₂ activity (scale by a_O₂^½).
+#must_use
+fn khanij_mineral_weathering_rate(mineral_name: cstring, temperature_k: f64): (i64, f64) {
+    if (_khanij_positive(temperature_k) == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    if (mineral_name == 0) { return (KHANIJ_ERR_NOT_FOUND, F64_NAN); }
+    var i = _khanij_list_find("feldspar,calcite,pyrite,olivine,halite,gypsum", mineral_name, strlen(mineral_name), 1);
+    var r: KhanijWeatheringReaction;
+    if (khanij_weathering_reaction_at(i, &r) != KHANIJ_OK) { return (KHANIJ_ERR_NOT_FOUND, F64_NAN); }
+    # 1/T is 0 long before
+    var t: f64 = _khanij_clamp(temperature_k, 0.0, 1000000000000000000000000000000000000000000000000000000000000.0);
+    var dh, dl = _khanij_dd_sub(t, 0.0, 298.15, _KHANIJ_ZERO_C_LO);
+    var logk: f64 = _khanij_log_k25[i];
+    var k: f64 = ganita_f64_pow_cr(10.0, logk) * _khanij_arrhenius(r.activation_energy_j, t, 0.0, 298.15, dh, dl);
+    return (KHANIJ_OK, k);
+}
+
+# ── climate ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# The state of the air that the functions below read.
+# UPSTREAM(L3): badal's AtmosphericState (1.1.1, Rust only today). Replace it when badal has a Cyrius release.
+struct KhanijAtmosphere { temperature_k: f64; pressure_pa: f64; humidity_percent: f64; altitude_m: f64; }
+
+# Fills `out`. KHANIJ_ERR_DOMAIN, with `out` left as it was, unless T > 0 K, p ≥ 0, 0 ≤ RH ≤ 100 % and all are finite.
+fn khanij_atmosphere_init(out: *KhanijAtmosphere, temperature_k: f64, pressure_pa: f64, humidity_percent: f64,
+    altitude_m: f64): i64 {
+    if (_khanij_positive(temperature_k) == 0 || _khanij_finite(pressure_pa) == 0 || _khanij_finite(altitude_m) == 0) {
+        return KHANIJ_ERR_DOMAIN;
+    }
+    if (pressure_pa < 0.0 || !(humidity_percent >= 0.0 && humidity_percent <= 100.0)) { return KHANIJ_ERR_DOMAIN; }
+    out.temperature_k = temperature_k;
+    out.pressure_pa = pressure_pa;
+    out.humidity_percent = humidity_percent;
+    out.altitude_m = altitude_m;
+    return KHANIJ_OK;
+}
+
+# The temperature in °C, without the rounding of 273.15.
+#must_use
+fn _khanij_atmosphere_celsius(s: *KhanijAtmosphere): f64 {
+    var h, l = _khanij_dd_sub(s.temperature_k, 0.0, KHANIJ_ZERO_CELSIUS_K, _KHANIJ_ZERO_C_LO);
+    return h;
+}
+
+# Physical weathering, with a daily range of 5 + 20(1 − RH) °C and a moisture of RH.
+#must_use
+fn khanij_physical_weathering_from_climate(s: *KhanijAtmosphere): f64 {
+    var rh: f64 = s.humidity_percent;
+    return khanij_physical_weathering_rate((125.0 - rh) / 5.0, rh / 100.0);
+}
+
+# Chemical weathering, with an annual rainfall of 2500 mm × RH.
+#must_use
+fn khanij_chemical_weathering_from_climate(s: *KhanijAtmosphere): f64 {
+    return khanij_chemical_weathering_rate(_khanij_atmosphere_celsius(s), 25.0 * s.humidity_percent);
+}
+
+# Erosion, with a rainfall intensity of 60 mm/h × RH. Wind is left out.
+#must_use
+fn khanij_erosion_from_climate(s: *KhanijAtmosphere, slope_degrees: f64, vegetation_cover: f64): f64 {
+    return khanij_erosion_rate(3.0 * s.humidity_percent / 5.0, slope_degrees, vegetation_cover);
+}
+
+# Freeze–thaw cycles a day, 0 to 2: 2·e^(−t²/50)·RH.
+#must_use
+fn khanij_freeze_thaw_cycles(s: *KhanijAtmosphere): f64 {
+    var th, tl = _khanij_dd_sub(s.temperature_k, 0.0, KHANIJ_ZERO_CELSIUS_K, _KHANIJ_ZERO_C_LO);
+    var qh, ql = _khanij_dd_mul(th, tl, th, tl);
+    var h, l = _khanij_dd_div(qh, ql, -50.0, 0.0);
+    return _khanij_exp_dd(h, l) * s.humidity_percent / 50.0;
+}
+
+# The geometric mean of physical and chemical weathering, 0 to 1.
+#must_use
+fn khanij_weathering_intensity(s: *KhanijAtmosphere): f64 {
+    var p: f64 = khanij_physical_weathering_from_climate(s) * khanij_chemical_weathering_from_climate(s);
+    return f64_sqrt(p);
+}

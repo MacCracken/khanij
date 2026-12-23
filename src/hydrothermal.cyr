@@ -1,0 +1,74 @@
+# hydrothermal.cyr — alteration zones and ore precipitation around an intrusion. The zoning is by temperature alone; in
+# a porphyry system it also depends on pH and the fluid/rock ratio (Seedorff et al. 2005; Sillitoe 2010).
+
+struct KhanijHydrothermalConditions { temperature_k: f64; pressure_pa: f64; distance_m: f64; flow_rate: f64; }
+
+enum KhanijAlterationZone {
+    KHANIJ_ALTERATION_POTASSIC = 0;         # above 500 °C: K-feldspar, biotite
+    KHANIJ_ALTERATION_PHYLLIC = 1;          # above 350: sericite, quartz, pyrite
+    KHANIJ_ALTERATION_ARGILLIC = 2;         # above 250: clays, chlorite
+    KHANIJ_ALTERATION_PROPYLITIC = 3;       # above 150: epidote, chlorite, calcite
+    KHANIJ_ALTERATION_UNALTERED = 4;
+}
+
+# The alteration zone at a temperature; KHANIJ_NONE for a NaN.
+#must_use
+#pure
+fn khanij_classify_alteration(temperature_c: f64): i64 {
+    if (temperature_c > 500.0) { return KHANIJ_ALTERATION_POTASSIC; }
+    if (temperature_c > 350.0) { return KHANIJ_ALTERATION_PHYLLIC; }
+    if (temperature_c > 250.0) { return KHANIJ_ALTERATION_ARGILLIC; }
+    if (temperature_c > 150.0) { return KHANIJ_ALTERATION_PROPYLITIC; }
+    if (temperature_c <= 150.0) { return KHANIJ_ALTERATION_UNALTERED; }
+    return KHANIJ_NONE;
+}
+
+# A relative solubility, 0 to 1 (simplified): 1 − e^(−(T − T_p)/200) above the metal's precipitation temperature, 0
+# below.
+#must_use
+fn khanij_metal_solubility(temperature_c: f64, precipitation_temp_c: f64): f64 {
+    if (temperature_c <= precipitation_temp_c) { return 0.0; }
+    var x: f64 = (temperature_c - precipitation_temp_c) / 200.0;
+    return 0.0 - ganita_f64_expm1_cr(-x);
+}
+
+# A relative precipitation rate, 0 to 1: a Gaussian of σ = 30 °C about the precipitation temperature.
+#must_use
+fn khanij_precipitation_rate(temperature_c: f64, precipitation_temp_c: f64): f64 {
+    var dh, dl = _khanij_two_sum(temperature_c, -precipitation_temp_c);
+    var sh, sl = _khanij_dd_mul(dh, dl, dh, dl);
+    var h, l = _khanij_dd_div(sh, sl, -1800.0, 0.0);
+    return _khanij_exp_dd(h, l);
+}
+
+# An estimated ore grade, 0 to 1: the background grade × (1 + precipitation rate × flux factor × trap factor), where the
+# flux (Darcy, m/s) counts in units of 1e-6 up to 10 and the porosity ×5. Negative flux, porosity or background count as
+# 0; a NaN gives a NaN.
+#must_use
+fn khanij_estimated_ore_grade(fluid_flux: f64, temperature_c: f64, precipitation_temp_c: f64, porosity: f64,
+    background_grade: f64): f64 {
+    var sum: f64 = fluid_flux + temperature_c + precipitation_temp_c + porosity + background_grade;
+    if (_khanij_nan(sum) == 1) {
+        # ∞ − ∞ is not a NaN among the arguments
+        if (_khanij_nan(fluid_flux) + _khanij_nan(temperature_c) + _khanij_nan(precipitation_temp_c)
+            + _khanij_nan(porosity)
+            + _khanij_nan(background_grade) > 0) { return F64_NAN; }
+    }
+    var flux: f64 = _khanij_clamp(fluid_flux * 1000000.0, 0.0, 10.0);
+    var trap: f64 = 5.0 * _khanij_clamp(porosity, 0.0, 1.0);
+    var gain: f64 = khanij_precipitation_rate(temperature_c, precipitation_temp_c) * flux * trap;
+    var bg: f64 = _khanij_clamp(background_grade, 0.0, F64_INFINITY);
+    var g: f64 = bg * (1.0 + gain);
+    if (g > 1.0) { return 1.0; }
+    return g;
+}
+
+# Typical precipitation temperatures, °C.
+const KHANIJ_PRECIPITATION_GOLD = 300.0;
+const KHANIJ_PRECIPITATION_COPPER = 350.0;
+const KHANIJ_PRECIPITATION_SILVER = 250.0;
+const KHANIJ_PRECIPITATION_LEAD = 200.0;
+const KHANIJ_PRECIPITATION_ZINC = 250.0;
+const KHANIJ_PRECIPITATION_TIN = 400.0;
+const KHANIJ_PRECIPITATION_MOLYBDENUM = 500.0;
+const KHANIJ_PRECIPITATION_TUNGSTEN = 450.0;

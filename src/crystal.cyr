@@ -1,0 +1,28 @@
+# crystal.cyr — the seven crystal systems.
+
+enum KhanijCrystalSystem {
+    KHANIJ_CUBIC = 0;           # a = b = c, α = β = γ = 90°
+    KHANIJ_TETRAGONAL = 1;      # a = b ≠ c, α = β = γ = 90°
+    KHANIJ_ORTHORHOMBIC = 2;    # a ≠ b ≠ c, α = β = γ = 90°
+    KHANIJ_HEXAGONAL = 3;       # a = b ≠ c, α = β = 90°, γ = 120°
+    KHANIJ_TRIGONAL = 4;        # a = b = c, α = β = γ ≠ 90°
+    KHANIJ_MONOCLINIC = 5;      # a ≠ b ≠ c, α = γ = 90°, β ≠ 90°
+    KHANIJ_TRICLINIC = 6;       # a ≠ b ≠ c, α ≠ β ≠ γ ≠ 90°
+}
+
+# The order of the system's holohedral point group: m3̄m 48, 6/mmm 24, 4/mmm 16, 3̄m 12, mmm 8, 2/m 4, 1̄ 2.
+# 0 for a value that is no system.
+#must_use
+#pure
+fn khanij_symmetry_order(system): i64 {
+    match system {
+        KHANIJ_CUBIC => { return 48; }
+        KHANIJ_HEXAGONAL => { return 24; }
+        KHANIJ_TETRAGONAL => { return 16; }
+        KHANIJ_TRIGONAL => { return 12; }
+        KHANIJ_ORTHORHOMBIC => { return 8; }
+        KHANIJ_MONOCLINIC => { return 4; }
+        KHANIJ_TRICLINIC => { return 2; }
+        _ => { return 0; }
+    }
+}

@@ -1,0 +1,46 @@
+# error.cyr — what a khanij function can answer besides a value.
+#
+# A function that returned Rust's `Option` or `Result` returns a code first and its value second:
+#
+#     var e, age = khanij_c14_age(0.5);
+#     if (e != KHANIJ_OK) { … }
+#
+# The value beside an error is a NaN (or 0 for a pointer), so it cannot pass for a result. Codes 1 to 4 are the Rust
+# crate's `KhanijError` variants in order; the others are the port's. They are append-only and never renumbered.
+
+enum KhanijErrorCode {
+    KHANIJ_OK = 0;
+    KHANIJ_ERR_INVALID_MINERAL = 1;
+    KHANIJ_ERR_INVALID_COMPOSITION = 2;
+    KHANIJ_ERR_INVALID_HARDNESS = 3;
+    KHANIJ_ERR_COMPUTATION = 4;
+    # An argument is outside the function's domain, where Rust gave `None`.
+    KHANIJ_ERR_DOMAIN = 5;
+    # A lookup found nothing, where Rust gave `None`.
+    KHANIJ_ERR_NOT_FOUND = 6;
+    # An allocation was refused, where Rust aborts.
+    KHANIJ_ERR_OUT_OF_MEMORY = 7;
+    # A JSON document was malformed or did not fit the type.
+    KHANIJ_ERR_DESERIALIZE = 8;
+}
+
+# No enum value: what a function that returns an enum gives where Rust gave `None`.
+const KHANIJ_NONE = -1;
+
+# The text of a code. Codes 1 to 4 begin as Rust's messages did.
+#must_use
+#pure
+fn khanij_error_text(code): cstring {
+    match code {
+        KHANIJ_OK => { return "ok"; }
+        KHANIJ_ERR_INVALID_MINERAL => { return "invalid mineral"; }
+        KHANIJ_ERR_INVALID_COMPOSITION => { return "invalid composition"; }
+        KHANIJ_ERR_INVALID_HARDNESS => { return "invalid hardness"; }
+        KHANIJ_ERR_COMPUTATION => { return "computation error"; }
+        KHANIJ_ERR_DOMAIN => { return "argument outside the domain"; }
+        KHANIJ_ERR_NOT_FOUND => { return "not found"; }
+        KHANIJ_ERR_OUT_OF_MEMORY => { return "out of memory"; }
+        KHANIJ_ERR_DESERIALIZE => { return "invalid JSON for the type"; }
+        _ => { return "unknown error"; }
+    }
+}

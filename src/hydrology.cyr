@@ -1,0 +1,264 @@
+# hydrology.cyr — groundwater, settling and sediment transport.
+
+# A fluid: kg/m³, Pa·s, N/m, m/s.
+struct KhanijFluid { density: f64; viscosity: f64; surface_tension: f64; speed_of_sound: f64; }
+
+fn _khanij_fluid_set(out: *KhanijFluid, density: f64, viscosity: f64, tension: f64, sound: f64): i64 {
+    out.density = density;
+    out.viscosity = viscosity;
+    out.surface_tension = tension;
+    out.speed_of_sound = sound;
+    return KHANIJ_OK;
+}
+
+# Fresh water at 20 °C.
+fn khanij_fluid_groundwater(out: *KhanijFluid): i64 { return _khanij_fluid_set(out, 1000.0, 0.001, 0.072, 1480.0); }
+
+# Basaltic lava at about 1100 °C.
+fn khanij_fluid_lava(out: *KhanijFluid): i64 { return _khanij_fluid_set(out, 2700.0, 100.0, 0.4, 2000.0); }
+
+# Brine of a salt mass fraction from 0 to 0.35 (simplified): density 1000 + 700s, viscosity 0.001(1 + 1.5s).
+fn khanij_fluid_brine(salinity_fraction: f64, out: *KhanijFluid): i64 {
+    var s: f64 = salinity_fraction;
+    if (!(s >= 0.0 && s <= 0.35)) { return KHANIJ_ERR_DOMAIN; }
+    return _khanij_fluid_set(out, 1000.0 + 700.0 * s, (1.0 + 1.5 * s) / 1000.0, 0.073, 1500.0);
+}
+
+# Water with a volume fraction φ of quartz grains, 0 to 0.6: density 1000 + 1650φ, and Krieger and Dougherty's viscosity
+# 0.001(1 − φ/0.64)^(−2.5·0.64).
+fn khanij_fluid_sediment_laden(sediment_fraction: f64, out: *KhanijFluid): i64 {
+    var phi: f64 = sediment_fraction;
+    if (!(phi >= 0.0 && phi <= 0.6)) { return KHANIJ_ERR_DOMAIN; }
+    var base: f64 = f64_fma(-1.5625, phi, 1.0);
+    return _khanij_fluid_set(out, 1000.0 + 1650.0 * phi, ganita_f64_pow_cr(base, -1.6) / 1000.0, 0.073, 1500.0);
+}
+
+# Stokes' settling velocity, m/s: (ρ_s − ρ_f)·g·d²/(18μ). Good for Re < 1: quartz finer than about 0.1 mm in water.
+#must_use
+#pure
+fn khanij_stokes_settling_velocity(grain_density: f64, fluid_density: f64, grain_diameter_m: f64, fluid_viscosity: f64,
+  gravity: f64): f64 {
+    return (grain_density - fluid_density) * gravity * (grain_diameter_m * grain_diameter_m) / (18.0 * fluid_viscosity);
+}
+
+# The Reynolds number ρ|v|d/μ. KHANIJ_ERR_DOMAIN for a viscosity that is not positive, a negative density or length, or
+# an argument that is not finite.
+#must_use
+fn khanij_grain_reynolds_number(fluid_density: f64, velocity: f64, grain_diameter_m: f64,
+  fluid_viscosity: f64): (i64, f64) {
+    if (_khanij_positive(fluid_viscosity) == 0 || _khanij_finite(velocity) == 0 || _khanij_finite(fluid_density) == 0
+      || _khanij_finite(grain_diameter_m) == 0 || fluid_density < 0.0
+      || grain_diameter_m < 0.0) {
+        return (KHANIJ_ERR_DOMAIN, F64_NAN);
+    }
+    if (fluid_density == 0.0 || velocity == 0.0 || grain_diameter_m == 0.0) { return (KHANIJ_OK, 0.0); }
+    var re: f64 = fluid_density * _khanij_abs(velocity) * grain_diameter_m / fluid_viscosity;
+    return (KHANIJ_OK, re);
+}
+
+enum KhanijFlowRegime {
+    KHANIJ_FLOW_LAMINAR = 0;            # Re < 500
+    KHANIJ_FLOW_TRANSITIONAL = 1;       # 500 to 2000
+    KHANIJ_FLOW_TURBULENT = 2;
+}
+
+# The regime of a channel flow from its depth's Reynolds number; KHANIJ_NONE for the arguments
+# khanij_grain_reynolds_number refuses.
+#must_use
+fn khanij_flow_regime(fluid_density: f64, velocity: f64, channel_depth_m: f64, fluid_viscosity: f64): i64 {
+    var e, re = khanij_grain_reynolds_number(fluid_density, velocity, channel_depth_m, fluid_viscosity);
+    if (e != KHANIJ_OK) { return KHANIJ_NONE; }
+    if (re < 500.0) { return KHANIJ_FLOW_LAMINAR; }
+    if (re < 2000.0) { return KHANIJ_FLOW_TRANSITIONAL; }
+    return KHANIJ_FLOW_TURBULENT;
+}
+
+# Archimedes' force on a submerged grain, N.
+#must_use
+#pure
+fn khanij_buoyancy_force(fluid_density: f64, gravity: f64, displaced_volume: f64): f64 {
+    return fluid_density * gravity * displaced_volume;
+}
+
+# The drag on a grain, N: ½ρv²C_d A.
+#must_use
+#pure
+fn khanij_sediment_drag_force(fluid_density: f64, velocity: f64, drag_coefficient: f64, cross_section_area: f64): f64 {
+    return 0.5 * fluid_density * (velocity * velocity) * drag_coefficient * cross_section_area;
+}
+
+# The terminal velocity √(2mg/(ρ C_d A)), m/s. It has no buoyancy: for a grain in water pass m(1 − ρ_f/ρ_s).
+#must_use
+fn khanij_terminal_velocity(mass: f64, gravity: f64, fluid_density: f64, drag_coefficient: f64, area: f64): (i64, f64) {
+    if (_khanij_finite(mass) == 0 || _khanij_finite(gravity) == 0 || _khanij_positive(fluid_density) == 0
+      || _khanij_positive(drag_coefficient) == 0
+      || _khanij_positive(area) == 0) {
+        return (KHANIJ_ERR_DOMAIN, F64_NAN);
+    }
+    var q: f64 = 2.0 * mass * gravity / (fluid_density * drag_coefficient * area);
+    if (!(q >= 0.0)) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    var v: f64 = f64_sqrt(q);
+    return (KHANIJ_OK, v);
+}
+
+# Darcy's law: K·i·A, m³/s.
+#must_use
+#pure
+fn khanij_darcy_flow(hydraulic_conductivity: f64, hydraulic_gradient: f64, area: f64): f64 {
+    return hydraulic_conductivity * hydraulic_gradient * area;
+}
+
+# Storage coefficients.
+const KHANIJ_STORATIVITY_CONFINED_TYPICAL = 0.0001;
+const KHANIJ_STORATIVITY_UNCONFINED_SAND = 0.25;
+const KHANIJ_STORATIVITY_UNCONFINED_GRAVEL = 0.22;
+const KHANIJ_STORATIVITY_UNCONFINED_SILT = 0.08;
+const KHANIJ_STORATIVITY_UNCONFINED_CLAY = 0.03;
+
+# Hydraulic conductivities, m/s.
+const KHANIJ_HYDRAULIC_GRAVEL = 0.01;
+const KHANIJ_HYDRAULIC_COARSE_SAND = 0.001;
+const KHANIJ_HYDRAULIC_FINE_SAND = 0.00001;
+const KHANIJ_HYDRAULIC_SILT = 0.0000001;
+const KHANIJ_HYDRAULIC_CLAY = 0.000000001;
+const KHANIJ_HYDRAULIC_SANDSTONE = 0.000001;
+const KHANIJ_HYDRAULIC_FRACTURED_GRANITE = 0.000001;
+const KHANIJ_HYDRAULIC_UNFRACTURED_GRANITE = 0.000000000001;
+const KHANIJ_HYDRAULIC_LIMESTONE_KARST = 0.01;
+const KHANIJ_HYDRAULIC_LIMESTONE_INTACT = 0.00000001;
+
+# Theis' well function W(u) = E₁(u): +∞ at 0, a NaN below it.
+#must_use
+fn khanij_well_function(u: f64): f64 { return _khanij_e1(u); }
+
+# What a drawdown is without its formula: (1, value) for a NaN argument or a T or S that is not positive or r < 0 (a
+# NaN), before pumping or without it (0), and at the axis (±∞); (0, 0) otherwise.
+#must_use
+fn _khanij_drawdown_guard(q: f64, t: f64, s: f64, r: f64, time: f64): (i64, f64) {
+    if (_khanij_nan(q) + _khanij_nan(r) + _khanij_nan(time) > 0 || !(t > 0.0) || !(s > 0.0) || r < 0.0) {
+        return (1, F64_NAN);
+    }
+    if (time <= 0.0 || q == 0.0) { return (1, 0.0); }
+    if (r == 0.0) {
+        if (q < 0.0) { return (1, -F64_INFINITY); }
+        return (1, F64_INFINITY);
+    }
+    return (0, 0.0);
+}
+
+# Theis' drawdown at r metres from a well after t seconds, m: Q/(4πT)·W(u), u = r²S/(4Tt). 0 before pumping or for Q =
+# 0, ±∞ at the axis, a NaN for a transmissivity or storativity that is not positive or a negative distance.
+#must_use
+fn khanij_theis_drawdown(pumping_rate: f64, transmissivity: f64, storativity: f64, distance_m: f64,
+  time_seconds: f64): f64 {
+    var done, early = _khanij_drawdown_guard(pumping_rate, transmissivity, storativity, distance_m, time_seconds);
+    if (done == 1) { return early; }
+    var u: f64 = distance_m * distance_m * storativity / (4.0 * transmissivity * time_seconds);
+    var w: f64 = 0.0;
+    var tiny: f64 = 0x0170000000000000;         # 2^-1000: r² may have underflowed
+    if (u < tiny) {
+        var lu: f64 = 2.0 * ganita_f64_ln_cr(distance_m) + ganita_f64_ln_cr(storativity)
+        - ganita_f64_ln_cr(4.0 * transmissivity)
+        - ganita_f64_ln_cr(time_seconds);
+        w = -_KHANIJ_EULER_HI - lu;
+    } elif (u > 500.0) {                     # W may be subnormal where the drawdown is not: e^(−u) in two halves, last
+        var half: f64 = ganita_f64_exp_cr(-0.5 * u);
+        return pumping_rate * _khanij_e1_tail(u) / (4.0 * KHANIJ_PI * transmissivity) * half * half;
+    } else { w = khanij_well_function(u); }
+    return pumping_rate * w / (4.0 * KHANIJ_PI * transmissivity);
+}
+
+# Cooper and Jacob's drawdown, m, for a small u: Q/(4πT)·ln(2.25Tt/(r²S)). Beyond the radius of influence, where the
+# logarithm turns negative, it is 0; the other answers are khanij_theis_drawdown's.
+#must_use
+fn khanij_cooper_jacob_drawdown(pumping_rate: f64, transmissivity: f64, storativity: f64, distance_m: f64,
+  time_seconds: f64): f64 {
+    var done, early = _khanij_drawdown_guard(pumping_rate, transmissivity, storativity, distance_m, time_seconds);
+    if (done == 1) { return early; }
+    var arg: f64 = 2.25 * transmissivity * time_seconds / (distance_m * distance_m * storativity);
+    if (arg <= 1.0) { return 0.0; }
+    return pumping_rate * ganita_f64_ln_cr(arg) / (4.0 * KHANIJ_PI * transmissivity);
+}
+
+# Cooper and Jacob's radius of influence √(2.25Tt/S), m. 0 before pumping; a NaN for a T or S that is not positive.
+#must_use
+fn khanij_radius_of_influence(transmissivity: f64, storativity: f64, time_seconds: f64): f64 {
+    if (!(transmissivity > 0.0) || !(storativity > 0.0) || _khanij_nan(time_seconds) == 1) { return F64_NAN; }
+    if (time_seconds <= 0.0) { return 0.0; }
+    return 1.5 * f64_sqrt(transmissivity * time_seconds / storativity);
+}
+
+enum KhanijTransportRegime {
+    KHANIJ_TRANSPORT_DEPOSITION = 0;
+    KHANIJ_TRANSPORT_TRANSPORT = 1;
+    KHANIJ_TRANSPORT_EROSION = 2;
+}
+
+# The mean flow that erodes a grain, m/s, after Hjulström's curve: 10√d from 0.4 mm up, 0.2(0.4 mm/d)^0.4 below, held at
+# 1 µm. The curve is a band (Hjulström 1935; Sundborg 1956): ±50 %. A NaN for a negative diameter.
+#must_use
+fn khanij_hjulstrom_erosion_velocity(grain_diameter_m: f64): f64 {
+    if (!(grain_diameter_m >= 0.0)) { return F64_NAN; }
+    var d: f64 = _khanij_clamp(grain_diameter_m, 0.000001, F64_INFINITY);
+    if (d >= 0.0004) { return 10.0 * f64_sqrt(d); }
+    return 0.2 * ganita_f64_pow_cr(0.0004 / d, 0.4);
+}
+
+# The flow below which a grain settles, m/s: quartz in water at 20 °C (Ferguson & Church 2004),
+# R g d²/(18ν + √(0.75 R g d³)) with R = 1.65 and ν = 1e-6 m²/s. A NaN for a negative diameter.
+#must_use
+fn khanij_hjulstrom_deposition_velocity(grain_diameter_m: f64): f64 {
+    if (!(grain_diameter_m >= 0.0)) { return F64_NAN; }
+    var d: f64 = grain_diameter_m;
+    var rg: f64 = 1.65 * KHANIJ_STANDARD_GRAVITY;
+    return rg * (d * d) / (0.000018 + f64_sqrt(0.75 * rg * (d * d * d)));
+}
+
+# What a flow does with grains of a size: the curves above. A NaN gives KHANIJ_NONE.
+#must_use
+fn khanij_transport_regime(grain_diameter_m: f64, flow_velocity: f64): i64 {
+    if (!(grain_diameter_m >= 0.0) || _khanij_nan(flow_velocity) == 1) { return KHANIJ_NONE; }
+    var ve: f64 = khanij_hjulstrom_erosion_velocity(grain_diameter_m);
+    if (flow_velocity >= ve) { return KHANIJ_TRANSPORT_EROSION; }
+    var vd: f64 = khanij_hjulstrom_deposition_velocity(grain_diameter_m);
+    if (flow_velocity >= vd) { return KHANIJ_TRANSPORT_TRANSPORT; }
+    return KHANIJ_TRANSPORT_DEPOSITION;
+}
+
+# The Shields parameter τ/((ρ_s − ρ_f)·g·d). A NaN for a grain no denser than the fluid, or a diameter that is not
+# positive.
+#must_use
+fn khanij_shields_parameter(shear_stress: f64, grain_density: f64, fluid_density: f64, grain_diameter_m: f64,
+  gravity: f64): f64 {
+    if (!(grain_density > fluid_density) || !(grain_diameter_m > 0.0)) { return F64_NAN; }
+    return shear_stress / ((grain_density - fluid_density) * gravity * grain_diameter_m);
+}
+
+# The critical Shields parameter (Soulsby & Whitehouse 1997): 0.30/(1 + 1.2D*) + 0.055(1 − e^(−0.020D*)), with
+# D* = d·(g(ρ_s/ρ_f − 1)/ν²)^(1/3). A NaN for a grain no denser than the fluid, or a diameter or viscosity not positive.
+#must_use
+fn khanij_critical_shields_parameter(grain_diameter_m: f64, grain_density: f64, fluid_density: f64,
+  kinematic_viscosity: f64, gravity: f64): f64 {
+    if (!(grain_density > fluid_density) || !(grain_diameter_m > 0.0) || !(kinematic_viscosity > 0.0)) {
+        return F64_NAN;
+    }
+    var g: f64 = gravity * ((grain_density - fluid_density) / fluid_density)
+    / (kinematic_viscosity * kinematic_viscosity);
+    var root: f64 = ganita_f64_cbrt(g);
+    var ds: f64 = grain_diameter_m * root;
+    return 0.3 / (1.0 + 1.2 * ds) - 0.055 * ganita_f64_expm1_cr(-ds / 50.0);
+}
+
+# A single critical value for coarse sand and gravel (Meyer-Peter & Müller).
+const KHANIJ_SHIELDS_CRITICAL = 0.047;
+
+# 1 when the bed's shear moves the grain, in water of 1 mPa·s at the given density.
+#must_use
+fn khanij_is_grain_mobile(shear_stress: f64, grain_density: f64, fluid_density: f64, grain_diameter_m: f64,
+  gravity: f64): i64 {
+    var theta: f64 = khanij_shields_parameter(shear_stress, grain_density, fluid_density, grain_diameter_m, gravity);
+    var crit: f64 = khanij_critical_shields_parameter(grain_diameter_m, grain_density, fluid_density,
+      0.001 / fluid_density, gravity);
+    if (theta > crit) { return 1; }
+    return 0;
+}

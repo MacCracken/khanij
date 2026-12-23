@@ -1,0 +1,36 @@
+=== Gold Vein Deposit: Project Evaluation ===
+Mineral:      Gold
+Type:         Vein
+Grade:        0.80% (8000.0 g/t)
+Tonnage:      500000 t
+Depth:        150 m
+Contained Au: 4000.0 t
+Strip ratio:  3.0:1
+
+=== Economic Viability ===
+Gross revenue:    $240000.0M
+Extraction cost:  $150.0M
+Viable:           YES
+
+=== Cutoff Grade Analysis ===
+Cutoff grade:  1.4493 g/t (at $80/t of ore and 92% recovery)
+Deposit grade is 5520x the cutoff
+
+=== Net Present Value ===
+Over 12 years at 8%: $154180.4M
+
+=== Tonnage-Grade Curve ===
+Cutoff   Tonnage   Average grade
+0.4000%  500000 t  1.0380%
+1.1200%  130000 t  2.1154%
+1.8400%  50000 t  3.1000%
+2.5600%  20000 t  4.0000%
+3.2800%  20000 t  4.0000%
+4.0000%  20000 t  4.0000%
+
+=== Hydrothermal Alteration Context ===
+  550 C -> Potassic, estimated grade 0.1000%
+  400 C -> Phyllic, estimated grade 0.1002%
+  300 C -> Argillic, estimated grade 0.1500%
+  200 C -> Propylitic, estimated grade 0.1002%
+  100 C -> Unaltered, estimated grade 0.1000%

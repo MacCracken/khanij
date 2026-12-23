@@ -1,0 +1,258 @@
+# formula.cyr — mineral formulas such as CaCO₃, Mg3Si4O10(OH)2 or CaSO4·2H2O as counts of atoms.
+
+const KHANIJ_ELEMENTS = 118;
+# The element symbols in the order of their atomic numbers (IUPAC 2016).
+var _khanij_symbols =
+"H,He,Li,Be,B,C,N,O,F,Ne,Na,Mg,Al,Si,P,S,Cl,Ar,K,Ca,Sc,Ti,V,Cr,Mn,Fe,Co,Ni,Cu,Zn,Ga,Ge,As,Se,Br,Kr,Rb,Sr,Y,"
+    + "Zr,Nb,Mo,Tc,Ru,Rh,Pd,Ag,Cd,In,Sn,Sb,Te,I,Xe,Cs,Ba,La,Ce,Pr,Nd,Pm,Sm,Eu,Gd,Tb,Dy,Ho,Er,Tm,Yb,Lu,Hf,Ta,W,Re,"
+    + "Os,Ir,Pt,Au,Hg,Tl,Pb,Bi,Po,At,Rn,Fr,Ra,Ac,Th,Pa,U,Np,Pu,Am,Cm,Bk,Cf,Es,Fm,Md,No,Lr,Rf,Db,Sg,Bh,Hs,Mt,Ds,Rg,"
+    + "Cn,Nh,Fl,Mc,Lv,Ts,Og";
+
+const _KHANIJ_MAX_COUNT = 4294967295;       # Rust's u32
+const _KHANIJ_MAX_GROUP_DEPTH = 16;
+
+# A formula: counts[Z] atoms of the element with atomic number Z, 1 to 118; counts[0] is not used.
+struct KhanijFormula { counts: i64[119]; }
+
+# The atomic number of the `n` bytes at `p`, or 0.
+#must_use
+fn _khanij_element(p, n): i64 { return _khanij_list_find(_khanij_symbols, p, n, 0) + 1; }
+
+# counts[z] of the 119 words at `into` += count × factor. 0 when it passes a u32, else 1.
+fn _khanij_atoms_add(into: *i64, z, count, factor): i64 {
+    if (count > 0 && factor > _KHANIJ_MAX_COUNT / count) { return 0; }
+    var n = into[z] + count * factor;
+    if (n > _KHANIJ_MAX_COUNT) { return 0; }
+    into[z] = n;
+    return 1;
+}
+
+# The number at byte `at` of the `n` at `p` as (value, next byte): 1 without digits, 0 for a zero or one that passes a
+# u32.
+fn _khanij_read_count(p, n, at): (i64, i64) {
+    var i = at;
+    var v = 0;
+    while (i < n && load8(p + i) >= 48 && load8(p + i) <= 57) {
+        if (v <= _KHANIJ_MAX_COUNT) { v = 10 * v + load8(p + i) - 48; }
+        i = i + 1;
+    }
+    if (i == at) { return (1, i); }
+    if (v > _KHANIJ_MAX_COUNT) { v = 0; }
+    return (v, i);
+}
+
+# Adds the group from byte `at` of the `n` at `p` to `into`, up to the end or a closing bracket. Returns the byte it
+# stopped at, or −1. A group is elements, (…) and […] with counts after them, and commas between a solid solution's
+# elements.
+fn _khanij_read_group(p, n, at, depth, into: *i64): i64 {
+    var i = at;
+    while (i < n) {
+        var c = load8(p + i);
+        if (c == 41 || c == 93) { return i; }
+        if (c == 44 || c == 32 || (c >= 9 && c <= 13 && c != 11)) {
+            i = i + 1;
+        } elif (c == 40 || c == 91) {
+            if (depth >= _KHANIJ_MAX_GROUP_DEPTH) { return 0 - 1; }
+            var inner: i64[119];
+            var z = 0;
+            while (z < 119) { inner[z] = 0; z = z + 1; }
+            var close = 41;
+            if (c == 91) { close = 93; }
+            var end = _khanij_read_group(p, n, i + 1, depth + 1, &inner);
+            if (end < 0 || end >= n) { return 0 - 1; }
+            if (load8(p + end) != close || _khanij_atoms_total(&inner) == 0) { return 0 - 1; }
+            var times, next = _khanij_read_count(p, n, end + 1);
+            if (times == 0) { return 0 - 1; }
+            z = 1;
+            while (z < 119) {
+                if (_khanij_atoms_add(into, z, inner[z], times) == 0) { return 0 - 1; }
+                z = z + 1;
+            }
+            i = next;
+        } elif (c >= 65 && c <= 90) {
+            var len = 1;
+            if (i + 1 < n && load8(p + i + 1) >= 97 && load8(p + i + 1) <= 122) { len = 2; }
+            var e = _khanij_element(p + i, len);
+            var count, after = _khanij_read_count(p, n, i + len);
+            if (e == 0 || count == 0) { return 0 - 1; }
+            if (_khanij_atoms_add(into, e, count, 1) == 0) { return 0 - 1; }
+            i = after;
+        } else { return 0 - 1; }
+    }
+    return i;
+}
+
+# The sum of the 118 counts at `counts`.
+#must_use
+fn _khanij_atoms_total(counts: *i64): i64 {
+    var sum = 0;
+    var z = 1;
+    while (z < 119) { sum = sum + counts[z]; z = z + 1; }
+    return sum;
+}
+
+# The ASCII byte that the UTF-8 character at byte `at` of the `n` at `p` stands for in a formula, and its length: a
+# digit for ₀ to ₉, `*` for the separators · • ∙ ⋅ and the byte itself for ASCII; (0, 1) for anything else.
+fn _khanij_formula_char(p, n, at): (i64, i64) {
+    var c = load8(p + at);
+    if (c < 128) { return (c, 1); }
+    if (c == 0xC2 && at + 1 < n) {
+        if (load8(p + at + 1) == 0xB7) { return (42, 2); }                      # ·
+    }
+    if (c == 0xE2 && at + 2 < n) {
+        var d = load8(p + at + 1);
+        var e = load8(p + at + 2);
+        if (d == 0x82 && e >= 0x80 && e <= 0x89) { return (e - 0x80 + 48, 3); }  # ₀ to ₉
+        # • ∙ ⋅
+        if ((d == 0x80 && e == 0xA2) || (d == 0x88 && e == 0x99) || (d == 0x8B && e == 0x85)) { return (42, 3); }
+    }
+    return (0, 1);
+}
+
+# Parses a formula into `out`:
+#   SiO2, SiO₂, KAlSi3O8                         elements with counts, in ASCII or subscript digits
+#   Mg3Si4O10(OH)2, K[AlSi3O8]                   groups, 16 deep at most
+#   CaSO4·2H2O, CuSO4*5H2O                       parts with a coefficient after · • ∙ ⋅ * or a full stop
+#   (Mg,Fe)2SiO4                                 a solid solution, all of whose elements are counted
+# KHANIJ_ERR_INVALID_MINERAL, with `out` left as it was, for anything else: no such element, charges, a zero or
+# fractional count, an empty formula or group, brackets that do not pair, a count above 4294967295, or a full stop
+# between digits, which could be a decimal point or a hydrate's. Spaces are ignored.
+fn khanij_formula_parse(text: cstring, out: *KhanijFormula): i64 {
+    if (text == 0) { return KHANIJ_ERR_INVALID_MINERAL; }
+    var len = strlen(text);
+    var s = alloc(len + 1);
+    if (s == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+    var n = 0;
+    var i = 0;
+    while (i < len) {
+        var c, w = _khanij_formula_char(text, len, i);
+        if (c == 0) { return KHANIJ_ERR_INVALID_MINERAL; }
+        store8(s + n, c);
+        n = n + 1;
+        i = i + w;
+    }
+    i = 0;
+    while (i < n) {
+        if (load8(s + i) == 46) {
+            if (i > 0 && i + 1 < n) {
+                var a = load8(s + i - 1);
+                var b = load8(s + i + 1);
+                if (a >= 48 && a <= 57 && b >= 48 && b <= 57) { return KHANIJ_ERR_INVALID_MINERAL; }
+            }
+            store8(s + i, 42);
+        }
+        i = i + 1;
+    }
+    var sum: i64[119];
+    var z = 0;
+    while (z < 119) { sum[z] = 0; z = z + 1; }
+    var at = 0;
+    while (at < n) {
+        var end = at;
+        while (end < n && load8(s + end) != 42) { end = end + 1; }
+        while (at < end && (load8(s + at) == 32 || (load8(s + at) >= 9 && load8(s + at) <= 13))) { at = at + 1; }
+        if (at < end) {
+            var part: i64[119];
+            z = 0;
+            while (z < 119) { part[z] = 0; z = z + 1; }
+            var times, from = _khanij_read_count(s, end, at);
+            if (times == 0) { return KHANIJ_ERR_INVALID_MINERAL; }
+            if (_khanij_read_group(s, end, from, 0, &part) != end || _khanij_atoms_total(&part) == 0) {
+                return KHANIJ_ERR_INVALID_MINERAL;
+            }
+            z = 1;
+            while (z < 119) {
+                if (_khanij_atoms_add(&sum, z, part[z], times) == 0) { return KHANIJ_ERR_INVALID_MINERAL; }
+                z = z + 1;
+            }
+        }
+        at = end + 1;
+    }
+    if (_khanij_atoms_total(&sum) == 0) { return KHANIJ_ERR_INVALID_MINERAL; }
+    var into: *i64 = out;
+    z = 0;
+    while (z < 119) { into[z] = sum[z]; z = z + 1; }
+    return KHANIJ_OK;
+}
+
+# How many atoms a formula has; it stops at 4294967295, as Rust's u32 does.
+#must_use
+fn khanij_formula_total_atoms(f: *KhanijFormula): i64 {
+    var n = _khanij_atoms_total(f);
+    if (n > _KHANIJ_MAX_COUNT) { return _KHANIJ_MAX_COUNT; }
+    return n;
+}
+
+# How many atoms of an element a formula has; 0 for one it lacks, or that does not exist.
+#must_use
+fn khanij_formula_count(f: *KhanijFormula, symbol: cstring): i64 {
+    if (symbol == 0) { return 0; }
+    var z = _khanij_element(symbol, strlen(symbol));
+    if (z == 0) { return 0; }
+    var counts: *i64 = f;
+    return counts[z];
+}
+
+# khanij_formula_parse of a mineral's formula.
+fn khanij_mineral_parsed_formula(m: *KhanijMineral, out: *KhanijFormula): i64 {
+    return khanij_formula_parse(m.formula, out);
+}
+
+# The standard atomic weights by atomic number, u, or 0 for the elements that have none: the CIAAW's table of 2024
+# (Prohaska et al. 2022, with its revisions of Zr, Gd and Lu). Where that gives a range, over the materials found in
+# nature, this is its abridged value.
+var _khanij_atomic_weights: f64[118] = {
+    1.0080, 4.002602, 6.94, 9.0121831, 10.81, 12.011, 14.007, 15.999, 18.998403162, 20.1797,
+    22.98976928, 24.305, 26.9815384, 28.085, 30.973761998, 32.06, 35.45, 39.95, 39.0983, 40.078,
+    44.955907, 47.867, 50.9415, 51.9961, 54.938043, 55.845, 58.933194, 58.6934, 63.546, 65.38,
+    69.723, 72.630, 74.921595, 78.971, 79.904, 83.798, 85.4678, 87.62, 88.905838, 91.222,
+    92.90637, 95.95, 0.0, 101.07, 102.90549, 106.42, 107.8682, 112.414, 114.818, 118.710,
+    121.760, 127.60, 126.90447, 131.293, 132.90545196, 137.327, 138.90547, 140.116, 140.90766, 144.242,
+    0.0, 150.36, 151.964, 157.249, 158.925354, 162.500, 164.930329, 167.259, 168.934219, 173.045,
+    174.96669, 178.486, 180.94788, 183.84, 186.207, 190.23, 192.217, 195.084, 196.966570, 200.592,
+    204.38, 207.2, 208.98040, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 232.0377,
+    231.03588, 238.02891, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+
+# The standard atomic weight of an element, u; a NaN for a number that is no element's, and for elements without a
+# stable or long-lived isotope (Tc, Pm, Po to Ac, Np and beyond), which have no standard weight.
+#must_use
+fn khanij_atomic_weight(z): f64 {
+    if (z < 1 || z > KHANIJ_ELEMENTS) { return F64_NAN; }
+    if (_khanij_atomic_weights[z - 1] == 0.0) { return F64_NAN; }
+    return _khanij_atomic_weights[z - 1];
+}
+
+# A formula's molar mass, g/mol, as (code, value). KHANIJ_ERR_DOMAIN for one without atoms, KHANIJ_ERR_NOT_FOUND when an
+# element of it has no standard atomic weight.
+#must_use
+fn khanij_formula_molecular_weight(f: *KhanijFormula): (i64, f64) {
+    var counts: *i64 = f;
+    var h: f64 = 0.0;
+    var l: f64 = 0.0;
+    var z = 1;
+    while (z <= KHANIJ_ELEMENTS) {
+        if (counts[z] > 0) {
+            var w: f64 = khanij_atomic_weight(z);
+            if (_khanij_nan(w) == 1) { return (KHANIJ_ERR_NOT_FOUND, F64_NAN); }
+            var ph, pl = _khanij_two_prod(f64_from(counts[z]), w);
+            var ah, al = _khanij_dd_add(h, l, ph, pl);
+            h = ah; l = al;
+        }
+        z = z + 1;
+    }
+    if (!(h > 0.0)) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    return (KHANIJ_OK, h);
+}
+
+# A mineral's molar mass, g/mol, from its formula: (code, value). A solid solution's counts all its elements, as
+# khanij_formula_parse does.
+#must_use
+fn khanij_mineral_molecular_weight(m: *KhanijMineral): (i64, f64) {
+    var f: KhanijFormula;
+    var e = khanij_mineral_parsed_formula(m, &f);
+    if (e != KHANIJ_OK) { return (e, F64_NAN); }
+    var e2, w = khanij_formula_molecular_weight(&f);
+    return (e2, w);
+}

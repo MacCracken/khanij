@@ -1,0 +1,53 @@
+# logging.cyr — khanij's log level and its warnings, on lib/sakshi.cyr. Compiled only with `-D KHANIJ_LOGGING`, Rust's
+# `logging` feature; a program that defines it adds `sakshi` to its stdlib leaves.
+#
+# Three calls warn, those that Rust's did: khanij_grid_new, khanij_grid_set and khanij_column_add_layer, when they
+# refuse. They say nothing before khanij_log_init, as Rust's went nowhere without a subscriber.
+
+#ifdef KHANIJ_LOGGING
+# The level set by khanij_log_init, or −1.
+var _khanij_log_level = -1;
+
+# Sets the log level from the environment variable KHANIJ_LOG, `warn` when it is unset or not understood, and returns
+# it: 0 off, 1 error, 2 warn, 3 info, 4 debug, 5 trace. KHANIJ_LOG is a list with commas of levels, as words in any case
+# or numbers, and `khanij=<level>`; the last `khanij` item wins, then the last level. Only the first call decides. The
+# level is sakshi's, so the whole process shares it: call this before starting threads.
+fn khanij_log_init(): i64 {
+    if (_khanij_log_level >= 0) { return _khanij_log_level; }
+    var level = -1;
+    var text = getenv("KHANIJ_LOG");
+    if (text != 0) { level = _khanij_log_list(text); }
+    if (level < 0) { level = SK_WARN; }
+    _khanij_log_level = level;
+    sakshi_set_level(level);
+    return level;
+}
+
+# The level a list asks for, or −1 when an item is not understood or there is none.
+#must_use
+fn _khanij_log_list(text: cstring): i64 {
+    var any = -1;
+    var own = -1;
+    var i = 0;
+    while (1 == 1) {
+        var p, n = _khanij_list_item(text, i);
+        if (p == 0) { break; }
+        var mine = 0;
+        if (n > 7) { mine = memeq(p, "khanij=", 7); }
+        if (mine == 1) { p = p + 7; n = n - 7; }
+        var level = _khanij_list_find("off,error,warn,info,debug,trace", p, n, 1);
+        if (n == 1 && level < 0) { level = _khanij_list_find("0,1,2,3,4,5", p, n, 0); }
+        if (level < 0) { return 0 - 1; }
+        if (mine == 1) { own = level; } else { any = level; }
+        i = i + 1;
+    }
+    if (own >= 0) { return own; }
+    return any;
+}
+
+# Warns, once khanij_log_init has been called.
+fn _khanij_warn(message: cstring): i64 {
+    if (_khanij_log_level < SK_WARN) { return 0; }
+    return sakshi_warn(message, strlen(message));
+}
+#endif

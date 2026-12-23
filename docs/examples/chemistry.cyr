@@ -1,0 +1,59 @@
+# chemistry.cyr — the bridge to kimiya: reactions, polymorphs, lattice energy and ions. It needs kimiya and hisab:
+#
+#   cyrius deps --features chemistry
+#   cyrius build docs/examples/chemistry.cyr build/chemistry && ./build/chemistry
+
+include "lib/hisab.cyr"
+include "lib/kimiya.cyr"
+include "dist/khanij.cyr"
+include "dist/khanij-chemistry.cyr"
+
+# Prints a C string.
+fn put(s: cstring): i64 { return print(s, strlen(s)); }
+
+# Prints x with `places` decimals.
+fn say(x: f64, places): i64 {
+    var text[400];
+    return print(&text, fmt_float_fixed_buf(load64(&x), &text, places));
+}
+
+# Runs the example: 0, or 1 when a call refuses.
+fn main() {
+    alloc_init();
+    println("=== Limestone to lime: CaCO3(s) -> CaO(s) + CO2(g) ===");
+    var calcite: KhanijSpecies;
+    calcite.formula = "CaCO3(s)"; calcite.amount = 1.0;
+    var made: i64[4];                                   # two species, one after the other
+    var lime: *KhanijSpecies = &made;
+    lime.formula = "CaO(s)"; lime.amount = 1.0;
+    var gas: *KhanijSpecies = lime + 1;
+    gas.formula = "CO2(g)"; gas.amount = 1.0;
+    var e = 0;
+    var x: f64 = 0.0;
+    e, x = khanij_reaction_enthalpy(lime, 2, &calcite, 1);
+    if (e != KHANIJ_OK) { return 1; }
+    put("Enthalpy:     "); say(x, 2); println(" kJ/mol");
+    e, x = khanij_reaction_gibbs(lime, 2, &calcite, 1);
+    if (e != KHANIJ_OK) { return 1; }
+    put("Gibbs energy: "); say(x, 2); println(" kJ/mol at 25 °C");
+    e, x = khanij_equilibrium_temperature(lime, 2, &calcite, 1);
+    if (e != KHANIJ_OK) { return 1; }
+    put("Equilibrium:  "); say(x, 1); println(" K");
+
+    println("\n=== Water ===");
+    var c, stable = khanij_stable_polymorph("H2O(l)", "H2O(g)", 298.15);
+    if (c != KHANIJ_OK) { return 1; }
+    put("Stable at 298.15 K: "); println(stable);
+    c, stable = khanij_stable_polymorph("H2O(l)", "H2O(g)", 400.0);
+    if (c != KHANIJ_OK) { return 1; }
+    put("Stable at 400 K:    "); println(stable);
+
+    println("\n=== Ions ===");
+    e, x = khanij_ionic_radius("Na", 1);
+    if (e != KHANIJ_OK) { return 1; }
+    put("Na+ has a radius of "); say(x, 0); println(" pm");
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

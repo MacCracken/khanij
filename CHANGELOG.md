@@ -4,6 +4,54 @@ All notable changes to khanij are documented in this file.
 
 ## [Unreleased]
 
+## [2.0.0] - Unreleased
+
+khanij is written in Cyrius (6.7.24). The Rust crate said which features to carry over, and all 280 of its public functions have a counterpart.
+Accuracy decided the numbers: where 1.1.1 and the exact value differ, the exact value is what 2.0.0 gives, and each conflict is in the
+[register](docs/adr/003-divergences.md) with both values. The [migration guide](docs/guides/migration-2.0.md) says what each part became.
+
+### Breaking
+
+- **The language and the API.** Functions are `khanij_*`; what was a `Result` or an `Option` is a code and a value; structs are filled through a
+  pointer. No Cargo feature is left: the formulas of `thermodynamics`, `fluids`, `mechanics`, `weather` and `soorat-compat` are in the core,
+  and what needs kimiya or pravash itself is a bundle of its own.
+- **Renamed**, for what they are: `ice_velocity_depth_integrated` is `khanij_ice_surface_velocity`. `WalthersLaw`, an empty type, is a function.
+  `CrystalVisualization::system` is the enum, not text. The other names are in the guide.
+- **Classifiers have a "none".** A NaN, or a negative size, rate or share, gives `KHANIJ_NONE` where 1.1.1 gave its last class (a NaN grain was a
+  boulder).
+- **An impossible input gives a NaN** where 1.1.1 gave 0 or a value held in range without saying so: a porosity over 1, a recovery over
+  100 %, a negative age, a density of 0.
+- **Molar masses** refuse an element without a standard atomic weight, where 1.1.1 took a mass number.
+
+### Changed: results
+
+- **Ages.** ln(1 + D/P) keeps its digits for small ratios: D/P = 1e-17 gave U–Pb an age of 0 and gives 6.4e-8 years. Radiocarbon's constant is ln 2/5730,
+  not 0.00012097: the age at 35 % is 8678.50 years, not 8678.37.
+- **Constants from their sources.** Standard gravity 9.80665 m/s² (was 9.81), R 8.31446261815324 J/(mol·K) (was 8.314 and 8.314462618), Earth's mean
+  radius 6371.0087714 km (was 6371), atomic weights of the CIAAW (2024), cell parameters of halite, quartz, calcite and diamond to the digits their papers have.
+- **Soils.** Rawls's conductivities as printed: loamy sand 61.1 mm/h (was 61), clay loam 2.3 (was 2). Fractions that sum to 0.99 or 1.01 are accepted, as
+  1.1.1 documented and did not do.
+- **The TAS diagram.** The corner of trachyte and rhyolite is (69, 13), not (71.8, 13.5), and a point on a border falls to one side by an exact test.
+- **Heat.** erf is correctly rounded (was good to 1e-7), so intrusion temperatures and cooling times move in the seventh digit.
+- **Wells.** W(u) from its series and continued fraction, to a few units in the last place (errors reached 7e-13).
+- **Stresses.** Principal stresses without cancellation: near equal ones 1.1.1's errors reached 1.3e-5.
+- **Tonnage–grade curves** have correctly rounded cutoffs. Rust's were often an ulp off, which moved a block that lies at a cutoff to the wrong side.
+
+### Added
+
+- **One error limit for every function**, 16 times what the inputs' own rounding allows, checked against 800-bit arithmetic over at least 300
+  rows a function. The worst seen is 2.9. The same rows give the same bits on x86_64, aarch64 and Windows
+  ([ADR 002](docs/adr/002-truth-and-bits.md)).
+- `khanij_atomic_weight`, and molar masses without kimiya.
+- JSON both ways for `TimeInterval` and `WeatheringReaction` too, so that every type has it. The documents are 1.1.1's.
+- Fuzzers for the formula and JSON parsers, and one that gives every numerical function arbitrary bits.
+
+### Performance
+
+- Slower than Rust, as was accepted for accuracy: most functions by 1 to 20 times, those that work out angles in degrees or test borders exactly by
+  up to 540. In nanoseconds, Rust → Cyrius: `c14_age` 5 → 21, `well_function` 12,683 → 25,078, `formula_parse_simple` 176 → 1,661, `classify_tas`
+  13 → 2,619, `erosion_rate` 14 → 7,620 ([all figures](docs/benchmarks-rust-v-cyrius.md)).
+
 ## [1.1.1] - 2026-12-15
 
 P(-1) hardening pass: toolchain and dependency refresh, a review of every

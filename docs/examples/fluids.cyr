@@ -1,0 +1,41 @@
+# fluids.cyr — the bridge to pravash: khanij's fluids as its materials, and the start of a surface water run. It needs
+# pravash:
+#
+#   cyrius deps --features fluids
+#   cyrius build docs/examples/fluids.cyr build/fluids && ./build/fluids
+
+include "lib/pravash.cyr"
+include "dist/khanij.cyr"
+include "dist/khanij-fluids.cyr"
+
+# Prints a C string.
+fn put(s: cstring): i64 { return print(s, strlen(s)); }
+
+# Prints x with `places` decimals.
+fn say(x: f64, places): i64 {
+    var text[400];
+    return print(&text, fmt_float_fixed_buf(load64(&x), &text, places));
+}
+
+# Runs the example: 0, or 1 when a call refuses.
+fn main() {
+    alloc_init();
+    var brine: KhanijFluid;
+    var material: PvFluidMaterial;
+    if (khanij_fluid_brine(0.1, &brine) != KHANIJ_OK) { return 1; }
+    if (khanij_fluid_material(&brine, &material) != KHANIJ_OK) { return 1; }
+    put("A 10% brine: "); say(material.density, 0); put(" kg/m³, "); say(material.viscosity * 1000.0, 2);
+    println(" mPa·s");
+
+    var config: PvFluidConfig = khanij_surface_water_config(10.0, 5.0, 0.2);
+    var t, code = config.validate();
+    if (is_err_result(t) == 1) { return 1; }
+    put("Surface water over "); say(config.bounds_max.x, 0); put(" m by "); say(config.bounds_max.y, 0); println(" m");
+    var drop: PvFluidParticle = khanij_water_particle(1.0, 2.0);
+    put("A particle of "); say(drop.mass, 0); put(" kg at ("); say(drop.position.x, 0); put(", ");
+    say(drop.position.y, 0); println(")");
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

@@ -1,0 +1,89 @@
+# dating.cyr — carbon-14, U-Pb on zircon and a Rb-Sr isochron. Rust 1.1.1's dating.rs.
+#
+#   cyrius build docs/examples/dating.cyr build/dating && ./build/dating
+
+include "dist/khanij.cyr"
+
+# Prints a C string.
+fn put(s: cstring): i64 { return print(s, strlen(s)); }
+
+# Prints x with `places` decimals.
+fn say(x: f64, places): i64 {
+    var text[400];
+    return print(&text, fmt_float_fixed_buf(load64(&x), &text, places));
+}
+
+# Prints an enum's name, which is its JSON text without the quotes.
+fn say_name(type, value): i64 {
+    var e, text = khanij_to_json(type, value);
+    if (e != KHANIJ_OK) { return put("none"); }
+    return print(text + 1, strlen(text) - 2);
+}
+
+var RATIOS: f64[4] = {0.2, 0.8, 2.5, 5.0};                 # ⁸⁷Rb/⁸⁶Sr of four minerals
+
+# Prints a closure temperature after its label.
+fn say_closure(system, mineral: cstring, label: cstring): i64 {
+    var e, t = khanij_closure_temperature(system, mineral);
+    if (e != KHANIJ_OK) { return 1; }
+    put(label); say(t, 0); println(" C");
+    return 0;
+}
+
+# Runs the example: 0, or 1 when a call refuses.
+fn main() {
+    alloc_init();
+    println("=== Carbon-14 Dating: Charcoal from Archaeological Site ===");
+    println("Sample retains 35% of modern C-14");
+    var e, age = khanij_c14_age(0.35);
+    if (e != KHANIJ_OK) { return 1; }
+    put("Age with the 5730-year half-life: "); say(age, 0); println(" years BP");
+    var c, conventional = khanij_c14_conventional_age(0.35);
+    if (c != KHANIJ_OK) { return 1; }
+    put("Conventional radiocarbon age (Libby): "); say(conventional, 0); println(" years BP");
+    put("Verification: fraction remaining = "); say(khanij_c14_fraction_remaining(age), 4); println("");
+    var at: KhanijStratigraphicPosition;
+    if (khanij_classify_age(age / 1000000.0, &at) != KHANIJ_OK) { return 1; }
+    put("Epoch: "); put(khanij_epoch_name(at.epoch)); println(" (well within the Quaternary)");
+
+    println("\n=== U-Pb Zircon Dating ===");
+    put("U-238 decay constant: "); say(khanij_isotope_decay_constant(KHANIJ_U238_PB206) * 10000000000.0, 5);
+    println(" x 10^-10 yr^-1");
+    put("U-238 half-life: "); say(khanij_isotope_half_life_years(KHANIJ_U238_PB206) / 1000000000.0, 3); println(" Ga");
+    var least: f64 = 0.0;
+    var most: f64 = 0.0;
+    least, most = khanij_isotope_useful_range(KHANIJ_U238_PB206);
+    put("Useful range: "); say(least / 1000000.0, 0); put(" Ma - "); say(most / 1000000.0, 0); println(" Ma");
+    e, age = khanij_isotope_age(KHANIJ_U238_PB206, 0.18);
+    if (e != KHANIJ_OK) { return 1; }
+    put("Zircon Pb206/U238 = 0.18 -> age = "); say(age / 1000000000.0, 1); println(" Ga");
+    if (say_closure(KHANIJ_U238_PB206, "zircon", "Zircon U-Pb closure temperature: ") != 0) { return 1; }
+    if (say_closure(KHANIJ_U238_PB206, "apatite", "Apatite U-Pb closure temperature: ") != 0) { return 1; }
+
+    println("\n=== Rb-Sr Isochron Dating: Granodiorite Whole-Rock ===");
+    var slope: f64 = ganita_f64_expm1_cr(khanij_isotope_decay_constant(KHANIJ_RB87_SR87) * 1200000000.0);
+    var points: f64[8];
+    println("Analysed 4 mineral separates (87Rb/86Sr vs 87Sr/86Sr):");
+    for (var i = 0; i < 4; i = i + 1) {
+        points[2 * i] = RATIOS[i];
+        points[2 * i + 1] = 0.704 + slope * RATIOS[i];
+        put("  Sample "); print_num(i + 1); put(": x = "); say(points[2 * i], 3); put(", y = ");
+        say(points[2 * i + 1], 6); println("");
+    }
+    var f, t, initial = khanij_isochron_age(KHANIJ_RB87_SR87, &points, 4);
+    if (f != KHANIJ_OK) { return 1; }
+    var ga: f64 = t;
+    var ratio: f64 = initial;
+    put("Isochron age: "); say(ga / 1000000000.0, 2); println(" Ga");
+    put("Initial 87Sr/86Sr: "); say(ratio, 4); println("");
+
+    println("\n=== Closure Temperature Reference ===");
+    if (say_closure(KHANIJ_K40_AR40, "hornblende", "  hornblende   (K40Ar40): ") != 0) { return 1; }
+    if (say_closure(KHANIJ_K40_AR40, "biotite", "  biotite      (K40Ar40): ") != 0) { return 1; }
+    if (say_closure(KHANIJ_RB87_SR87, "muscovite", "  muscovite    (Rb87Sr87): ") != 0) { return 1; }
+    if (say_closure(KHANIJ_SM147_ND143, "garnet", "  garnet       (Sm147Nd143): ") != 0) { return 1; }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

@@ -1,137 +1,57 @@
 # Architecture
 
-## Module Map
+khanij is a library of functions over `f64`s and plain structs: nothing runs in the background and nothing is shared, but for the log level.
+The core is one bundle, `dist/khanij.cyr`; two bridges have a bundle each ([ADR 004](../adr/004-bridges.md)).
 
-| Module | Feature | Lines | Key Types | Purpose |
-|--------|---------|-------|-----------|---------|
-| `crystal` | always | 75 | `CrystalSystem` | 7 crystal system classifications with symmetry order |
-| `crystallography` | always | 616 | `UnitCell`, `MillerIndex` | Unit cell geometry, Bragg diffraction, d-spacing |
-| `dating` | always | 731 | `IsotopeSystem`, `IsochronPoint` | Radiometric dating (U-Pb, K-Ar, Rb-Sr, C-14), isochron ages |
-| `error` | always | 44 | `KhanijError`, `Result<T>` | Shared error types via thiserror |
-| `formula` | always | 587 | `Formula` | Mineral formula parser (e.g. `"CaCO3"` to element-count map), validated against the periodic table |
-| `geochemistry` | always | 996 | `MajorOxides`, `TasClassification`, `AsiClassification` | Major oxide analysis, TAS classification, Mg#, Rayleigh fractionation |
-| `glaciology` | always | 536 | `GlacierType` | Glen's flow law, basal sliding, mass balance, isostatic adjustment |
-| `grid` | always | 683 | `GeologicGrid`, `GeologicLayer`, `GeologicUnit`, `StratigraphicColumn`, `StrikeDip` | 2D geologic grid, stratigraphic columns, structural orientation |
-| `hydrothermal` | always | 306 | `HydrothermalConditions`, `AlterationZone` | Hydrothermal ore formation, metal solubility, alteration zones |
-| `mineral` | always | 762 | `Mineral`, `MohsHardness`, `Luster` | Mineral properties, hardness scale, luster classification |
-| `ore` | always | 596 | `OreDeposit`, `DepositType`, `ResourceCategory`, `TonnageGradePoint` | Ore deposit modeling, cutoff grade, NPV, tonnage-grade curves |
-| `rock` | always | 513 | `Rock`, `RockType`, `GeologicalProcess` | Rock classification, bulk density, porosity, rock cycle transitions |
-| `sediment` | always | 423 | `SedimentSource`, `SedimentSink`, `BudgetResult` | Source-to-sink sediment budget, transport capacity, denudation rate |
-| `soil` | always | 1182 | `SoilProfile`, `SoilHorizon`, `SoilComposition`, `SoilTexture`, `SoilOrder`, `SoilFertility`, `SoilPhClass`, `HorizonType` | USDA soil classification, texture, hydraulic conductivity, CEC |
-| `stratigraphy` | always | 500 | `SystemsTract`, `SeaLevelCycle`, `DepositionalEnvironment`, `WalthersLaw`, `ParasequenceBoundary` | Sequence stratigraphy, sea-level cycles, accommodation space |
-| `tectonics` | always | 460 | `BoundaryType`, `EulerPole`, `SubductionZone`, `RidgeType` | Plate tectonics, Euler poles, spreading rates, ocean floor age |
-| `texture` | always | 461 | `GrainSize`, `IgneousTexture`, `MetamorphicFabric`, `Roundness`, `Sorting` | Petrographic texture, Wentworth scale, phi/mm conversion |
-| `timescale` | always | 793 | `Eon`, `Era`, `Period`, `Epoch`, `TimeInterval`, `StratigraphicPosition` | Geologic timescale with absolute age ranges (Ma) |
-| `volcanic` | always | 517 | `Vei`, `MagmaType`, `MagmaComposition` | VEI classification, magma viscosity, eruption columns, pyroclastic flows |
-| `weathering` | always | 671 | (free functions) | Physical/chemical weathering rates, erosion modeling |
-| `stability` | `chemistry` | 334 | (free functions) | Gibbs free energy, mineral polymorph stability via kimiya |
-| `geothermal` | `thermodynamics` | 724 | `MetamorphicFacies` | Heat flow, thermal gradients, metamorphic facies via ushma |
-| `hydrology` | `fluids` | 1018 | `TransportRegime` | Darcy flow, Shields parameter, Hjulstrom, well drawdown via pravash |
-| `rock_mechanics` | `mechanics` | 1248 | `FailureMode` | Seismic velocities, Mohr-Coulomb failure, slope stability via dravya |
-| `logging` | `logging` | 25 | (init function) | tracing-subscriber setup with `KHANIJ_LOG` env filter |
-| `bridge` | always | 228 | (free functions) | Primitive-value conversions for dravya, ushma, kimiya quantities |
-| `integration::soorat` | `soorat-compat` | 287 | `GeologicGridVisualization`, `CrystalVisualization`, `StratColumnVisualization`, `StrikeDipMarker` | Visualization data for soorat |
+## Modules
 
-**Total**: ~15,500 lines across 28 source files (+ `lib.rs`).
+In the order of the bundle, where each may use those above it. The manifest's `[lib]` is that list; no file in `src/` includes another.
 
-## Design Principles
+| Module | What it has |
+|---|---|
+| `special`, `special_data` | erf and erfc, correctly rounded, from pramana ([generated](../../scripts/vendor_pramana.py)) |
+| `mathx` | double-double sums, products, quotients and roots; angles in degrees; e^x for a double-double; Arrhenius factors; E₁ |
+| `error` | the codes `KHANIJ_ERR_*` and their texts |
+| `text` | lists of words inside a string: element symbols, minerals, log levels |
+| `logging` | `KHANIJ_LOG` and three warnings, only with `-D KHANIJ_LOGGING` |
+| `crystal`, `crystallography` | the seven systems; unit cells, Miller indices, d-spacings, Bragg's law |
+| `mineral` | 15 minerals; Mohs, Vickers and Knoop hardness |
+| `formula` | formulas with subscripts, hydrates and solid solutions; atomic weights and molar masses |
+| `rock` | 13 rocks; densities, porosity, the rock cycle |
+| `ore` | deposits, cutoff grade, present value, tonnage–grade curves |
+| `geochemistry` | oxide analyses, the TAS diagram, alumina saturation, Mg number, fractional crystallisation |
+| `soil` | the USDA triangle, horizons, orders, pH, conductivity |
+| `dating` | seven isotope systems, radiocarbon, isochrons, closure temperatures |
+| `glaciology`, `volcanic`, `hydrothermal`, `geothermal` | ice; magma and eruptions; alteration and ore grade; heat, facies, intrusions |
+| `weathering`, `hydrology`, `sediment`, `stratigraphy` | weathering and climate; grains, wells and flow; budgets; sea level and systems tracts |
+| `tectonics`, `texture`, `timescale` | plates and slabs; grain sizes and sorting; the ICS chart v2026/06 |
+| `rock_mechanics` | eight materials; seismic velocities, Mohr–Coulomb, slopes, weathered rock |
+| `grid`, `soorat` | maps and columns; what soorat needs to draw them, crystals and strike–dip marks |
+| `bridge` | conversions between quantities of other libraries |
+| `json` | every type to and from JSON |
+| `chemistry` (bridge) | reactions, polymorphs, lattice energy and ions, on kimiya |
+| `fluids` (bridge) | khanij's fluids and a surface-water run, for pravash |
 
-- **Flat library crate** -- no workspace, no internal binaries. All modules live under `src/`.
-- **Feature-gating for optional AGNOS dependencies** -- consumers pull only what they need. The core 20 modules are always available; 5 modules require feature flags.
-- **f64 precision throughout** -- geology and geophysics demand double precision for age calculations, pressure-temperature modeling, and coordinate transforms.
-- **`#[must_use]` on pure functions** -- compile-time enforcement that callers use computed results.
-- **`#[non_exhaustive]` on enums** -- public enums (`CrystalSystem`, `RockType`, `DepositType`, `BoundaryType`, `SoilTexture`, `Vei`, etc.) are non-exhaustive, allowing future variants without breaking changes. Four predate the rule and stay exhaustive until 2.0, since adding the attribute is itself a breaking change: `SoilFertility`, `AlterationZone`, `FailureMode`, `TransportRegime`.
-- **All public types derive `Serialize` + `Deserialize`** -- every struct and enum is serde-ready for JSON/TOML/etc. interchange (`WeatheringReaction` and `TimeInterval` borrow `'static` data, so the former is serialize-only and the latter deserializes only from `'static` input).
-- **Validated types stay valid through serde** -- types with validating constructors (`MohsHardness`, `SoilComposition`, `Rock`, `OreDeposit`, `GeologicGrid`, `StratigraphicColumn`) deserialize via `#[serde(try_from = ...)]`, so invalid JSON is rejected instead of bypassing the constructor.
-- **hisab for numerical methods** -- integration and root-finding come from the AGNOS math crate (e.g. the Theis well function). Closed forms are used where they exist (the weathering, NPV and viability integrals), and the error function needed by the Jaeger conduction solutions is a private Abramowitz & Stegun 7.1.26 implementation, since hisab has none.
-- **tracing for instrumentation** -- structured logging on multi-step computations.
-- **`Option<T>` over panics** -- fallible operations return `Option` or `Result` rather than panicking. `MohsHardness::new` and `Formula::parse` return `Option`, `GeologicGrid::try_set` returns `Result`, lookup functions return `Option`. No library code path panics: out-of-range grid access returns `None`, oversized inputs are capped (`MAX_CUTOFF_STEPS`, `MAX_PROFILE_STEPS`), formula nesting is limited to 16 levels.
-- **NaN propagates** -- numeric functions return NaN (or `None`) for NaN input rather than letting `f64::min`/`max` turn it into a plausible-looking extreme. Enum classifiers expect finite input; where NaN handling is defined it is documented (`classify_vei`, `classify_tas` / `try_classify_tas`, `classify_failure_mode`, `transport_regime`, `classify_systems_tract`).
-- **Sign conventions** -- functions taking a dravya `StressTensor` use dravya's tension-positive convention; scalar normal stresses and confining pressures are compression-positive (see `rock_mechanics`).
-- **thiserror for errors** -- `KhanijError` variants use thiserror derive, keeping error handling idiomatic.
+## How a number is computed
 
-## Data Flow
+1. An argument that has no answer is refused before any arithmetic: a code with a NaN, or a NaN where the function has no code.
+2. A constant that a source gives in decimals, and that takes part in a difference, a quotient or an exponent, has a low part beside it.
+3. Sums that can cancel are taken in double-double and rounded once. Angles in degrees are reduced before π enters, so sin 180° is 0.
+4. Elementary functions are ganita's correctly rounded ones, and a fused multiply-add is written as one, so that every target does the same.
 
-```
-               Core types                          Processes
-          ┌──────────────┐               ┌─────────────────────┐
-          │  mineral      │               │  weathering          │
-          │  crystal      │──────────────>│  sediment            │
-          │  rock         │               │  volcanic            │
-          │  soil         │               │  tectonics           │
-          │  formula      │               │  glaciology          │
-          └──────────────┘               │  hydrothermal        │
-                                          └─────────────────────┘
-                                                    │
-          ┌──────────────┐                          │
-          │  Time/Class   │                          │
-          │  timescale    │<─────────────────────────┘
-          │  dating       │
-          │  texture      │
-          │  geochemistry │
-          │  stratigraphy │
-          └──────────────┘
+3 and 4 are what makes the results the same on every target. [ADR 002](../adr/002-truth-and-bits.md) says how both claims are checked.
 
-          ┌──────────────┐
-          │  Spatial       │
-          │  grid          │
-          └──────────────┘
+## Things that are not obvious
 
-          ┌──────────────────────────────────────────┐
-          │  Feature-gated extensions                  │
-          │                                            │
-          │  stability     ← chemistry  (kimiya)       │
-          │  geothermal    ← thermodynamics (ushma)    │
-          │  hydrology     ← fluids (pravash)          │
-          │  rock_mechanics← mechanics (dravya)        │
-          │  weathering*   ← weather (badal)           │
-          └──────────────────────────────────────────┘
+- A class is an `i64`, and `KHANIJ_NONE` is −1. Do not index a table with one before checking it.
+- Lengths are in the unit the parameter's name ends in: `_m`, `_km`, `_mm`, `_cm`. Angles are in degrees where the name says `deg` and in
+  radians where it says `rad`.
+- Stresses in a `KhanijStress` are positive in tension; a normal stress or confining pressure given as one number is positive in
+  compression.
+- A struct has only 8-byte slots, so an array of them is an array of words; a pointer to a struct steps by whole structs (`p + 1`).
+- `lib/` is vendored by `cyrius deps` and never edited.
 
-  * weathering has both always-on functions and weather-gated extensions
-```
+## Who uses it
 
-All modules import `crate::error`. Core modules do not import each other. Feature-gated modules extend core functionality by combining khanij's domain types with external AGNOS crate capabilities.
-
-## Feature Independence
-
-Each optional feature can be enabled independently. No cross-feature imports exist:
-
-- `chemistry` enables `stability` and extends `mineral` and `weathering` with kimiya thermochemistry -- does not require `thermodynamics` or `fluids`.
-- `thermodynamics` enables `geothermal` with ushma heat transfer -- does not require `chemistry` or `fluids`.
-- `fluids` enables `hydrology` with pravash fluid dynamics -- does not require `chemistry` or `thermodynamics`.
-- `mechanics` enables `rock_mechanics` with dravya material science -- does not require any other optional feature.
-- `weather` extends `weathering` with badal atmospheric state -- does not require any other optional feature.
-- `logging` enables tracing-subscriber output -- orthogonal to all science features.
-
-A consumer can use `--features chemistry` without pulling in ushma, pravash, dravya, or badal, and vice versa. The `hydrothermal` module is always available despite its name -- it does not require any feature flag.
-
-Default features: none. All optional features are opt-in.
-
-## Dependencies
-
-### Required
-
-| Crate | Purpose |
-|-------|---------|
-| `hisab` | Numerical methods -- integration, interpolation, special functions (AGNOS crate) |
-| `serde` | Serialization for all public types |
-| `thiserror` | Derive `Error` for `KhanijError` |
-| `tracing` | Structured instrumentation |
-
-### Optional (feature-gated)
-
-| Crate | Feature | Purpose |
-|-------|---------|---------|
-| `kimiya` | `chemistry` | Thermochemistry database, Gibbs energy, dissolution kinetics (AGNOS crate) |
-| `ushma` | `thermodynamics` | Heat transfer, thermal state functions (AGNOS crate) |
-| `pravash` | `fluids` | Fluid dynamics, buoyancy, shallow-water modeling (AGNOS crate) |
-| `dravya` | `mechanics` | Material properties, stress tensors, failure criteria (AGNOS crate) |
-| `badal` | `weather` | Atmospheric state, climate parameters (AGNOS crate) |
-| `tracing-subscriber` | `logging` | Log output formatting and env-based filtering |
-
-### Dev-only
-
-| Crate | Purpose |
-|-------|---------|
-| `criterion` | Benchmarking |
-| `serde_json` | Test serialization round-trips |
+kiran (terrain, textures), joshua (tectonics, erosion, eruptions), badal (weathering as a climate feedback), pravash (sediment), kimiya
+(mineral compositions).
