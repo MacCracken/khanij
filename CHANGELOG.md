@@ -4,7 +4,7 @@ All notable changes to khanij are documented in this file.
 
 ## [Unreleased]
 
-## [2.0.0] - Unreleased
+## [2.0.0] - 2026-12-23
 
 khanij is written in Cyrius (6.7.24). The Rust crate said which features to carry over, and all 280 of its public functions have a counterpart.
 Accuracy decided the numbers: where 1.1.1 and the exact value differ, the exact value is what 2.0.0 gives, and each conflict is in the

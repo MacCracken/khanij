@@ -2,7 +2,7 @@
 
 > Refreshed every release. `CLAUDE.md` has the process; this file has the state.
 
-- **Version**: `VERSION` says 1.1.1, the last Rust release. The tree is 2.0.0, not yet released.
+- **Version**: 2.0.0, the port to Cyrius. 1.1.1 was the last Rust release.
 - **Toolchain**: Cyrius 6.7.24, pinned in `cyrius.cyml`.
 - **Source**: 33 modules in `src/`, 280 public functions of Rust 1.1.1 all carried over. `rust-old/` is the crate, as text.
 - **Dependencies**: the standard library. For the bridges: hisab 3.6.0, kimiya 2.0.3, pravash 2.0.1.

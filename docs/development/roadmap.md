@@ -71,6 +71,8 @@ What is copied or stood in for here until a library has it ([ADR 004](../adr/004
 - [ ] More minerals (15 → 50) and rocks (13 → 30)
 - [ ] Atom positions in the crystal view; a column view from a column with ages
 - [ ] kiran: terrain from geological models; joshua: scenarios
+- [ ] Sediment transport coupled with pravash's SPH solver
+- [ ] CI: a gate on test coverage (80 %), and one on benchmark regressions
 
 **P2** — petrology (reactions, phase diagrams), structural geology (faults, folds, stereonets), geophysics (gravity, magnetics, resistivity),
 fossils and biostratigraphy, geostatistics. Mohs number → yield strength; oxide analysis → formula.
