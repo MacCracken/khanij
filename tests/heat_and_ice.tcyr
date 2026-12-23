@@ -1,0 +1,553 @@
+# heat_and_ice.tcyr — glaciers, volcanoes, hydrothermal ore and the earth's heat: what each function refuses in each of
+# its arguments, the limits it answers with, the borders of the classes, and the typical constants beside their sources.
+# The numbers are scripts/oracle/cases.py's truths, rounded to doubles.
+
+include "dist/khanij.cyr"
+
+# The double with these bits.
+fn load_f64(bits): f64 { var b = bits; return load64(&b); }
+# The double before a positive x.
+fn below(x: f64): f64 { return load_f64(load64(&x) - 1); }
+# The double after a positive x.
+fn above(x: f64): f64 { return load_f64(load64(&x) + 1); }
+# The bits of x.
+fn bits(x: f64): i64 { return load64(&x); }
+
+# The one NaN that the library gives, to the bit, from a function that has no code.
+fn nan(x: f64, what: cstring): i64 { return assert_eq(bits(x), 0x7FF8000000000000, what); }
+# The very double.
+fn is(x: f64, want: f64, what: cstring): i64 { return assert(x == want, what); }
+# Within 2^-50 of the size of the truth, or the truth when it is infinite.
+fn near(x: f64, want: f64, what: cstring): i64 {
+    if (x == want) { return assert(1, what); }
+    var d: f64 = f64_sub(x, want) / want;
+    return assert(d < 0.000000000000001 && d > -0.000000000000001, what);
+}
+
+# f(a[0], …, a[n − 1]) as 64 bits.
+fn call(f, n, a: *f64): i64 {
+    if (n == 1) { return fncall1(f, load64(a)); }
+    if (n == 2) { return fncall2(f, load64(a), load64(a + 1)); }
+    if (n == 3) { return fncall3(f, load64(a), load64(a + 1), load64(a + 2)); }
+    if (n == 4) { return fncall4(f, load64(a), load64(a + 1), load64(a + 2), load64(a + 3)); }
+    return fncall5(f, load64(a), load64(a + 1), load64(a + 2), load64(a + 3), load64(a + 4));
+}
+
+# `f` answers for the n arguments in `good`, and gives `none` when one of them is a NaN, or the impossible value in
+# `bad`. An argument with nothing impossible has the same value in both.
+fn refuses(f, n, good: *f64, bad: *f64, none, what: cstring): i64 {
+    var a: f64[5];
+    for (var j = 0; j < n; j = j + 1) { a[j] = good[j]; }
+    assert(call(f, n, &a) != none, what);
+    for (var i = 0; i < n; i = i + 1) {
+        a[i] = F64_NAN;
+        assert_eq(call(f, n, &a), none, "... and refuses a NaN");
+        a[i] = bad[i];
+        if (bad[i] != good[i]) { assert_eq(call(f, n, &a), none, "... and an impossible argument"); }
+        a[i] = good[i];
+    }
+    return 0;
+}
+
+const _NAN_BITS = 0x7FF8000000000000;
+
+# x of a function that has a code: a NaN only when code and NaN come together, and 987 when they do not.
+fn coded(e, x: f64): f64 {
+    if (e == KHANIJ_ERR_DOMAIN && bits(x) == _NAN_BITS) { return x; }
+    if (e != KHANIJ_OK || x != x) { return 987.0; }
+    return x;
+}
+# khanij_heat_flux as one number.
+fn flux(k: f64, a: f64, d: f64, s: f64, z: f64): f64 {
+    var e, x = khanij_heat_flux(k, a, d, s, z);
+    return coded(e, x);
+}
+# khanij_rock_thermal_diffusivity as one number.
+fn diffusivity(k: f64, r: f64, c: f64): f64 {
+    var e, x = khanij_rock_thermal_diffusivity(k, r, c);
+    return coded(e, x);
+}
+# khanij_volatile_pressure as one number.
+fn volatile(n: f64, t: f64, v: f64): f64 {
+    var e, x = khanij_volatile_pressure(n, t, v);
+    return coded(e, x);
+}
+# khanij_intrusion_cooling_time as one number.
+fn cooling_time(m: f64, c: f64, t: f64, a: f64, k: f64): f64 {
+    var e, x = khanij_intrusion_cooling_time(m, c, t, a, k);
+    return coded(e, x);
+}
+
+var glen_good: f64[1] = {-10.0};
+var glen_cold: f64[1] = {-273.2};
+var glen_warm: f64[1] = {0.1};
+var flow_good: f64[3] = {100000.0, -10.0, 3.0};
+var flow_cold: f64[3] = {100000.0, -273.2, -3.0};
+var flow_warm: f64[3] = {100000.0, 0.1, 0.0};
+var slide_good: f64[2] = {100000.0, 1000000.0};
+var slide_bad: f64[2] = {100000.0, -1000000.0};
+var balance_good: f64[2] = {2.0, 0.5};
+var balance_bad: f64[2] = {-2.0, -0.5};
+var line_good: f64[2] = {3000.0, -10.0};
+var thick_good: f64[1] = {3000.0};
+var thick_bad: f64[1] = {-3000.0};
+var relax_good: f64[2] = {1000000000000000000000.0, 3000000.0};
+var relax_bad: f64[2] = {-1000000000000000000000.0, -3000000.0};
+var relax_flat: f64[2] = {1000000000000000000000.0, 0.0};
+var rebound_good: f64[1] = {1000000000000000000000.0};
+var rebound_bad: f64[1] = {-1000000000000000000000.0};
+var ice_good: f64[3] = {0.05, 200.0, -5.0};
+var ice_bad: f64[3] = {1.571, -200.0, 0.1};
+var ice_back: f64[3] = {-1.571, 200.0, -273.2};
+
+# Glaciers and the crust below them.
+fn test_ice(): i64 {
+    test_group("ice");
+    refuses(&khanij_glen_rate_factor, 1, &glen_good, &glen_cold, _NAN_BITS, "ice at −10 °C");
+    refuses(&khanij_glen_rate_factor, 1, &glen_good, &glen_warm, _NAN_BITS, "... which melts above 0 °C");
+    is(khanij_glen_rate_factor(-10.0), 0.00000000000000000000000035, "A* at −10 °C");
+    near(khanij_glen_rate_factor(0.0), 0.000000000000000000000002397477533444134, "A at the melting point");
+    near(khanij_glen_rate_factor(-40.0), load_f64(0x3A896E3AF5BFF21C), "A at −40 °C, 1.03e-26");
+    nan(khanij_glen_rate_factor(load_f64(1)), "the double above it");
+    is(khanij_glen_rate_factor(-273.15), 0.0, "ice at absolute zero is stiff");
+    nan(khanij_glen_rate_factor(-above(273.15)), "the double below it");
+
+    refuses(&khanij_glen_flow_law, 3, &flow_good, &flow_cold, _NAN_BITS, "Glen's law");
+    refuses(&khanij_glen_flow_law, 3, &flow_good, &flow_warm, _NAN_BITS, "... at the other limits");
+    near(khanij_glen_flow_law(100000.0, -10.0, 3.0), 0.00000000035, "1 bar at −10 °C");
+    near(khanij_glen_flow_law(-100000.0, -10.0, 3.0), -0.00000000035, "a negative stress strains the other way");
+    near(khanij_glen_flow_law(-100000.0, -10.0, 4.0), -0.000035, "... for an even exponent too");
+    near(khanij_glen_flow_law(-100000.0, -10.0, 1.8), -0.00000000000000035000000000000017, "... and for a fraction");
+    is(khanij_glen_flow_law(0.0, -10.0, 3.0), 0.0, "no stress");
+    is(khanij_glen_flow_law(-F64_INFINITY, -10.0, 3.0), -F64_INFINITY, "no end of it");
+    is(khanij_glen_flow_law(-F64_INFINITY, -273.15, 3.0), -F64_INFINITY, "... on ice at absolute zero");
+    is(khanij_glen_flow_law(-load_f64(_BIG), -273.15, load_f64(_BIG)), -F64_INFINITY, "a power that outgrows the cold");
+    is(khanij_glen_flow_law(-load_f64(_BIG), -273.15, 3.0), 0.0, "... and one that does not");
+    nan(khanij_glen_flow_law(1.0, -10.0, F64_NAN), "1 to the power of a NaN");
+
+    refuses(&khanij_basal_sliding_velocity, 2, &slide_good, &slide_bad, _NAN_BITS, "sliding");
+    near(khanij_basal_sliding_velocity(100000.0, 1000000.0), 0.000001, "k·τ³/N");
+    near(khanij_basal_sliding_velocity(-100000.0, 1000000.0), -0.000001, "... the other way");
+    is(khanij_basal_sliding_velocity(1000.0, 0.0), F64_INFINITY, "ice afloat");
+    is(khanij_basal_sliding_velocity(1000.0, -0.0), F64_INFINITY, "... for either 0");
+    is(khanij_basal_sliding_velocity(-1000.0, -0.0), -F64_INFINITY, "... and direction");
+    nan(khanij_basal_sliding_velocity(0.0, 0.0), "ice afloat that nothing pulls");
+    nan(khanij_basal_sliding_velocity(F64_INFINITY, F64_INFINITY), "∞ over ∞");
+
+    refuses(&khanij_mass_balance, 2, &balance_good, &balance_bad, _NAN_BITS, "the mass balance");
+    is(khanij_mass_balance(0.5, 2.0), -1.5, "a glacier that shrinks");
+    nan(khanij_mass_balance(F64_INFINITY, F64_INFINITY), "∞ less ∞");
+    refuses(&khanij_equilibrium_line_altitude, 2, &line_good, &line_good, _NAN_BITS, "a glacier that ends undersea");
+    is(khanij_equilibrium_line_altitude(3000.0, -10.0), 1495.0, "... has its line halfway");
+    nan(khanij_equilibrium_line_altitude(F64_INFINITY, -F64_INFINITY), "between ∞ and −∞");
+
+    refuses(&khanij_isostatic_depression, 1, &thick_good, &thick_bad, _NAN_BITS, "the crust under ice");
+    near(khanij_isostatic_depression(3000.0), 833.6363636363636, "... of 3 km");
+    refuses(&khanij_isostatic_relaxation_time, 2, &relax_good, &relax_bad, _NAN_BITS, "the mantle's flow back");
+    refuses(&khanij_isostatic_relaxation_time, 2, &relax_good, &relax_flat, _NAN_BITS, "... for a wavelength");
+    refuses(&khanij_isostatic_rebound_time, 1, &rebound_good, &rebound_bad, _NAN_BITS, "... and for Fennoscandia");
+    near(khanij_isostatic_relaxation_time(1000000000000000000000.0, 3000000.0), 4101.5690448709265, "4100 years");
+
+    refuses(&khanij_ice_surface_velocity, 3, &ice_good, &ice_bad, _NAN_BITS, "a glacier's surface");
+    refuses(&khanij_ice_surface_velocity, 3, &ice_good, &ice_back, _NAN_BITS, "... at the other limits");
+    near(khanij_ice_surface_velocity(0.05, 200.0, -5.0), 2.1376352625312864, "200 m of ice");
+    near(khanij_ice_surface_velocity(-0.05, 200.0, -5.0), -2.1376352625312864, "... down the other side");
+    near(khanij_ice_surface_velocity(1.5707963267948966, 1.0, -5.0), 0.000010701546001586601, "1 m on a wall");
+    nan(khanij_ice_surface_velocity(above(1.5707963267948966), 1.0, -5.0), "a slope past the vertical");
+    is(khanij_ice_surface_velocity(0.05, 0.0, -5.0), 0.0, "no ice");
+    is(khanij_ice_surface_velocity(-0.05, F64_INFINITY, -273.15), -F64_INFINITY, "no end of ice, however cold");
+    nan(khanij_ice_surface_velocity(0.0, F64_INFINITY, -5.0), "... on level ground");
+    return 0;
+}
+
+var visc_good: f64[2] = {50.0, 1200.0};
+var visc_bad: f64[2] = {-0.1, -273.2};
+var visc_much: f64[2] = {100.1, 1200.0};
+var column_good: f64[1] = {1000000.0};
+var column_bad: f64[1] = {-1000000.0};
+var runout_good: f64[2] = {10.0, 10.0};
+var runout_bad: f64[2] = {-10.0, -10.0};
+var runout_steep: f64[2] = {10.0, 90.1};
+var lava_good: f64[4] = {5.0, 100.0, 2.0, 2700.0};
+var lava_bad: f64[4] = {-5.0, -100.0, -2.0, -2700.0};
+var lava_past: f64[4] = {90.1, 100.0, 2.0, 2700.0};
+
+# Magma, eruptions and lava.
+fn test_fire(): i64 {
+    test_group("fire");
+    var a: f64 = 0.0;
+    var b: f64 = 0.0;
+    a, b = khanij_vei_ejecta_volume_m3(8); is(a, 1000000000000.0, "VEI 8 from"); is(b, F64_INFINITY, "... with no end");
+    a, b = khanij_vei_ejecta_volume_m3(7); is(b, 1000000000000.0, "VEI 7 to");
+    a, b = khanij_vei_ejecta_volume_m3(-1); nan(a, "no VEI −1"); nan(b, "... and no end of it");
+    a, b = khanij_vei_ejecta_volume_m3(9); nan(a, "no VEI 9"); nan(b, "... and no end of it");
+    assert_eq(khanij_classify_vei(F64_INFINITY), 8, "endless ejecta");
+    assert_eq(strlen(khanij_vei_description(9)), strlen(khanij_vei_description(-1)), "neither has a description");
+
+    assert_eq(khanij_classify_magma(0.0), KHANIJ_MAGMA_ULTRAMAFIC, "no silica");
+    assert_eq(khanij_classify_magma(100.0), KHANIJ_MAGMA_FELSIC, "nothing but silica");
+    assert_eq(khanij_classify_magma(above(100.0)), KHANIJ_NONE, "more than that");
+    assert_eq(khanij_classify_magma(F64_INFINITY), KHANIJ_NONE, "... and without end");
+    assert_eq(khanij_classify_magma(F64_NAN), KHANIJ_NONE, "a NaN");
+
+    refuses(&khanij_magma_viscosity, 2, &visc_good, &visc_bad, _NAN_BITS, "a basalt's viscosity");
+    refuses(&khanij_magma_viscosity, 2, &visc_good, &visc_much, _NAN_BITS, "... at the other limit");
+    near(khanij_magma_viscosity(50.0, 1200.0), 935891.6570956126, "50 % silica at 1200 °C");
+    is(khanij_magma_viscosity(50.0, -273.15), F64_INFINITY, "magma at absolute zero");
+    nan(khanij_magma_viscosity(50.0, -above(273.15)), "... and below it");
+
+    refuses(&khanij_eruption_column_height, 1, &column_good, &column_bad, _NAN_BITS, "an eruption column");
+    near(khanij_eruption_column_height(1000000.0), 7.4629752779973755, "1000 t/s");
+    is(khanij_eruption_column_height(0.0), 0.0, "no eruption");
+
+    refuses(&khanij_pyroclastic_flow_runout, 2, &runout_good, &runout_bad, _NAN_BITS, "a flow's runout");
+    refuses(&khanij_pyroclastic_flow_runout, 2, &runout_good, &runout_steep, _NAN_BITS, "... past the vertical");
+    near(khanij_pyroclastic_flow_runout(10.0, 0.2), 2864.7773401163176, "an angle of 0.2° is itself");
+    near(khanij_pyroclastic_flow_runout(10.0, 89.5), 0.0872686779075879, "... and so is one of 89.5°");
+    is(khanij_pyroclastic_flow_runout(10.0, 0.0), F64_INFINITY, "without friction");
+    is(khanij_pyroclastic_flow_runout(10.0, -0.0), F64_INFINITY, "... for either 0");
+    is(khanij_pyroclastic_flow_runout(10.0, 90.0), 0.0, "straight down");
+    is(khanij_pyroclastic_flow_runout(0.0, 10.0), 0.0, "from no height");
+    nan(khanij_pyroclastic_flow_runout(0.0, 0.0), "from no height without friction");
+    nan(khanij_pyroclastic_flow_runout(F64_INFINITY, 90.0), "straight down from ∞");
+
+    refuses(&khanij_lava_flow_velocity, 4, &lava_good, &lava_bad, _NAN_BITS, "lava on a slope");
+    refuses(&khanij_lava_flow_velocity, 4, &lava_good, &lava_past, _NAN_BITS, "... that is not past the vertical");
+    near(khanij_lava_flow_velocity(5.0, 100.0, 2.0, 2700.0), 30.76941112618759, "2 m of it on 5°");
+    near(khanij_lava_flow_velocity(90.0, 100.0, 2.0, 2700.0), 353.0394, "... and down a wall");
+    nan(khanij_lava_flow_velocity(170.0, 100.0, 1.0, 2700.0), "170°, whose sine is 10°'s");
+    nan(khanij_lava_flow_velocity(200.0, 100.0, 1.0, 2700.0), "200°");
+    nan(khanij_lava_flow_velocity(5.0, -100.0, 1.0, -2700.0), "two impossible signs");
+    is(khanij_lava_flow_velocity(5.0, 0.0, 1.0, 2700.0), F64_INFINITY, "lava without viscosity");
+    is(khanij_lava_flow_velocity(5.0, -0.0, 1.0, 2700.0), F64_INFINITY, "... for either 0");
+    is(khanij_lava_flow_velocity(0.0, 100.0, 1.0, 2700.0), 0.0, "on the flat");
+    is(khanij_lava_flow_velocity(5.0, 100.0, 0.0, 2700.0), 0.0, "no lava");
+    is(khanij_lava_flow_velocity(5.0, 100.0, 1.0, 0.0), 0.0, "lava without weight");
+    nan(khanij_lava_flow_velocity(0.0, 0.0, 1.0, 2700.0), "no viscosity on the flat");
+    return 0;
+}
+
+var metal_good: f64[2] = {320.0, 300.0};
+var metal_bad: f64[2] = {-273.2, -273.2};
+var grade_good: f64[5] = {0.000001, 300.0, 300.0, 0.1, 0.001};
+var grade_bad: f64[5] = {-0.000001, -273.2, -273.2, -0.1, -0.001};
+var grade_much: f64[5] = {0.000001, 300.0, 300.0, 1.5, 1.5};
+
+# Hydrothermal alteration and ore.
+fn test_ore_fluids(): i64 {
+    test_group("hydrothermal fluids");
+    assert_eq(khanij_classify_alteration(-273.15), KHANIJ_ALTERATION_UNALTERED, "absolute zero alters nothing");
+    assert_eq(khanij_classify_alteration(-above(273.15)), KHANIJ_NONE, "... and below it there is nothing");
+    assert_eq(khanij_classify_alteration(F64_INFINITY), KHANIJ_ALTERATION_POTASSIC, "∞");
+
+    refuses(&khanij_metal_solubility, 2, &metal_good, &metal_bad, _NAN_BITS, "a metal's solubility");
+    near(khanij_metal_solubility(400.0, 300.0), 0.3934693402873666, "100 °C above precipitation");
+    is(khanij_metal_solubility(300.0, 300.0), 0.0, "at it");
+    is(khanij_metal_solubility(200.0, 300.0), 0.0, "below it");
+    is(khanij_metal_solubility(F64_INFINITY, 300.0), 1.0, "without end");
+    refuses(&khanij_precipitation_rate, 2, &metal_good, &metal_bad, _NAN_BITS, "a precipitation rate");
+    is(khanij_precipitation_rate(300.0, 300.0), 1.0, "its peak");
+    near(khanij_precipitation_rate(330.0, 300.0), 0.6065306597126334, "one σ off");
+    nan(khanij_precipitation_rate(F64_INFINITY, F64_INFINITY), "∞ from ∞");
+
+    refuses(&khanij_estimated_ore_grade, 5, &grade_good, &grade_bad, _NAN_BITS, "an ore grade");
+    refuses(&khanij_estimated_ore_grade, 5, &grade_good, &grade_much, _NAN_BITS, "... of fractions up to 1");
+    near(khanij_estimated_ore_grade(0.000001, 300.0, 300.0, 0.1, 0.001), 0.0015, "half as much again");
+    is(khanij_estimated_ore_grade(0.001, 300.0, 300.0, 1.0, 1.0), 1.0, "nothing holds more metal than all of it");
+    is(khanij_estimated_ore_grade(F64_INFINITY, 300.0, 300.0, 0.2, 0.01),
+        khanij_estimated_ore_grade(0.00001, 300.0, 300.0, 0.2, 0.01), "the flux counts up to ten times 1e-6 m/s");
+    nan(khanij_estimated_ore_grade(-1.0, 300.0, 300.0, -0.5, 0.01), "two impossible signs");
+
+    test_group("typical precipitation temperatures, °C (Rust 1.1.1's round numbers)");
+    is(KHANIJ_PRECIPITATION_GOLD, 300.0, "gold");
+    is(KHANIJ_PRECIPITATION_COPPER, 350.0, "copper");
+    is(KHANIJ_PRECIPITATION_SILVER, 250.0, "silver");
+    is(KHANIJ_PRECIPITATION_LEAD, 200.0, "lead");
+    is(KHANIJ_PRECIPITATION_ZINC, 250.0, "zinc");
+    is(KHANIJ_PRECIPITATION_TIN, 400.0, "tin");
+    is(KHANIJ_PRECIPITATION_MOLYBDENUM, 500.0, "molybdenum");
+    is(KHANIJ_PRECIPITATION_TUNGSTEN, 450.0, "tungsten");
+    return 0;
+}
+
+const _BIG = 0x7FE0000000000000;        # the bits of 2^1023
+var flux_good: f64[5] = {2.5, 1.0, 400.0, 300.0, 1000.0};
+var flux_bad: f64[5] = {-2.5, -1.0, -400.0, -300.0, -1000.0};
+var flux_flat: f64[5] = {2.5, 1.0, 400.0, 300.0, 0.0};
+var deep_good: f64[3] = {288.0, 0.025, 1000.0};
+var deep_bad: f64[3] = {-1.0, 0.025, -1000.0};
+var diff_good: f64[3] = {2.5, 2700.0, 790.0};
+var diff_bad: f64[3] = {-2.5, -2700.0, -790.0};
+var diff_none: f64[3] = {2.5, 0.0, 0.0};
+var heat_good: f64[3] = {10.0, 790.0, -5.0};
+var heat_bad: f64[3] = {-10.0, -790.0, -5.0};
+var press_good: f64[3] = {2700.0, 9.8, 1000.0};
+var press_bad: f64[3] = {-2700.0, -9.8, -1000.0};
+var gibbs_good: f64[3] = {-1000.0, 298.0, -2.0};
+var gibbs_bad: f64[3] = {-1000.0, -298.0, -2.0};
+var gas_good: f64[3] = {1.0, 1000.0, 1.0};
+var gas_bad: f64[3] = {-1.0, -1000.0, -1.0};
+var gas_flat: f64[3] = {1.0, 1000.0, 0.0};
+
+# Heat flow, pressure and energy.
+fn test_heat(): i64 {
+    test_group("heat, pressure and energy");
+    var big: f64 = load_f64(_BIG);
+    refuses(&flux, 5, &flux_good, &flux_bad, _NAN_BITS, "a heat flow");
+    refuses(&flux, 5, &flux_good, &flux_flat, _NAN_BITS, "... through some depth");
+    is(flux(2.5, 1.0, 400.0, 300.0, 1000.0), 0.25, "2.5 W/(m·K) down 100 K in 1 km");
+    is(flux(2.5, 1.0, 300.0, 400.0, 1000.0), -0.25, "... and up it");
+    is(flux(big, big, 300.0, 300.0, 1.0), 0.0, "no difference, however well it conducts");
+    is(flux(0.0, 1.0, big, 0.0, 1.0), 0.0, "no conductivity, however hot");
+    is(flux(F64_INFINITY, 1.0, 400.0, 300.0, 1.0), F64_INFINITY, "no end of conductivity");
+    is(flux(2.5, 1.0, 400.0, 300.0, F64_INFINITY), 0.0, "no end of depth");
+    nan(flux(F64_INFINITY, 1.0, 300.0, 300.0, 1.0), "0·∞");
+    nan(flux(2.5, 1.0, F64_INFINITY, F64_INFINITY, 1.0), "∞ − ∞");
+
+    refuses(&khanij_temperature_at_depth, 3, &deep_good, &deep_bad, _NAN_BITS, "a geotherm");
+    is(khanij_temperature_at_depth(288.0, 0.025, 1000.0), 313.0, "1 km down");
+    is(khanij_temperature_at_depth(288.0, -0.25, 1152.0), 0.0, "down to absolute zero");
+    nan(khanij_temperature_at_depth(288.0, -0.25, above(1152.0)), "... and below it");
+    nan(khanij_temperature_at_depth(0.0, load_f64(0x9A70000000000000), load_f64(0x1A70000000000000)),
+        "... by 2^-1200 K, which no double holds");
+    nan(khanij_temperature_at_depth(load_f64(1), load_f64(0x9E60000000000001), load_f64(0x1E60000000000000)),
+        "... and by 2^-1126 K, from the least double at the surface");
+    is(khanij_temperature_at_depth(0.0, -0.25, 0.0), 0.0, "absolute zero at the surface");
+    is(khanij_temperature_at_depth(-0.0, -0.25, 0.0), 0.0, "... of either sign");
+    nan(khanij_temperature_at_depth(288.0, 0.0, F64_INFINITY), "0·∞");
+
+    refuses(&diffusivity, 3, &diff_good, &diff_bad, _NAN_BITS, "a rock's diffusivity");
+    refuses(&diffusivity, 3, &diff_good, &diff_none, _NAN_BITS, "... which has weight and takes up heat");
+    near(diffusivity(2.5, 2700.0, 790.0), 0.0000011720581340834505, "granite's");
+    is(diffusivity(0.0, 2700.0, 790.0), 0.0, "an insulator's");
+    nan(diffusivity(F64_INFINITY, F64_INFINITY, 1.0), "∞ over ∞");
+
+    refuses(&khanij_heat_stored, 3, &heat_good, &heat_bad, _NAN_BITS, "stored heat");
+    is(khanij_heat_stored(10.0, 790.0, -5.0), -39500.0, "10 kg that cool by 5 K");
+    is(khanij_heat_stored(big, big, 0.0), 0.0, "however much, that stays as warm");
+    nan(khanij_heat_stored(-10.0, -790.0, 5.0), "two impossible signs");
+    refuses(&khanij_lithostatic_pressure, 3, &press_good, &press_bad, _NAN_BITS, "the weight of rock");
+    is(khanij_lithostatic_pressure(2700.0, 10.0, 1000.0), 27000000.0, "1 km of it");
+    is(khanij_lithostatic_pressure(2700.0, 0.0, 1000.0), 0.0, "without gravity");
+    nan(khanij_lithostatic_pressure(-2700.0, 9.8, -1000.0), "two impossible signs");
+
+    refuses(&khanij_gibbs_energy, 3, &gibbs_good, &gibbs_bad, _NAN_BITS, "Gibbs' energy");
+    is(khanij_gibbs_energy(1000.0, 298.0, 2.0), 404.0, "H − TS");
+    nan(khanij_gibbs_energy(F64_INFINITY, 1.0, F64_INFINITY), "∞ − ∞");
+    refuses(&khanij_is_spontaneous, 3, &gibbs_good, &gibbs_bad, KHANIJ_NONE, "a reaction");
+    assert_eq(khanij_is_spontaneous(30000.0, 300.0, 100.0), 0, "at equilibrium nothing happens");
+    assert_eq(khanij_is_spontaneous(below(30000.0), 300.0, 100.0), 1, "... and just past it something does");
+    assert_eq(khanij_is_spontaneous(above(30000.0), 300.0, 100.0), 0, "... on one side");
+    assert_eq(khanij_is_spontaneous(-1.0, 0.0, -100.0), 1, "at absolute zero entropy does not count");
+    assert_eq(khanij_is_spontaneous(0.0, load_f64(1), 0.1), 1, "a −T·ΔS below the range is negative");
+    assert_eq(khanij_is_spontaneous(0.0, load_f64(1), -0.1), 0, "... or positive");
+    assert_eq(khanij_is_spontaneous(load_f64(1), load_f64(1), 0.9), 0, "the least ΔH is more than 0.9 of it");
+    assert_eq(khanij_is_spontaneous(load_f64(1), load_f64(1), 1.0), 0, "... as much as 1 of it");
+    assert_eq(khanij_is_spontaneous(load_f64(1), load_f64(1), 1.1), 1, "... and less than 1.1 of it");
+
+    refuses(&volatile, 3, &gas_good, &gas_bad, _NAN_BITS, "a gas's pressure");
+    refuses(&volatile, 3, &gas_good, &gas_flat, _NAN_BITS, "... in some room");
+    near(volatile(1.0, 1000.0, 1.0), 8314.46261815324, "1 mol/m³ at 1000 K");
+    is(volatile(big, 0.0, 1.0), 0.0, "none at absolute zero, however much gas");
+    is(volatile(0.0, big, 1.0), 0.0, "none without gas, however hot");
+    is(volatile(1.0, 1000.0, F64_INFINITY), 0.0, "none in no end of room");
+    nan(volatile(-1.0, -1000.0, 1.0), "two impossible signs");
+    nan(volatile(F64_INFINITY, 0.0, 1.0), "∞·0");
+    return 0;
+}
+
+# The facies at t °C and p GPa.
+fn facies(t: f64, p: f64, want, what: cstring): i64 { return assert_eq(khanij_classify_facies(t, p), want, what); }
+
+# Each border of the facies and the doubles beside it. A border as it is typed belongs to the class that the enum's
+# comments give it.
+fn test_facies(): i64 {
+    test_group("the borders of the metamorphic facies");
+    facies(200.0, 0.5, KHANIJ_FACIES_ZEOLITE, "200 °C");
+    facies(above(200.0), 0.5, KHANIJ_FACIES_GREENSCHIST, "... and above it");
+    facies(450.0, 0.5, KHANIJ_FACIES_GREENSCHIST, "450 °C");
+    facies(above(450.0), 0.5, KHANIJ_FACIES_AMPHIBOLITE, "... and above it");
+    facies(700.0, 0.5, KHANIJ_FACIES_AMPHIBOLITE, "700 °C");
+    facies(700.0, 0.8, KHANIJ_FACIES_AMPHIBOLITE, "... deeper down");
+    facies(above(700.0), 0.5, KHANIJ_FACIES_GRANULITE, "... and above it");
+    facies(300.0, 0.6, KHANIJ_FACIES_GREENSCHIST, "0.6 GPa");
+    facies(300.0, above(0.6), KHANIJ_FACIES_BLUESCHIST, "... and above it");
+    facies(100.0, 0.6, KHANIJ_FACIES_ZEOLITE, "0.6 GPa, cold");
+    facies(100.0, above(0.6), KHANIJ_FACIES_BLUESCHIST, "... and above it");
+    facies(below(500.0), 0.7, KHANIJ_FACIES_BLUESCHIST, "below 500 °C at 0.7 GPa");
+    facies(500.0, 0.7, KHANIJ_FACIES_AMPHIBOLITE, "... and at it");
+    facies(600.0, 1.2, KHANIJ_FACIES_AMPHIBOLITE, "1.2 GPa");
+    facies(600.0, above(1.2), KHANIJ_FACIES_ECLOGITE, "... and above it");
+    facies(450.0, 1.3, KHANIJ_FACIES_BLUESCHIST, "450 °C at 1.3 GPa");
+    facies(above(450.0), 1.3, KHANIJ_FACIES_ECLOGITE, "... and above it");
+    facies(500.0, 0.2, KHANIJ_FACIES_AMPHIBOLITE, "500 °C at 0.2 GPa");
+    facies(above(500.0), 0.2, KHANIJ_FACIES_CONTACT_HORNFELS, "... and above it");
+    facies(600.0, 0.3, KHANIJ_FACIES_AMPHIBOLITE, "0.3 GPa");
+    facies(600.0, below(0.3), KHANIJ_FACIES_CONTACT_HORNFELS, "... and below it");
+    facies(0.0, 0.0, KHANIJ_FACIES_ZEOLITE, "the surface");
+    facies(-273.15, 0.1, KHANIJ_FACIES_ZEOLITE, "absolute zero");
+    facies(-above(273.15), 0.1, KHANIJ_NONE, "... and below it");
+    facies(600.0, -1.0, KHANIJ_NONE, "a negative pressure");
+    facies(F64_NAN, 2.0, KHANIJ_NONE, "a NaN temperature");
+    facies(600.0, F64_NAN, KHANIJ_NONE, "a NaN pressure");
+    facies(F64_INFINITY, 0.5, KHANIJ_FACIES_GRANULITE, "no end of heat");
+
+    test_group("facies at a depth");
+    refuses(&khanij_facies_at_depth, 4, &depth_good, &depth_bad, KHANIJ_NONE, "20 km down");
+    assert_eq(khanij_facies_at_depth(20.0, 25.0, 15.0, 2700.0), KHANIJ_FACIES_AMPHIBOLITE, "515 °C and 0.53 GPa");
+    assert_eq(khanij_facies_at_depth(-5.0, 25.0, 15.0, -2700.0), KHANIJ_NONE, "two impossible signs");
+    assert_eq(khanij_facies_at_depth(20.0, -25.0, 15.0, 2700.0), KHANIJ_NONE, "a gradient past absolute zero");
+    assert_eq(khanij_facies_at_depth(-5.0, 25.0, 15.0, 0.0), KHANIJ_NONE, "above ground, without weight");
+    assert_eq(khanij_facies_at_depth(0.0, 25.0, 15.0, -2700.0), KHANIJ_NONE, "a negative density, without depth");
+    assert_eq(khanij_facies_at_depth(20.0, -10.0, 15.0, 2700.0), KHANIJ_FACIES_ZEOLITE, "... and one that is not");
+    assert_eq(khanij_facies_at_depth(20.0, 25.0, -273.15, 2700.0), KHANIJ_FACIES_GREENSCHIST,
+        "a surface at absolute zero");
+    assert_eq(khanij_facies_at_depth(20.0, 25.0, -above(273.15), 2700.0), KHANIJ_NONE, "... and the double below it");
+    assert_eq(khanij_facies_at_depth(load_f64(1), 49.0, 35.0, load_f64(_BIG)), KHANIJ_FACIES_ZEOLITE,
+        "a product that is small, of a factor that is not");
+    return 0;
+}
+var depth_good: f64[4] = {20.0, 25.0, 15.0, 2700.0};
+var depth_bad: f64[4] = {-20.0, 25.0, -273.2, -2700.0};
+
+var cool_good: f64[5] = {1473.0, 573.0, 50.0, 0.000001, 100000000.0};
+var cool_bad: f64[5] = {-1473.0, -573.0, -50.0, -0.000001, -1.0};
+var cool_none: f64[5] = {1473.0, 573.0, 0.0, 0.0, 100000000.0};
+var when_good: f64[5] = {1473.0, 573.0, 800.0, 50.0, 0.000001};
+var when_bad: f64[5] = {-1473.0, -573.0, -800.0, -50.0, -0.000001};
+var when_none: f64[5] = {799.0, 801.0, 573.0, 0.0, 0.0};
+var when_much: f64[5] = {800.0, 800.0, 1473.0, 50.0, 0.000001};
+var ring_good: f64[4] = {10.0, 50.0, 1473.15, 573.15};
+var ring_bad: f64[4] = {10.0, -50.0, -1473.15, -573.15};
+
+# Sheets of magma that cool, and the rock beside them.
+fn test_intrusions(): i64 {
+    test_group("a sheet that cools");
+    var m: f64 = 1473.0;
+    var c: f64 = 573.0;
+    var k: f64 = 0.000001;
+    var tiny: f64 = load_f64(1);
+    var big: f64 = load_f64(_BIG);
+    var small: f64 = load_f64(0x01A56E1FC2F8F359);      # 1e-300
+    var hot: f64 = load_f64(0x7E37E43C8800759C);        # 1e300
+    var much: f64 = load_f64(0x6974E718D7D7625A);       # 1e200
+    refuses(&khanij_intrusion_cooling, 5, &cool_good, &cool_bad, _NAN_BITS, "the centre's temperature");
+    refuses(&khanij_intrusion_cooling, 5, &cool_good, &cool_none, _NAN_BITS, "... of a sheet with a width");
+    near(khanij_intrusion_cooling(m, c, 50.0, k, 100000000.0), 1472.6337431842996, "after three years");
+    is(khanij_intrusion_cooling(m, c, 50.0, k, 0.0), m, "when it is emplaced");
+    is(khanij_intrusion_cooling(m, c, 50.0, k, F64_INFINITY), c, "in the end");
+    is(khanij_intrusion_cooling(m, c, F64_INFINITY, k, 1.0), m, "a sheet without end");
+    nan(khanij_intrusion_cooling(m, c, F64_INFINITY, k, F64_INFINITY), "... in the end");
+    is(khanij_intrusion_cooling(m, c, F64_INFINITY, big, big), m, "... however fast and long it cools");
+    is(khanij_intrusion_cooling(m, F64_INFINITY, 50.0, k, 1.0), F64_INFINITY, "heat without end around it");
+    is(khanij_intrusion_cooling(m, F64_INFINITY, 50.0, k, 0.00000000000000000001), F64_INFINITY, "... from the start");
+    is(khanij_intrusion_cooling(m, F64_INFINITY, 50.0, k, 0.0), m, "... but not at it");
+    nan(khanij_intrusion_cooling(m, F64_INFINITY, 50.0, k, -1.0), "... nor before it");
+    nan(khanij_intrusion_cooling(m, F64_INFINITY, F64_INFINITY, k, 1.0), "... nor through a sheet without end");
+    nan(khanij_intrusion_cooling(F64_INFINITY, c, 50.0, k, F64_INFINITY), "magma without end of heat, in the end");
+    nan(khanij_intrusion_cooling(F64_INFINITY, c, small, 1.0, F64_INFINITY), "... of a thin sheet");
+    near(khanij_intrusion_cooling(hot, 0.0, small, much, much), load_f64(0x165BA394CE53F797),
+        "2z/√π of 1e300 K, for a z below the range");
+    near(khanij_intrusion_cooling(small, hot, 27.0, 0.25, 1.0), 0.0000000000000000005237048923789256,
+        "1e-300 K in 1e300 K, of which erfc(27) arrives");
+
+    test_group("... down to a target");
+    refuses(&cooling_time, 5, &when_good, &when_bad, _NAN_BITS, "the time to a target");
+    refuses(&cooling_time, 5, &when_good, &when_none, _NAN_BITS, "... between the two temperatures");
+    refuses(&cooling_time, 5, &when_good, &when_much, _NAN_BITS, "... and not at one of them");
+    near(cooling_time(m, c, 800.0, 50.0, k), 12088056447.27994, "383 years");
+    near(cooling_time(m, c, below(m), 50.0, k), 18617256.788692724, "215 days to the last double below the magma's");
+    is(cooling_time(m, c, 800.0, big, k), F64_INFINITY, "a time above the range of a double");
+    near(cooling_time(much, 0.0, load_f64(0x16687E92154EF7AC), small, 1.0),
+        load_f64(0x695A9D3A760747A9), "from 1e200 K to 1e-200 K in a sheet of 1e-300 m: 1e200/π s");
+    is(cooling_time(m, c, 800.0, F64_INFINITY, k), F64_INFINITY, "a sheet without end");
+    is(cooling_time(F64_INFINITY, c, 800.0, 50.0, k), F64_INFINITY, "magma without end of heat");
+    is(cooling_time(m, c, 800.0, 50.0, F64_INFINITY), 0.0, "heat that leaves at once");
+    nan(cooling_time(m, c, 800.0, F64_INFINITY, F64_INFINITY), "∞ over ∞");
+    nan(cooling_time(F64_INFINITY, c, F64_INFINITY, 50.0, k), "a target that is the magma's");
+    nan(cooling_time(F64_INFINITY, c, 800.0, 50.0, F64_INFINITY), "heat without end that leaves at once");
+
+    test_group("the rock beside it");
+    var half: f64 = 1023.15;
+    refuses(&khanij_contact_aureole_temperature, 4, &ring_good, &ring_bad, _NAN_BITS, "the peak at 10 m");
+    m = 1473.15;
+    c = 573.15;
+    near(khanij_contact_aureole_temperature(0.0, 50.0, m, c), half, "halfway at the contact");
+    near(khanij_contact_aureole_temperature(tiny, 50.0, m, c), half, "... and at the first double outside it");
+    near(khanij_contact_aureole_temperature(tiny, big, m, c), half, "... of a sheet of any width");
+    near(khanij_contact_aureole_temperature(1.0, F64_INFINITY, m, c), half, "... and without end");
+    near(khanij_contact_aureole_temperature(big, F64_INFINITY, m, c), half, "... at any distance from it");
+    near(khanij_contact_aureole_temperature(900.0, 50.0, m, c), 596.0735442800719, "900 m out");
+    is(khanij_contact_aureole_temperature(-tiny, 50.0, m, c), m, "the first double inside");
+    is(khanij_contact_aureole_temperature(-50.0, 50.0, m, c), m, "the centre");
+    is(khanij_contact_aureole_temperature(-below(100.0), 50.0, m, c), m, "the last double inside");
+    near(khanij_contact_aureole_temperature(-100.0, 50.0, m, c), half, "the contact on the other side");
+    near(khanij_contact_aureole_temperature(-1000.0, 50.0, m, c), 596.0735442800719, "900 m out on that side");
+    is(khanij_contact_aureole_temperature(F64_INFINITY, 50.0, m, c), c, "far away");
+    is(khanij_contact_aureole_temperature(-F64_INFINITY, 50.0, m, c), c, "... and on the other side");
+    is(khanij_contact_aureole_temperature(F64_INFINITY, big, m, c), c, "far from a sheet of any width");
+    is(khanij_contact_aureole_temperature(-F64_INFINITY, big, m, c), c, "... and on the other side");
+    is(khanij_contact_aureole_temperature(-F64_MAX, big, m, c), m, "all other doubles are inside that one");
+    is(khanij_contact_aureole_temperature(1.0, 0.0, m, c), c, "beside no sheet");
+    is(khanij_contact_aureole_temperature(1.0, 0.0, F64_INFINITY, c), c, "... however hot");
+    nan(khanij_contact_aureole_temperature(F64_NAN, 0.0, m, c), "... at no distance");
+    nan(khanij_contact_aureole_temperature(0.0, 0.0, m, c), "in no sheet, which no limit settles");
+    nan(khanij_contact_aureole_temperature(F64_INFINITY, F64_INFINITY, m, c), "∞ beside ∞");
+    nan(khanij_contact_aureole_temperature(-F64_INFINITY, F64_INFINITY, m, c), "... and on the other side");
+    near(khanij_contact_aureole_temperature(100000000000000000000.0, 1.0, 1000000000000000000000000.0, 300.0),
+        5139.4144903828665, "the far branch: 0.4839414490382867·a/d of the difference");
+    near(khanij_contact_aureole_temperature(hot, small, hot, 0.0), load_f64(0x0194BDECF83E9CC7),
+        "... for a d/a above the range");
+    return 0;
+}
+
+# A typical value: the very one, and from lo to hi with a share `off` to spare on either side.
+fn typical(x: f64, want: f64, lo: f64, hi: f64, off: f64, what: cstring): i64 {
+    is(x, want, what);
+    return assert(x >= lo * (1.0 - off) && x <= hi * (1.0 + off), "... which is what is measured");
+}
+# A conductivity in W/(m·K), beside a range in 1e-3 cal/(cm·s·K).
+fn conducts(x: f64, want: f64, lo: f64, hi: f64, what: cstring): i64 {
+    return typical(x, want, 0.4184 * lo, 0.4184 * hi, 0.01, what);
+}
+
+# The typical constants of common rocks, with what is measured.
+fn test_rock_constants(): i64 {
+    test_group("conductivities, 1e-3 cal/(cm·s·K) (Robertson 1988, USGS Open-File Report 88-441)");
+    conducts(KHANIJ_CONDUCTIVITY_GRANITE, 2.5, 5.75, 6.47, "granite: 3.50 + 0.090 for each % of quartz, 25 to 33 %");
+    conducts(KHANIJ_CONDUCTIVITY_BASALT, 1.7, 3.60, 4.70, "basalt without pores, dry to wet");
+    conducts(KHANIJ_CONDUCTIVITY_SANDSTONE, 2.3, 3.50, 12.50, "sandstone without pores, 0 to 100 % of quartz");
+    conducts(KHANIJ_CONDUCTIVITY_LIMESTONE, 2.5, 5.90, 7.90, "limestone");
+    conducts(KHANIJ_CONDUCTIVITY_MARBLE, 2.9, 6.70, 6.90, "marble");
+    conducts(KHANIJ_CONDUCTIVITY_SHALE, 1.5, 1.48, 3.63, "shale without quartz, all water to all rock");
+    conducts(KHANIJ_CONDUCTIVITY_GNEISS, 2.7, 5.08, 10.74, "gneiss, across and along its layers");
+    conducts(KHANIJ_CONDUCTIVITY_QUARTZITE, 5.0, 7.00, 12.60, "quartzite");
+
+    test_group("specific heats, J/(kg·K), 0 to 200 °C (Goranson 1942, in Robertson 1988, table 12)");
+    typical(KHANIJ_SPECIFIC_HEAT_GRANITE, 790.0, 650.0, 950.0, 0.0, "granite");
+    typical(KHANIJ_SPECIFIC_HEAT_BASALT, 840.0, 850.0, 1040.0, 0.02, "basalt");
+    typical(KHANIJ_SPECIFIC_HEAT_SANDSTONE, 920.0, 930.0, 930.0, 0.02, "sandstone, at 50 °C");
+    typical(KHANIJ_SPECIFIC_HEAT_LIMESTONE, 840.0, 830.0, 1000.0, 0.0, "limestone, at 50 °C");
+    typical(KHANIJ_SPECIFIC_HEAT_MARBLE, 880.0, 790.0, 1000.0, 0.0, "marble");
+    typical(KHANIJ_SPECIFIC_HEAT_SHALE, 760.0, 770.0, 770.0, 0.02, "shale, at 50 °C");
+    typical(KHANIJ_SPECIFIC_HEAT_GNEISS, 800.0, 740.0, 1010.0, 0.0, "gneiss");
+    typical(KHANIJ_SPECIFIC_HEAT_QUARTZITE, 740.0, 700.0, 970.0, 0.0, "quartzite");
+    return 0;
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_ice();
+    test_fire();
+    test_ore_fluids();
+    test_heat();
+    test_facies();
+    test_intrusions();
+    test_rock_constants();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

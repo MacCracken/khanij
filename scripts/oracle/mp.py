@@ -1,4 +1,4 @@
-"""Reals of 800 bits, from the system's MPFR library through ctypes, for the truth gate (ADR 002).
+"""Reals of 800 bits, from the system's MPFR library through ctypes, for the truth gate (ADR 002). KHANIJ_PREC sets another number of bits.
 
     python3 -I -B scripts/oracle/mp.py          # self-checks against published digits
 
@@ -7,13 +7,15 @@ operators. No Python package is needed.
 """
 import ctypes
 import ctypes.util
+import contextlib
 import math
+import os
 from fractions import Fraction
 
 _m = ctypes.CDLL(ctypes.util.find_library("mpfr") or "libmpfr.so.6")
 _T = ctypes.c_byte * 32         # mpfr_t on LP64
 _P, _I, _L = ctypes.c_void_p, ctypes.c_int, ctypes.c_long
-PREC = 800
+PREC = int(os.environ.get("KHANIJ_PREC", "800"))
 
 ONE = "exp expm1 log log1p log2 log10 sin cos tan asin acos atan sqrt cbrt erf erfc eint".split()
 TWO = "add sub mul div pow atan2 hypot fmod".split()
@@ -30,6 +32,10 @@ for _n in ("nan_p", "inf_p", "zero_p", "sgn"):
 _m.mpfr_get_exp.argtypes, _m.mpfr_get_exp.restype = [_P], _L
 _m.mpfr_floor.argtypes = [_P, _P]
 _m.mpfr_get_version.restype = ctypes.c_char_p
+for _end in ("emin", "emax"):                               # MPFR's widest exponents, so that no step of a truth is 0 or ∞
+    _widest, _set = getattr(_m, "mpfr_get_%s_%s" % (_end, _end[1:])), getattr(_m, "mpfr_set_" + _end)
+    _widest.restype, _set.argtypes = _L, [_L]
+    _set(_widest())
 for _n in ONE:
     getattr(_m, "mpfr_" + _n).argtypes = [_P, _P, _I]
 for _n in TWO:
@@ -145,8 +151,32 @@ M.__rmul__ = lambda a, b: mul(b, a)
 M.__rtruediv__ = lambda a, b: div(b, a)
 M.__rpow__ = lambda a, b: pow_(b, a)
 
-PI, EULER = M(), M()
-_m.mpfr_const_pi(PI.v, 0)
+
+
+def pi():
+    """pi to the precision in force, which `bits` may have raised."""
+    r = M()
+    _m.mpfr_const_pi(r.v, 0)
+    return r
+
+
+@contextlib.contextmanager
+def bits(n):
+    """At least n bits for the results computed inside."""
+    global PREC
+    before, PREC = PREC, max(PREC, n)
+    try:
+        yield
+    finally:
+        PREC = before
+
+
+def exponent(a):
+    """e of a = m * 2^e with 1/2 <= |m| < 1, for an a that is finite and not 0."""
+    return _m.mpfr_get_exp(a.v)
+
+
+PI, EULER = pi(), M()
 _m.mpfr_const_euler(EULER.v, 0)
 INF, NAN = M(math.inf), M(math.nan)
 
@@ -163,13 +193,11 @@ def e1(u):
 
 
 def ulp(t):
-    """The spacing of binary64 at the real t (the subnormal spacing at 0)."""
+    """The spacing of binary64 at the real t: the subnormal spacing at 0, and the greatest one for all beyond the greatest double."""
     if t.zero():
         return M(2.0 ** -1074)
     e = _m.mpfr_get_exp(t.v)                    # t = m * 2^e, 1/2 <= |m| < 1
-    if e > 1024:
-        return INF
-    return M(math.ldexp(1.0, max(e - 53, -1074)))
+    return M(math.ldexp(1.0, min(max(e - 53, -1074), 971)))
 
 
 def self_check():

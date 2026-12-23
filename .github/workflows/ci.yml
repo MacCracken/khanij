@@ -26,6 +26,8 @@ jobs:
         part: [files, truth, suites, foreign, last]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Python 3.14
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -44,12 +46,9 @@ jobs:
           WINEDEBUG=-all WINEDLLOVERRIDES='mscoree=;mshtml=' wine wineboot --init
 
       - name: Install the Cyrius toolchain
-        # The pin in cyrius.cyml is the only place that names the version.
+        # The release that cyrius.cyml pins, held to the sum in scripts/toolchain.sha256.
         run: |
-          set -e
-          CYRIUS_VERSION="$(grep '^cyrius = ' cyrius.cyml | head -1 | sed 's/cyrius = "\(.*\)"/\1/')"
-          curl -sSf https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh | \
-            CYRIUS_VERSION="$CYRIUS_VERSION" sh
+          bash scripts/toolchain.sh
           echo "$HOME/.cyrius/bin" >> "$GITHUB_PATH"
 
       - name: Gates, ${{ matrix.part }}
@@ -60,5 +59,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gates-${{ matrix.part }}
-          path: build/gates/*.log
+          path: |
+            build/gates/*.log
+            build/gates/*.txt
           retention-days: 14

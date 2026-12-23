@@ -6,4 +6,5 @@ ganita
 string
 alloc
 vec
+fmt
 str

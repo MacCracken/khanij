@@ -11,61 +11,128 @@ const KHANIJ_MASS_MGO = 40.304;
 const KHANIJ_MASS_FEO = 71.844;
 const KHANIJ_MASS_FE2O3 = 159.687;
 
-# A rock's major oxides, wt%.
+# A rock's major oxides, wt%. `h2o` is water and not a loss on ignition, which can be negative. The functions of an
+# analysis refuse one with an oxide outside 0 to 102 %, the most that khanij_oxides_is_valid takes for a total, since a
+# measurement has its error. They do not judge the total: khanij_oxides_is_valid does.
 struct KhanijMajorOxides { sio2: f64; tio2: f64; al2o3: f64; fe2o3: f64; feo: f64; mno: f64; mgo: f64; cao: f64;
     na2o: f64; k2o: f64; p2o5: f64; h2o: f64; }
 
-# The sum of the twelve oxides, wt%.
+# 1 when each of the twelve oxides is from 0 to 102 %, and so none is a NaN.
+#must_use
+fn _khanij_oxides_are_amounts(o: *KhanijMajorOxides): i64 {
+    var p: *f64 = o;
+    var i = 0;
+    while (i < 12) {
+        if (!(p[i] >= 0.0 && p[i] <= 102.0)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# The sum of the twelve oxides, wt%. A NaN where one is outside 0 to 102 % or a NaN.
 #must_use
 fn khanij_oxides_total(o: *KhanijMajorOxides): f64 {
+    if (_khanij_oxides_are_amounts(o) == 0) { return F64_NAN; }
     var h, l = _khanij_dd_sum(o, 12, 1);
     return h;
 }
 
-# 1 when the total is within 100 ± 2 wt%.
+# 1 when no oxide is negative or a NaN and the total is within 100 ± 2 wt%, else 0.
 #must_use
 fn khanij_oxides_is_valid(o: *KhanijMajorOxides): i64 {
-    var t: f64 = khanij_oxides_total(o);
-    if (t >= 98.0 && t <= 102.0) { return 1; }
-    return 0;
+    if (_khanij_oxides_are_amounts(o) == 0) { return 0; }
+    var h, l = _khanij_dd_sum(o, 12, 1);
+    if (_khanij_beyond(h, l, 102.0) == 1 || _khanij_beyond(-h, -l, -98.0) == 1) { return 0; }
+    return 1;
 }
 
-# Na₂O + K₂O, wt%.
+# Na₂O + K₂O, wt%. A NaN where an oxide of the analysis is outside 0 to 102 % or a NaN.
 #must_use
-fn khanij_oxides_total_alkali(o: *KhanijMajorOxides): f64 { return o.na2o + o.k2o; }
+fn khanij_oxides_total_alkali(o: *KhanijMajorOxides): f64 {
+    if (_khanij_oxides_are_amounts(o) == 0) { return F64_NAN; }
+    return o.na2o + o.k2o;
+}
 
-# The Mg-number from FeO and MgO. For an analysis with its iron as Fe₂O₃ use khanij_oxides_mg_number_total_iron.
+# The Mg-number from FeO and MgO, as khanij_mg_number gives it. For an analysis with its iron as Fe₂O₃ use
+# khanij_oxides_mg_number_total_iron. A NaN where an oxide of the analysis is outside 0 to 102 % or a NaN.
 #must_use
-fn khanij_oxides_mg_number(o: *KhanijMajorOxides): f64 { return khanij_mg_number(o.feo, o.mgo); }
+fn khanij_oxides_mg_number(o: *KhanijMajorOxides): f64 {
+    if (_khanij_oxides_are_amounts(o) == 0) { return F64_NAN; }
+    return khanij_mg_number(o.feo, o.mgo);
+}
 
-# The Mg-number with all iron as FeO: FeO + Fe₂O₃·2M(FeO)/M(Fe₂O₃).
+# The Mg-number with all iron as FeO: FeO + Fe₂O₃·2M(FeO)/M(Fe₂O₃). A NaN where an oxide of the analysis is outside 0 to
+# 102 % or a NaN, and for one without iron and magnesium.
 #must_use
 fn khanij_oxides_mg_number_total_iron(o: *KhanijMajorOxides): f64 {
-    return khanij_mg_number(o.feo + 143.688 * o.fe2o3 / KHANIJ_MASS_FE2O3, o.mgo);
+    if (_khanij_oxides_are_amounts(o) == 0) { return F64_NAN; }
+    return _khanij_magnesium_share(o.feo, o.fe2o3, o.mgo);
 }
 
-# khanij_alumina_saturation_index of the analysis.
+# khanij_alumina_saturation_index of the analysis. A NaN where an oxide of it is outside 0 to 102 % or a NaN.
 #must_use
 fn khanij_oxides_asi(o: *KhanijMajorOxides): f64 {
+    if (_khanij_oxides_are_amounts(o) == 0) { return F64_NAN; }
     return khanij_alumina_saturation_index(o.al2o3, o.cao, o.na2o, o.k2o);
 }
 
-# khanij_classify_shand of the analysis.
+# khanij_classify_shand of the analysis. KHANIJ_NONE where an oxide of it is outside 0 to 102 % or a NaN.
 #must_use
-fn khanij_oxides_shand(o: *KhanijMajorOxides): i64 { return khanij_classify_shand(o.al2o3, o.cao, o.na2o, o.k2o); }
+fn khanij_oxides_shand(o: *KhanijMajorOxides): i64 {
+    if (_khanij_oxides_are_amounts(o) == 0) { return KHANIJ_NONE; }
+    return khanij_classify_shand(o.al2o3, o.cao, o.na2o, o.k2o);
+}
 
-# khanij_classify_tas of the analysis, recalculated to 100 % without its water, as Le Bas et al. (1986) plot it. Oxides
-# that sum to 0 or less without the water are taken as they are.
+# The volcanic rock of the analysis, recalculated to 100 % without its water. The high-Mg rocks come first, since the
+# diagram is not made for them (Le Maitre et al. 2002, section 2.12.2, after Le Bas 2000), with every limit outside:
+#   over 52 % SiO₂, over 8 % MgO and under 0.5 % TiO₂ it is a boninite;
+#   from 30 to 52 % SiO₂, over 18 % MgO and under 2 % alkalis a komatiite below 1 % TiO₂ and a meimechite above;
+#   from 30 to 52 % SiO₂, over 12 % MgO and under 3 % alkalis a picrite.
+# The first three have no KhanijTas and give KHANIJ_NONE; a picrite gives KHANIJ_TAS_PICRITE; every other rock gives
+# khanij_classify_tas. An MgO of 0 may also stand for one that was not measured: such an analysis is named by the
+# diagram alone. KHANIJ_NONE also where an oxide, the water too, is outside 0 to 102 % or a NaN, and for an analysis of
+# nothing but water.
 #must_use
 fn khanij_oxides_tas(o: *KhanijMajorOxides): i64 {
-    var dh, dl = _khanij_dd_sum(o, 11, 1);
-    var ah, al = _khanij_two_sum(o.na2o, o.k2o);
-    if (_khanij_positive(dh) == 0) { return khanij_classify_tas(o.sio2, ah); }
-    var sh, sl = _khanij_two_prod(o.sio2, 100.0);
-    var xh, xl = _khanij_dd_div(sh, sl, dh, dl);
-    var th, tl = _khanij_dd_mul(ah, al, 100.0, 0.0);
-    var yh, yl = _khanij_dd_div(th, tl, dh, dl);
-    return khanij_classify_tas(xh, yh);
+    if (_khanij_oxides_are_amounts(o) == 0) { return KHANIJ_NONE; }
+    var p: *f64 = o;
+    var t: f64[11];
+    var i = 0;
+    while (i < 11) { t[i] = p[i]; i = i + 1; }
+    _khanij_level(&t, 11, 1);
+    var dh, dl = _khanij_dd_sum(&t, 11, 1);
+    if (_khanij_positive(dh) == 0) { return KHANIJ_NONE; }
+    var bh, bl = _khanij_two_sum(t[8], t[9]);
+    var sh, sl = _khanij_tenths(t[0], 0.0, dh, dl);             # SiO₂, TiO₂, MgO and the alkalis
+    var th, tl = _khanij_tenths(t[1], 0.0, dh, dl);
+    var mh, ml = _khanij_tenths(t[6], 0.0, dh, dl);
+    var ah, al = _khanij_tenths(bh, bl, dh, dl);
+    if (_khanij_beyond(sh, sl, 520.0) == 1) {
+        if (_khanij_beyond(mh, ml, 80.0) == 1 && _khanij_beyond(-th, -tl, -5.0) == 1) { return KHANIJ_NONE; }
+    } elif (_khanij_beyond(sh, sl, 300.0) == 1 && _khanij_beyond(-sh, -sl, -520.0) == 1) {
+        if (_khanij_beyond(mh, ml, 180.0) == 1 && _khanij_beyond(-ah, -al, -20.0) == 1 && (th != 10.0 || tl != 0.0)) {
+            return KHANIJ_NONE;
+        }
+        if (_khanij_beyond(mh, ml, 120.0) == 1 && _khanij_beyond(-ah, -al, -30.0) == 1) { return KHANIJ_TAS_PICRITE; }
+    }
+    return _khanij_tas_field(sh, sl, ah, al);
+}
+
+# 1 when h + l is above `limit`, for a double-double.
+#must_use
+#pure
+fn _khanij_beyond(h: f64, l: f64, limit: f64): i64 {
+    if (h > limit || (h == limit && l > 0.0)) { return 1; }
+    return 0;
+}
+
+# (ah + al)/(dh + dl) in tenths of a percent.
+#must_use
+#pure
+fn _khanij_tenths(ah: f64, al: f64, dh: f64, dl: f64): (f64, f64) {
+    var nh, nl = _khanij_dd_mul(ah, al, 1000.0, 0.0);
+    var h, l = _khanij_dd_div(nh, nl, dh, dl);
+    return (h, l);
 }
 
 # ── the total alkali–silica diagram ─────────────────────────────────────────────────────────────────────────────────
@@ -89,166 +156,172 @@ enum KhanijTas {
     KHANIJ_TAS_FOIDITE = 15;
 }
 
-# The fields, (SiO₂, Na₂O + K₂O) in wt%, after Le Bas et al. (1986) and Le Maitre (2002), one polygon after the other.
-# The open fields are closed at 35 and 87.5 wt% SiO₂ and 18 wt% alkalis. Trachyte and rhyolite meet at (69, 13), Le
-# Maitre's point; ADR 003 has the two vertices no source at hand could settle, (77.3, 0) and (61, 8.6).
-var _khanij_tas_xy: f64[146] = {
-    41.0, 3.0, 45.0, 3.0, 45.0, 0.0, 41.0, 0.0,                                         # picrobasalt
-    45.0, 0.0, 45.0, 5.0, 52.0, 5.0, 52.0, 0.0,                                         # basalt
-    52.0, 0.0, 52.0, 5.0, 57.0, 5.9, 57.0, 0.0,                                         # basaltic andesite
-    57.0, 0.0, 57.0, 5.9, 63.0, 7.0, 63.0, 0.0,                                         # andesite
-    63.0, 0.0, 63.0, 7.0, 69.0, 8.0, 77.3, 0.0,                                         # dacite
-    69.0, 8.0, 69.0, 13.0, 85.9, 6.8, 87.5, 4.7, 77.3, 0.0,                             # rhyolite
-    45.0, 5.0, 49.4, 7.3, 52.0, 5.0,                                                    # trachybasalt
-    49.4, 7.3, 53.0, 9.3, 57.0, 5.9, 52.0, 5.0,                                         # basaltic trachyandesite
-    53.0, 9.3, 57.6, 11.7, 61.0, 8.6, 63.0, 7.0, 57.0, 5.9,                             # trachyandesite
-    57.6, 11.7, 61.0, 13.5, 63.0, 16.2, 69.0, 13.0, 69.0, 8.0, 63.0, 7.0, 61.0, 8.6,    # trachyte, trachydacite
-    41.0, 3.0, 41.0, 7.0, 45.0, 9.4, 49.4, 7.3, 45.0, 5.0, 45.0, 3.0,                   # tephrite, basanite
-    45.0, 9.4, 48.4, 11.5, 53.0, 9.3, 49.4, 7.3,                                        # phonotephrite
-    48.4, 11.5, 52.5, 14.0, 57.6, 11.7, 53.0, 9.3,                                      # tephriphonolite
-    52.5, 14.0, 52.5, 18.0, 57.0, 18.0, 63.0, 16.2, 61.0, 13.5, 57.6, 11.7,             # phonolite
+# The fields as polygons, one after the other: SiO₂ and Na₂O + K₂O of each corner in tenths of a percent. Those are
+# whole numbers, so the side of an edge that a point is on can be decided against the printed decimals, which no double
+# holds. The inner corners are the intersections printed in Le Maitre et al. (2002), Fig. 2.15, after Le Bas et al.
+# (1986). The diagram is open outwards, and there its lines are carried on straight past the last point that the book
+# draws:
+#   foidite and phonolite part from (57.6, 11.7) through (52.5, 14), drawn up to 15.5 % alkalis;
+#   phonolite and trachyte from (57.6, 11.7) through (61, 13.5), where the drawn line ends;
+#   trachyte and rhyolite at 69 % SiO₂, drawn from 8 to 13 % alkalis;
+#   dacite and rhyolite from (69, 8), drawn to (76.5, 0.5), which reaches 0 % alkalis at (77, 0);
+#   the upright lines at 41, 45, 52, 57 and 63 % SiO₂, drawn down to 0.5 % alkalis, reach 0 too.
+# The outermost corners lie past every possible analysis of 20 % SiO₂ or more. The polygons of trachyte and phonolite
+# reach over the 69 % line; rhyolite is before them in the table and has what is past it.
+var _khanij_tas_xy: f64[138] = {
+    410.0, 30.0, 450.0, 30.0, 450.0, 0.0, 410.0, 0.0,                                       # picrobasalt
+    450.0, 0.0, 450.0, 50.0, 520.0, 50.0, 520.0, 0.0,                                       # basalt
+    520.0, 0.0, 520.0, 50.0, 570.0, 59.0, 570.0, 0.0,                                       # basaltic andesite
+    570.0, 0.0, 570.0, 59.0, 630.0, 70.0, 630.0, 0.0,                                       # andesite
+    630.0, 0.0, 630.0, 70.0, 690.0, 80.0, 770.0, 0.0,                                       # dacite
+    690.0, 80.0, 690.0, 370.0, 1010.0, 370.0, 1010.0, 0.0, 770.0, 0.0,                      # rhyolite
+    450.0, 50.0, 494.0, 73.0, 520.0, 50.0,                                                  # trachybasalt
+    494.0, 73.0, 530.0, 93.0, 570.0, 59.0, 520.0, 50.0,                                     # basaltic trachyandesite
+    530.0, 93.0, 576.0, 117.0, 630.0, 70.0, 570.0, 59.0,                                    # trachyandesite
+    576.0, 117.0, 712.0, 189.0, 690.0, 80.0, 630.0, 70.0,                                   # trachyte, trachydacite
+    410.0, 30.0, 410.0, 70.0, 450.0, 94.0, 494.0, 73.0, 450.0, 50.0, 450.0, 30.0,           # tephrite, basanite
+    450.0, 94.0, 484.0, 115.0, 530.0, 93.0, 494.0, 73.0,                                    # phonotephrite
+    484.0, 115.0, 525.0, 140.0, 576.0, 117.0, 530.0, 93.0,                                  # tephriphonolite
+    525.0, 140.0, 15.0, 370.0, 15.0, 810.0, 712.0, 810.0, 712.0, 189.0, 576.0, 117.0,       # phonolite
     # foidite
-    35.0, 9.0, 37.0, 14.0, 52.5, 18.0, 52.5, 14.0, 48.4, 11.5, 45.0, 9.4, 41.0, 7.0, 41.0, 3.0, 37.0, 3.0};
+    525.0, 140.0, 15.0, 370.0, 0.0, 370.0, 0.0, 0.0, 410.0, 0.0, 410.0, 30.0, 410.0, 70.0, 450.0, 94.0, 484.0, 115.0};
 const _KHANIJ_TAS_FIELDS = 15;
-# Each field's class and how many vertices it has.
+# Each field's class and how many corners it has.
 var _khanij_tas_class: i64[15] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 11, 15};
-var _khanij_tas_count: i64[15] = {4, 4, 4, 4, 4, 5, 3, 4, 5, 7, 6, 4, 4, 6, 9};
+var _khanij_tas_count: i64[15] = {4, 4, 4, 4, 4, 5, 3, 4, 4, 4, 6, 4, 4, 6, 9};
 
-# 1 when (x, y) is inside the polygon of `n` vertices from vertex `at` of the table, by the even-odd rule with half-open
-# edges, so a point on a shared edge is in one field. Which side of an edge it is on is decided exactly.
+# 1 when the point (xh + xl, yh + yl), in tenths of a percent, is inside the polygon of `n` corners from corner `at` of
+# the table. By the even-odd rule with half-open edges: a point on an edge is in the field to its right, or above it for
+# a level edge, so it is in one field only.
 #must_use
-fn _khanij_tas_inside(x: f64, y: f64, at, n): i64 {
+fn _khanij_tas_inside(xh: f64, xl: f64, yh: f64, yl: f64, at, n): i64 {
     var inside = 0;
-    var j = n - 1;
-    var i = 0;
-    while (i < n) {
-        var xi: f64 = _khanij_tas_xy[2 * (at + i)];
-        var yi: f64 = _khanij_tas_xy[2 * (at + i) + 1];
-        var xj: f64 = _khanij_tas_xy[2 * (at + j)];
-        var yj: f64 = _khanij_tas_xy[2 * (at + j) + 1];
-        if ((yi > y) != (yj > y)) {
-            # x < xi + (xj − xi)(y − yi)/(yj − yi), times (yj − yi): the sign of (xj − xi)(y − yi) − (x − xi)(yj − yi),
-            # which is xj·y − xj·yi − xi·y − x·yj + x·yi + xi·yj
-            var t: f64[12];
-            var work: f64[12];
-            var ah, al = _khanij_two_prod(xj, y);
-            var bh, bl = _khanij_two_prod(-xj, yi);
-            var ch, cl = _khanij_two_prod(-xi, y);
-            var dh, dl = _khanij_two_prod(-x, yj);
-            var eh, el = _khanij_two_prod(x, yi);
-            var fh, fl = _khanij_two_prod(xi, yj);
-            t[0] = ah; t[1] = al; t[2] = bh; t[3] = bl; t[4] = ch; t[5] = cl;
-            t[6] = dh; t[7] = dl; t[8] = eh; t[9] = el; t[10] = fh; t[11] = fl;
-            var s = _khanij_exact_sign(&t, 12, &work);
-            if ((yj > yi && s > 0) || (yj < yi && s < 0)) { inside = 1 - inside; }
+    var j = at + n - 1;
+    var i = at;
+    var above = _khanij_beyond(-yh, -yl, -_khanij_tas_xy[2 * j + 1]);
+    while (i < at + n) {
+        var up = _khanij_beyond(-yh, -yl, -_khanij_tas_xy[2 * i + 1]);
+        if (up != above) {
+            # x < xi + (xj − xi)(y − yi)/(yj − yi), times (yj − yi)
+            var s = _khanij_tas_side(xh, xl, yh, yl, i, j);
+            if ((above == 1 && s > 0) || (above == 0 && s < 0)) { inside = 1 - inside; }
         }
+        above = up;
         j = i;
         i = i + 1;
     }
     return inside;
 }
 
-# The squared distance from (x, y) to the edge between two vertices of the table, given in either order.
+# The sign of (xj − xi)(y − yi) − (x − xi)(yj − yi), exactly, for corners i and j. No factor is above 1010 in size, so
+# in doubles, and without the low words, the difference is off by less than 10^-9: that settles all but the points next
+# to the edge, which take the exact sum.
 #must_use
-fn _khanij_tas_edge(x: f64, y: f64, v, w): f64 {
-    var a = v;
-    var b = w;
-    if (_khanij_tas_xy[2 * a] > _khanij_tas_xy[2 * b]
-        || (_khanij_tas_xy[2 * a] == _khanij_tas_xy[2 * b]
-            && _khanij_tas_xy[2 * a + 1] > _khanij_tas_xy[2 * b + 1])) {
-        a = w;
-        b = v;
-    }
-    var ax: f64 = _khanij_tas_xy[2 * a];
-    var ay: f64 = _khanij_tas_xy[2 * a + 1];
-    var bx: f64 = _khanij_tas_xy[2 * b];
-    var by: f64 = _khanij_tas_xy[2 * b + 1];
-    var dx: f64 = bx - ax;
-    var dy: f64 = by - ay;
-    var px: f64 = x - ax;
-    var py: f64 = y - ay;
-    var len2: f64 = dx * dx + dy * dy;
-    var dot: f64 = px * dx + py * dy;
-    if (dot <= 0.0) { return px * px + py * py; }
-    if (dot >= len2) {
-        var qx: f64 = x - bx;
-        var qy: f64 = y - by;
-        return qx * qx + qy * qy;
-    }
-    var cross: f64 = px * dy - py * dx;
-    return cross * cross / len2;
+fn _khanij_tas_side(xh: f64, xl: f64, yh: f64, yl: f64, i, j): i64 {
+    var xi: f64 = _khanij_tas_xy[2 * i];
+    var yi: f64 = _khanij_tas_xy[2 * i + 1];
+    var dx: f64 = _khanij_tas_xy[2 * j] - xi;
+    var dy: f64 = _khanij_tas_xy[2 * j + 1] - yi;
+    var d: f64 = dx * (yh - yi) - (xh - xi) * dy;
+    if (d > 0.000000001) { return 1; }
+    if (d < -0.000000001) { return 0 - 1; }
+    # dx·y − dy·x + (dy·xi − dx·yi), the last a whole number
+    var t: f64[9];
+    var work: f64[9];
+    var ah, al = _khanij_two_prod(dx, yh);
+    var bh, bl = _khanij_two_prod(dx, yl);
+    var ch, cl = _khanij_two_prod(-dy, xh);
+    var eh, el = _khanij_two_prod(-dy, xl);
+    t[0] = ah; t[1] = al; t[2] = bh; t[3] = bl; t[4] = ch; t[5] = cl; t[6] = eh; t[7] = el;
+    t[8] = dy * xi - dx * yi;
+    return _khanij_exact_sign(&t, 9, &work);
 }
 
-# The field of a volcanic rock on the TAS diagram, or KHANIJ_NONE for a point outside every field, or a NaN.
+# The class of the first field with the point, given in tenths of a percent as two double-doubles. KHANIJ_NONE for SiO₂
+# below 20 %: there the diagram's low-silica side, open as foidite, holds carbonatites, which the book sorts by their
+# carbonates (section 2.3).
 #must_use
-fn khanij_try_classify_tas(sio2: f64, total_alkali: f64): i64 {
-    if (!(sio2 >= 35.0 && sio2 <= 87.5 && total_alkali >= 0.0 && total_alkali <= 18.0)) { return KHANIJ_NONE; }
+fn _khanij_tas_field(xh: f64, xl: f64, yh: f64, yl: f64): i64 {
+    if (_khanij_beyond(-xh, -xl, -200.0) == 1) { return KHANIJ_NONE; }
     var f = 0;
     var at = 0;
     while (f < _KHANIJ_TAS_FIELDS) {
-        if (_khanij_tas_inside(sio2, total_alkali, at, _khanij_tas_count[f]) == 1) { return _khanij_tas_class[f]; }
-        at = at + _khanij_tas_count[f];
+        var n = _khanij_tas_count[f];
+        if (_khanij_tas_inside(xh, xl, yh, yl, at, n) == 1) { return _khanij_tas_class[f]; }
+        at = at + n;
         f = f + 1;
     }
     return KHANIJ_NONE;
 }
 
-# khanij_try_classify_tas with an answer off the diagram too: picrite below 41 wt% SiO₂ and 3 wt% alkalis, elsewhere the
-# nearest field (the first in the table when two are as near). TEPHRITE stands for tephrite and basanite, TRACHYTE for
-# trachyte and trachydacite: Le Bas splits those by the norm. Give it an analysis recalculated to 100 % without
-# volatiles, as khanij_oxides_tas does. KHANIJ_NONE for a NaN or an infinity.
+# The field of a volcanic rock on the TAS diagram, from its SiO₂ and Na₂O + K₂O in wt% of an analysis recalculated to
+# 100 % without volatiles. Every possible point from 20 % SiO₂ on is in a field; a point on a border is in the one to
+# its right, or above a level border, by the doubles given and the printed decimals. KHANIJ_NONE below 20 % SiO₂, for a
+# negative share, for shares that sum to more than 100 %, and for a NaN.
 #must_use
-fn khanij_classify_tas(sio2: f64, total_alkali: f64): i64 {
-    if (_khanij_finite(sio2) == 0 || _khanij_finite(total_alkali) == 0) { return KHANIJ_NONE; }
-    var c = khanij_try_classify_tas(sio2, total_alkali);
-    if (c != KHANIJ_NONE) { return c; }
-    if (sio2 < 41.0 && total_alkali < 3.0) { return KHANIJ_TAS_PICRITE; }
-    var best: f64 = F64_INFINITY;
-    var pick = KHANIJ_TAS_FOIDITE;
-    var f = 0;
-    var at = 0;
-    while (f < _KHANIJ_TAS_FIELDS) {
-        var n = _khanij_tas_count[f];
-        var i = 0;
-        while (i < n) {
-            var d: f64 = _khanij_tas_edge(sio2, total_alkali, at + i, at + (i + 1) % n);
-            if (d < best) { best = d; pick = _khanij_tas_class[f]; }
-            i = i + 1;
-        }
-        at = at + n;
-        f = f + 1;
-    }
-    return pick;
+fn khanij_try_classify_tas(sio2: f64, total_alkali: f64): i64 {
+    if (!(sio2 >= 0.0 && sio2 <= 100.0 && total_alkali >= 0.0 && total_alkali <= 100.0)) { return KHANIJ_NONE; }
+    var h, l = _khanij_two_sum(sio2, total_alkali);
+    if (_khanij_beyond(h, l, 100.0) == 1) { return KHANIJ_NONE; }
+    var xh, xl = _khanij_two_prod(10.0, sio2);
+    var yh, yl = _khanij_two_prod(10.0, total_alkali);
+    return _khanij_tas_field(xh, xl, yh, yl);
 }
+
+# The same as khanij_try_classify_tas. TEPHRITE stands for tephrite and basanite, TRACHYTE for trachyte and
+# trachydacite: Le Bas splits those by the norm. Sort the high-Mg rocks out first, which SiO₂ and alkalis cannot tell:
+# picrite, komatiite and meimechite plot as foidite, picrobasalt or basalt, and boninite as basaltic andesite, andesite
+# or dacite. khanij_oxides_tas does so, and only it gives PICRITE.
+#must_use
+fn khanij_classify_tas(sio2: f64, total_alkali: f64): i64 { return khanij_try_classify_tas(sio2, total_alkali); }
 
 # ── indices ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-# The Mg-number, molar MgO/(MgO + FeO), from wt%: about 0.7 to 0.8 in a primitive magma. 0 when both are 0.
+# The Mg-number, molar MgO/(MgO + FeO), from wt%: about 0.7 to 0.8 in a primitive magma. A NaN for a negative oxide, for
+# a NaN, and when both are 0 or both infinite. It is a ratio of amounts, so any one unit of mass does.
 #must_use
 #pure
-fn khanij_mg_number(feo: f64, mgo: f64): f64 {
-    var m: f64 = mgo * KHANIJ_MASS_FEO;
-    var d: f64 = m + feo * KHANIJ_MASS_MGO;
-    if (d <= 0.0) { return 0.0; }
-    return m / d;
+fn khanij_mg_number(feo: f64, mgo: f64): f64 { return _khanij_magnesium_share(feo, 0.0, mgo); }
+
+# The same with a part of the iron as Fe₂O₃.
+#must_use
+#pure
+fn _khanij_magnesium_share(feo: f64, fe2o3: f64, mgo: f64): f64 {
+    if (!(feo >= 0.0) || !(fe2o3 >= 0.0) || !(mgo >= 0.0)) { return F64_NAN; }
+    if (_khanij_finite(feo) == 0 || _khanij_finite(fe2o3) == 0) {
+        if (_khanij_finite(mgo) == 0) { return F64_NAN; }
+        return 0.0;
+    }
+    if (_khanij_finite(mgo) == 0) { return 1.0; }
+    var t: f64[3];
+    t[0] = feo; t[1] = fe2o3; t[2] = mgo;
+    _khanij_level(&t, 3, 1);                    # their common power of two is of no account
+    var m: f64 = t[2] * KHANIJ_MASS_FEO;
+    var d: f64 = m + (t[0] + 143.688 * t[1] / KHANIJ_MASS_FE2O3) * KHANIJ_MASS_MGO;
+    return _khanij_number(m / d);
 }
 
-# The alumina saturation index, molar Al₂O₃/(CaO + Na₂O + K₂O), from wt%. +∞ when the three are 0.
+# The alumina saturation index A/CNK, molar Al₂O₃/(CaO + Na₂O + K₂O), from wt% or any one unit of mass. +∞ for alumina
+# without the three; a NaN when all four are 0, for a negative oxide, for a NaN, and where infinities leave no answer.
 #must_use
 #pure
 fn khanij_alumina_saturation_index(al2o3: f64, cao: f64, na2o: f64, k2o: f64): f64 {
-    var d: f64 = cao / KHANIJ_MASS_CAO + na2o / KHANIJ_MASS_NA2O + k2o / KHANIJ_MASS_K2O;
-    if (d <= 0.0) { return F64_INFINITY; }
-    return al2o3 / KHANIJ_MASS_AL2O3 / d;
+    if (!(al2o3 >= 0.0) || !(cao >= 0.0) || !(na2o >= 0.0) || !(k2o >= 0.0)) { return F64_NAN; }
+    var t: f64[3];
+    t[0] = cao; t[1] = na2o; t[2] = k2o;
+    var e = _khanij_level(&t, 3, 1);
+    var d: f64 = t[0] / KHANIJ_MASS_CAO + t[1] / KHANIJ_MASS_NA2O + t[2] / KHANIJ_MASS_K2O;
+    if (d == 0.0 && al2o3 > 0.0) { return F64_INFINITY; }
+    var a, k = _khanij_split(al2o3);
+    return _khanij_number(_khanij_join(a / KHANIJ_MASS_AL2O3 / d, k - e));
 }
 
-# The alkalinity index A/NK, molar Al₂O₃/(Na₂O + K₂O), from wt%: below 1 in a peralkaline rock. +∞ without alkalis.
+# The alkalinity index A/NK, molar Al₂O₃/(Na₂O + K₂O): below 1 in a peralkaline rock. The saturation index of a rock
+# without lime, with the same limit and the same refusals.
 #must_use
 #pure
 fn khanij_alkalinity_index(al2o3: f64, na2o: f64, k2o: f64): f64 {
-    var d: f64 = na2o / KHANIJ_MASS_NA2O + k2o / KHANIJ_MASS_K2O;
-    if (d <= 0.0) { return F64_INFINITY; }
-    return al2o3 / KHANIJ_MASS_AL2O3 / d;
+    return khanij_alumina_saturation_index(al2o3, 0.0, na2o, k2o);
 }
 
 enum KhanijAsiClass {
@@ -257,38 +330,77 @@ enum KhanijAsiClass {
     KHANIJ_ASI_PERALKALINE = 2;
 }
 
-# The class by the index alone: peraluminous above 1, else metaluminous; KHANIJ_NONE for a NaN. The index cannot tell a
-# peralkaline rock, which khanij_classify_shand does.
+# The class by the index alone: peraluminous above 1, else metaluminous; KHANIJ_NONE for a negative index or a NaN. The
+# index cannot tell a peralkaline rock, which khanij_classify_shand does.
 #must_use
 #pure
 fn khanij_classify_asi(asi: f64): i64 {
     if (asi > 1.0) { return KHANIJ_ASI_PERALUMINOUS; }
-    if (asi <= 1.0) { return KHANIJ_ASI_METALUMINOUS; }
+    if (asi >= 0.0) { return KHANIJ_ASI_METALUMINOUS; }
     return KHANIJ_NONE;
 }
 
-# Shand's (1943) class from wt%: peraluminous for A/CNK > 1, peralkaline for A/NK < 1, else metaluminous; KHANIJ_NONE
-# for a NaN.
+# x·up/mass as a double-double: the moles of x g of an oxide whose molar mass is the decimal mass/up.
+#must_use
+#pure
+fn _khanij_moles(x: f64, up: f64, mass: f64): (f64, f64) {
+    var qh, ql = _khanij_dd_div(x, 0.0, mass, 0.0);
+    var h, l = _khanij_dd_mul(qh, ql, up, 0.0);
+    return (h, l);
+}
+
+# The sign of Al₂O₃ − (CaO + Na₂O + K₂O) in moles, for amounts that are not negative. The molar masses are the decimals
+# above, and the arithmetic is double-double, so only a rock closer to 0 than the last bit of an oxide is in doubt.
+#must_use
+#pure
+fn _khanij_alumina_excess(al2o3: f64, cao: f64, na2o: f64, k2o: f64): i64 {
+    var t: f64[4];
+    t[0] = al2o3; t[1] = cao; t[2] = na2o; t[3] = k2o;
+    _khanij_level(&t, 4, 1);
+    var ah, al = _khanij_moles(t[0], 10000000.0, 1019600768.0);
+    var ch, cl = _khanij_moles(t[1], 1000.0, 56077.0);
+    var nh, nl = _khanij_moles(t[2], 100000000.0, 6197853856.0);
+    var kh, kl = _khanij_moles(t[3], 10000.0, 941956.0);
+    var bh, bl = _khanij_dd_add(ch, cl, nh, nl);
+    var sh, sl = _khanij_dd_add(bh, bl, kh, kl);
+    var h, l = _khanij_dd_sub(ah, al, sh, sl);
+    if (h > 0.0) { return 1; }
+    if (h < 0.0) { return 0 - 1; }
+    return 0;
+}
+
+# Shand's (1943) class from wt%, or any one unit of mass: peraluminous for A/CNK > 1, peralkaline for A/NK < 1, else
+# metaluminous. KHANIJ_NONE for a negative oxide, for a NaN, for a rock with none of the four, and where infinities
+# leave no answer.
 #must_use
 #pure
 fn khanij_classify_shand(al2o3: f64, cao: f64, na2o: f64, k2o: f64): i64 {
-    var asi: f64 = khanij_alumina_saturation_index(al2o3, cao, na2o, k2o);
-    var ank: f64 = khanij_alkalinity_index(al2o3, na2o, k2o);
-    if (_khanij_nan(asi) == 1 || _khanij_nan(ank) == 1) { return KHANIJ_NONE; }
-    if (asi > 1.0) { return KHANIJ_ASI_PERALUMINOUS; }
-    if (ank < 1.0) { return KHANIJ_ASI_PERALKALINE; }
+    if (!(al2o3 >= 0.0) || !(cao >= 0.0) || !(na2o >= 0.0) || !(k2o >= 0.0)) { return KHANIJ_NONE; }
+    if (al2o3 == 0.0 && cao == 0.0 && na2o == 0.0 && k2o == 0.0) { return KHANIJ_NONE; }
+    if (_khanij_finite(al2o3) == 0
+      && (_khanij_finite(cao) == 0 || _khanij_finite(na2o) == 0 || _khanij_finite(k2o) == 0)) {
+        return KHANIJ_NONE;
+    }
+    if (_khanij_alumina_excess(al2o3, cao, na2o, k2o) > 0) { return KHANIJ_ASI_PERALUMINOUS; }
+    if (_khanij_alumina_excess(al2o3, 0.0, na2o, k2o) < 0) { return KHANIJ_ASI_PERALKALINE; }
     return KHANIJ_ASI_METALUMINOUS;
 }
 
 # Rayleigh fractional crystallization: an element's concentration in the melt, C₀·F^(D − 1), with a fraction F of the
-# melt left and a bulk partition coefficient D. KHANIJ_ERR_DOMAIN when F is not in (0, 1], or for a NaN.
+# melt left and a bulk partition coefficient D. KHANIJ_ERR_DOMAIN when F is not in (0, 1], for a negative C₀ or D, for a
+# NaN, and where infinities leave no answer.
 #must_use
 fn khanij_fractional_crystallization(c0: f64, f_remaining: f64, partition_coeff: f64): (i64, f64) {
-    if (!(f_remaining > 0.0 && f_remaining <= 1.0)) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    if (!(f_remaining > 0.0 && f_remaining <= 1.0) || !(c0 >= 0.0) || !(partition_coeff >= 0.0)) {
+        return (KHANIJ_ERR_DOMAIN, F64_NAN);
+    }
+    # the power is above 0 for a finite D, however small: an endless C₀ stays
+    if (_khanij_finite(c0) == 0 && _khanij_finite(partition_coeff) == 1) { return (KHANIJ_OK, F64_INFINITY); }
     var eh, el = _khanij_two_sum(partition_coeff, -1.0);
-    var p: f64 = ganita_f64_pow_cr(f_remaining, eh);
+    var p, e = _khanij_pow_split(f_remaining, eh);
     if (_khanij_positive(p) == 1) { p = f64_fma(p, el * ganita_f64_ln_cr(f_remaining), p); }
-    var c: f64 = c0 * p;
-    if (_khanij_nan(c) == 1) { return (KHANIJ_ERR_DOMAIN, c); }
+    var a, k = _khanij_split(c0);
+    var c: f64 = _khanij_join(a * p, k + e);
+    if (_khanij_nan(c) == 1) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
     return (KHANIJ_OK, c);
 }

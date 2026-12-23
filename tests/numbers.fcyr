@@ -1,62 +1,6 @@
-# numbers.fcyr — any bit pattern in any argument of any numerical function: each returns, and a code and a NaN go
-# together (the probe's `ok` turns the other pairs into −987654321). `cyrius fuzz --poison --bounds` runs it.
+# numbers.fcyr — any bit pattern in any argument of any numerical function of the core (fuzz_driver.cyr).
+# `cyrius fuzz --poison --bounds` runs it.
 
 include "dist/khanij.cyr"
 include "tests/probe_core.cyr"
-
-var state = 88172645463325252;
-
-# xorshift64: the next pseudorandom word.
-fn next(): i64 {
-    state = state ^ (state << 13);
-    state = state ^ (state >> 7);
-    state = state ^ (state << 17);
-    return state;
-}
-
-var odd: f64[12] = {0.0, -0.0, 1.0, -1.0, 90.0, 360.0, 273.15, -273.15, 0.5, 2.0, 100.0, 4503599627370497.0};
-
-# A double: any bits, a special one, or one of ordinary size.
-fn draw(): i64 {
-    var k = (next() >> 1) % 8;
-    if (k < 3) { return next(); }
-    if (k == 3) { var i = (next() >> 1) % 12; return load64(&odd + 8 * i); }
-    if (k == 4) {
-        var s: i64[4]; s[0] = 0x7FF0000000000000; s[1] = 0xFFF0000000000000; s[2] = 0x7FF8000000000000; s[3] = 1;
-        return s[(next() >> 1) % 4];
-    }
-    return (next() & 0x800FFFFFFFFFFFFF) | ((1023 - 40 + (next() >> 1) % 80) << 52);
-}
-
-# Fuzzes, and ends with 0 when nothing broke.
-fn main(): i64 {
-    alloc_init();
-    var a: f64[16];
-    var o: f64[16];
-    var words: *i64 = &a;
-    var calls = 0;
-    for (var c = 0; c < CASES; c = c + 1) {
-        for (var i = 0; i < 200; i = i + 1) {
-            var n = case_inputs(c);
-            for (var k = 0; k < n; k = k + 1) {
-                words[k] = draw();
-                var most = case_whole(c, k);
-                if (most >= 0) { a[k] = f64_from((next() >> 1) % (most + 1)); }
-            }
-            case_run(c, &a, &o);
-            for (var k = 0; k < case_outputs(c); k = k + 1) {
-                if (o[k] == -987654321.0) {
-                    print(case_name(c), strlen(case_name(c))); println(": a code and a value that do not go together");
-                    return 1;
-                }
-            }
-            calls = calls + 1;
-        }
-    }
-    if (calls < 100 * CASES) { println("too few calls"); return 1; }
-    println("fuzz: every numerical function on any bits");
-    return 0;
-}
-
-var r = main();
-sys_exit_group(r);
+include "tests/fuzz_driver.cyr"

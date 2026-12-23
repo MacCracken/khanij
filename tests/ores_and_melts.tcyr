@@ -1,0 +1,564 @@
+# ores_and_melts.tcyr — ore, money and oxides: every border of the TAS diagram from both sides, the limits of what is
+# refused, numbers at the ends of a double, and analyses that must not be named by the diagram.
+
+include "dist/khanij.cyr"
+
+# Refused: the code for a bad argument, and a NaN.
+fn no(e, x: f64, what: cstring): i64 {
+    assert_eq(e, KHANIJ_ERR_DOMAIN, what);
+    return assert(x != x, "... with a NaN");
+}
+# The value with KHANIJ_OK.
+fn ok(e, x: f64, want: f64, what: cstring): i64 { return assert(e == KHANIJ_OK && x == want, what); }
+# A NaN, and the one that every target gives.
+fn nan(x: f64, what: cstring): i64 {
+    var quiet: f64 = F64_NAN;
+    return assert_eq(load64(&x), load64(&quiet), what);
+}
+# The very double.
+fn is(x: f64, want: f64, what: cstring): i64 { return assert(x == want, what); }
+# The double with these bits.
+fn bits(w): f64 { var b = w; return load64(&b); }
+# 10^n.
+fn ten(n: f64): f64 { return ganita_f64_pow_cr(10.0, n); }
+
+# ── ore ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Refused by the init, which leaves the deposit as it was.
+fn no_deposit(type, grade: f64, depth: f64, tonnage: f64, what: cstring): i64 {
+    var d: KhanijOreDeposit;
+    d.mineral = "Tin"; d.deposit_type = KHANIJ_DEPOSIT_SKARN; d.grade = 0.5; d.depth_m = 7.0; d.tonnage = 9.0;
+    assert_eq(khanij_ore_deposit_init(&d, "Gold", type, grade, depth, tonnage), KHANIJ_ERR_DOMAIN, what);
+    assert_streq(d.mineral, "Tin", "... with the record left alone");
+    return assert(d.deposit_type == KHANIJ_DEPOSIT_SKARN && d.grade == 0.5 && d.depth_m == 7.0 && d.tonnage == 9.0,
+      "... all of it");
+}
+
+# Ore without a mineral's name, which leaves the deposit as it was.
+fn no_name(): i64 {
+    var d: KhanijOreDeposit;
+    d.mineral = "Tin"; d.grade = 0.5;
+    assert_eq(khanij_ore_deposit_init(&d, 0, KHANIJ_DEPOSIT_VEIN, 0.1, 10.0, 5.0), KHANIJ_ERR_DOMAIN, "no mineral");
+    return assert(streq(d.mineral, "Tin") == 1 && d.grade == 0.5, "... with the record left alone");
+}
+
+# A deposit written by hand that no init would make: its functions give a NaN.
+fn no_metal(grade: f64, depth: f64, tonnage: f64, what: cstring): i64 {
+    var d: KhanijOreDeposit;
+    d.mineral = "Gold"; d.deposit_type = 0; d.grade = grade; d.depth_m = depth; d.tonnage = tonnage;
+    nan(khanij_ore_contained_metal(&d), what);
+    nan(khanij_ore_gross_revenue(&d, 100.0), "... its revenue");
+    return nan(khanij_ore_stripping_ratio(&d), "... its waste");
+}
+
+# Deposits.
+fn test_deposit(): i64 {
+    test_group("deposits");
+    no_name();
+    no_deposit(-1, 0.1, 1.0, 1.0, "no type");
+    no_deposit(6, 0.1, 1.0, 1.0, "a type past the last");
+    no_deposit(0, -0.1, 1.0, 1.0, "a negative grade");
+    no_deposit(0, 1.1, 1.0, 1.0, "a grade above 1");
+    no_deposit(0, F64_NAN, 1.0, 1.0, "a NaN of a grade");
+    no_deposit(0, 0.1, -1.0, 1.0, "a negative depth");
+    no_deposit(0, 0.1, 1.0, 0.0, "no tonnage");
+    no_deposit(0, 0.1, F64_NAN, 1.0, "a NaN of a depth");
+    no_deposit(0, 0.1, 1.0, F64_INFINITY, "endless ore");
+    var d: KhanijOreDeposit;
+    for (var t = KHANIJ_DEPOSIT_VEIN; t <= KHANIJ_DEPOSIT_PORPHYRY; t = t + 1) {
+        assert_eq(khanij_ore_deposit_init(&d, "Gold", t, 1.0, 100.0, 40.0), KHANIJ_OK, "each type");
+        assert_eq(d.deposit_type, t, "... is kept");
+    }
+    is(khanij_ore_contained_metal(&d), 40.0, "pure metal");
+    is(khanij_ore_gross_revenue(&d, 2.5), 100.0, "its price");
+    is(khanij_ore_gross_revenue(&d, 0.0), 0.0, "a worthless metal");
+    nan(khanij_ore_gross_revenue(&d, -1.0), "a negative price");
+    is(khanij_ore_gross_revenue(&d, F64_INFINITY), F64_INFINITY, "a priceless metal");
+    is(khanij_ore_stripping_ratio(&d), 2.0, "two of waste at 100 m");
+    assert_eq(khanij_ore_deposit_init(&d, "Gold", KHANIJ_DEPOSIT_VEIN, 0.0, 100.0, 40.0), KHANIJ_OK, "barren rock");
+    is(khanij_ore_gross_revenue(&d, 2.5), 0.0, "... brings nothing");
+    nan(khanij_ore_gross_revenue(&d, F64_INFINITY), "... and has no revenue at a price without end");
+    no_metal(-0.5, 1.0, 10.0, "a negative grade by hand");
+    no_metal(-0.5, 1.0, -10.0, "... whose sign a negative tonnage takes away");
+    no_metal(0.5, F64_NAN, 10.0, "a NaN of a depth, which the metal does not need");
+    return 0;
+}
+
+# A curve's code, count, and the point k of it.
+fn point(blocks, n, steps, k, cutoff: f64, tonnes: f64, mean: f64, what: cstring): i64 {
+    var e, p, m = khanij_tonnage_grade_curve(blocks, n, steps);
+    assert(e == KHANIJ_OK && k < m, what);
+    if (k >= m) { return 0; }
+    var q: *f64 = _khanij_ptr(p);
+    is(q[3 * k], cutoff, "... its cutoff");
+    is(q[3 * k + 1], tonnes, "... the tonnes above it");
+    if (mean != mean) { return nan(q[3 * k + 2], "... which are none and have no mean grade"); }
+    return is(q[3 * k + 2], mean, "... and their mean grade");
+}
+
+# No curve, with this code.
+fn no_curve(blocks, n, steps, want, what: cstring): i64 {
+    var e, p, m = khanij_tonnage_grade_curve(blocks, n, steps);
+    return assert(e == want && p == 0 && m == 0, what);
+}
+
+var barren: f64[4] = {0.0, 0.1, 10.0, 0.05};
+var waste: f64[4] = {0.0, 0.02, 0.0, 0.02};
+var owed: f64[4] = {-5.0, 0.2, 10.0, 0.1};
+var under: f64[4] = {1.0, -0.5, 1.0, 0.5};
+# (tonnes, grade) as bits, at the ends of the range
+var great: i64[4] = {0x3FF0000000000000, 0x0000000000000000, 0x3FF0000000000000, 0x7FEFFFFFFFFFFFFF};
+var tied: i64[4] = {0x3FF0000000000000, 0x01A56E1FC2F8F359, 0x3FF0000000000000, 0x7854000000000003};
+var faint: i64[4] = {0x3FF0000000000000, 0x000000000035DD07, 0x3FF0000000000000, 0x0000000000C5E494};
+var wide: i64[4] = {0x3FF0000000000000, 0x7F48173FCF8FFC9E, 0x3FF0000000000000, 0x7F6CE9B78A63AAE0};
+var low: i64[4] = {0x3FF0000000000000, 0x0195105ED8C77CB7, 0x3FF0000000000000, 0x01997BCD4B21C371};
+var heavy: i64[4] = {0x7FE0000000000000, 0x3FE0000000000000, 0x7FE0000000000000, 0x3FD0000000000000};
+
+# Tonnage-grade curves.
+fn test_curve(): i64 {
+    test_group("tonnage-grade curves");
+    var half: f64 = bits(0x7FDFFFFFFFFFFFFF);
+    var third: f64 = bits(0x7FE7FFFFFFFFFFFF);
+    var most: f64 = bits(0x7FEFFFFFFFFFFFFF);
+    point(&barren, 2, 2, 0, 0.05, 10.0, 0.05, "a block of no tonnes at the top");
+    point(&barren, 2, 2, 2, 0.1, 0.0, F64_NAN, "nothing above the last cutoff");
+    point(&waste, 2, 5, 0, 0.02, 0.0, F64_NAN, "blocks of one grade and no tonnes");
+    no_curve(&owed, 2, 1, KHANIJ_ERR_DOMAIN, "negative tonnes");
+    no_curve(&under, 2, 2, KHANIJ_ERR_DOMAIN, "a negative grade");
+    owed[0] = F64_NAN;
+    no_curve(&owed, 2, 1, KHANIJ_ERR_DOMAIN, "a NaN of tonnes");
+    no_curve(&owed, 2, 0, KHANIJ_ERR_DOMAIN, "... also when no steps are asked for");
+    owed[0] = F64_INFINITY;
+    no_curve(&owed, 2, 1, KHANIJ_ERR_DOMAIN, "endless tonnes");
+    no_curve(&barren, -1, 2, KHANIJ_ERR_DOMAIN, "fewer blocks than none");
+    no_curve(&barren, 2, -1, KHANIJ_ERR_DOMAIN, "fewer steps than none");
+    no_curve(&barren, 0, 2, KHANIJ_OK, "no blocks");
+    no_curve(&barren, 2, 0, KHANIJ_OK, "no steps");
+
+    test_group("curves at the ends of the range");
+    point(&great, 2, 4, 2, half, 1.0, most, "half of the greatest double");
+    point(&great, 2, 4, 3, third, 1.0, most, "three quarters of it, a tie that goes to the even double");
+    point(&great, 2, 4, 0, 0.0, 2.0, half, "the mean of it and 0");
+    var c: f64 = bits(0x784E000000000005);
+    var d: f64 = bits(0x7854000000000003);
+    point(&tied, 2, 4, 3, c, 1.0, d, "a tie that a grade of 1e-300 breaks upwards");
+    c = bits(0x00000000007DE0CE);
+    d = bits(0x0000000000C5E494);
+    point(&faint, 2, 6, 3, c, 1.0, d, "a tie between two of the least doubles");
+    c = bits(0x7F6040114CEC0512);
+    d = bits(0x7F6CE9B78A63AAE0);
+    point(&wide, 2, 282, 126, c, 1.0, d, "a cutoff whose products leave the range");
+    c = bits(0x01962B3A755E0E66);
+    d = bits(0x01997BCD4B21C371);
+    point(&low, 2, 4, 1, c, 1.0, d, "a cutoff of 1e-300, whose products have low parts");
+    point(&heavy, 2, 1, 0, 0.25, F64_INFINITY, 0.375, "tonnes past the greatest double still have a mean grade");
+
+    test_group("the most steps");
+    assert_eq(KHANIJ_MAX_CUTOFF_STEPS, 100000, "cutoffs");
+    assert_eq(KHANIJ_MAX_PROFILE_STEPS, 100000, "depths");
+    var e, p, n = khanij_tonnage_grade_curve(&barren, 2, 1000000000);
+    assert(e == KHANIJ_OK && n == 100001, "a curve has no more");
+    var m: KhanijMaterial;
+    khanij_material_granite(&m);
+    var f, w, k = khanij_velocity_depth_profile(&m, 15.0, 25.0, 10.0, 1000000000);
+    assert(f == KHANIJ_OK && k == 100001, "... nor has a profile");
+    return 0;
+}
+
+# The verdict on a deposit.
+fn viable(grade: f64, tonnage: f64, price: f64, cost: f64, want, what: cstring): i64 {
+    return assert_eq(khanij_is_economically_viable(grade, tonnage, price, cost), want, what);
+}
+
+# Cutoff grades, verdicts and present values.
+fn test_money(): i64 {
+    test_group("cutoff grades");
+    var e, x = khanij_cutoff_grade(100.0, 100.0, 1.0); ok(e, x, 1.0, "only pure metal pays");
+    e, x = khanij_cutoff_grade(10.0, 5.0, 0.5); ok(e, x, 1.0, "the same with half of it lost");
+    e, x = khanij_cutoff_grade(10.0, 3.0, 0.3); no(e, x, "3 of 10 × the double 0.3, which is under 0.3");
+    e, x = khanij_cutoff_grade(100.0, 29.0, 0.29); no(e, x, "29 of 100 × 0.29");
+    e, x = khanij_cutoff_grade(10.0, 1.0, 0.1); ok(e, x, 1.0, "1 of 10 × the double 0.1, which is over 0.1");
+    e, x = khanij_cutoff_grade(ten(-200.0), 0.0, ten(-200.0)); ok(e, x, 0.0, "no cost, whatever the metal");
+    e, x = khanij_cutoff_grade(F64_INFINITY, 50.0, 0.9); ok(e, x, 0.0, "a priceless metal");
+    e, x = khanij_cutoff_grade(100.0, F64_INFINITY, 0.9); no(e, x, "an endless cost");
+    e, x = khanij_cutoff_grade(100.0, -1.0, 0.9); no(e, x, "a negative cost");
+    e, x = khanij_cutoff_grade(100.0, 1.0, 0.0); no(e, x, "no recovery");
+    e, x = khanij_cutoff_grade(-100.0, -1.0, 0.9); no(e, x, "two signs that would cancel");
+
+    test_group("whether a deposit pays: 1000 t at a price of 1 bring 999.950001666625");
+    viable(1.0, 1000.0, 1.0, 999.95, 1, "a cost just under it");
+    viable(1.0, 1000.0, 1.0, 999.951, 0, "... just over it");
+    viable(1.0, 1000.0, 1.0, 995.0, 1, "a margin of half a percent");
+    # 65536·(1 − e^(−k))/k is 65532.7233092239360546…, between two doubles
+    viable(1.0, 65536.0, 1.0, 65532.72330922393, 1, "the last double under 65536 t of revenue");
+    viable(1.0, 65536.0, 1.0, 65532.72330922394, 0, "... and the first over it");
+    viable(0.5, 0.0, 10.0, 0.0, 0, "no ore brings nothing");
+    viable(-0.05, 1000000.0, -5000.0, 100000000.0, KHANIJ_NONE, "a negative grade and price");
+    viable(-0.5, -1000.0, 100.0, 10.0, KHANIJ_NONE, "a negative grade and tonnage");
+    viable(0.05, 1000.0, -1.0, -1000000000.0, KHANIJ_NONE, "a negative price and cost");
+    viable(5.0, 1000000.0, 60.0, 299000000.0, KHANIJ_NONE, "more metal than ore");
+    viable(0.05, 1000.0, 1.0, -1.0, KHANIJ_NONE, "a negative cost");
+    viable(F64_NAN, 1.0, 1.0, 1.0, KHANIJ_NONE, "a NaN");
+    viable(0.0, 1.0, 1.0, F64_NAN, KHANIJ_NONE, "a NaN of a cost");
+    viable(0.05, 1000.0, F64_INFINITY, 100000000.0, 1, "a priceless metal");
+    viable(0.0, 1000.0, F64_INFINITY, 1.0, KHANIJ_NONE, "... of which there is none");
+    viable(0.05, F64_INFINITY, 1.0, F64_INFINITY, KHANIJ_NONE, "endless ore at an endless cost");
+    var most: f64 = bits(0x7FEFFFFFFFFFFFFF);
+    viable(0.5, 1.0, F64_INFINITY, most, 1, "a priceless metal at the greatest finite cost");
+    viable(0.05, F64_INFINITY, 1.0, ten(307.0), 1, "endless ore at a cost of 1e307");
+    viable(1.0, F64_INFINITY, ten(-300.0), ten(10.0), 1, "... and at a price of 1e-300");
+    viable(0.5, most, most, F64_INFINITY, 0, "an endless cost of the most ore");
+    viable(ten(-200.0), ten(250.0), ten(-150.0), ten(-110.0), 1, "1e-100 against 1e-110, by a product below the range");
+    viable(1.0, ten(308.0), 2.0, ten(308.0), 1, "... and by one above it");
+
+    test_group("present values");
+    e, x = khanij_net_present_value(10.0, 7.0, 0.08, F64_INFINITY); ok(e, x, 37.5, "3 a year for ever, at 8 %");
+    e, x = khanij_net_present_value(7.0, 10.0, 0.08, F64_INFINITY); ok(e, x, -37.5, "a loss");
+    e, x = khanij_net_present_value(2.0, 1.0, 0.0, F64_INFINITY); no(e, x, "for ever at a rate of 0");
+    e, x = khanij_net_present_value(-2.0, 1.0, 0.1, 10.0); no(e, x, "a negative revenue");
+    e, x = khanij_net_present_value(2.0, -1.0, 0.1, 10.0); no(e, x, "a negative cost");
+    e, x = khanij_net_present_value(2.0, 1.0, 0.1, -10.0); no(e, x, "a negative life");
+    e, x = khanij_net_present_value(2.0, 1.0, F64_NAN, 10.0); no(e, x, "a NaN");
+    e, x = khanij_net_present_value(2.0, 1.0, F64_INFINITY, 10.0); ok(e, x, 0.0, "a rate that leaves nothing");
+    e, x = khanij_net_present_value(F64_INFINITY, F64_INFINITY, 0.1, 10.0); no(e, x, "endless both ways");
+    e, x = khanij_net_present_value(ten(-300.0), 0.0, ten(-20.0), 10000.0);
+    var want: f64 = ten(-296.0);
+    assert(e == KHANIJ_OK && _khanij_abs(x - want) < 0.000000000000001 * want, "1e-300 a year for 10 000 years");
+    return 0;
+}
+
+# ── the TAS diagram ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+# The lines of Le Maitre et al. (2002), Fig. 2.15, in tenths of a percent: from (x, y) to (x, y), the field under the
+# line, or to the left of an upright one, and the field over it, or to its right. Their ends are the intersections
+# printed there, but for (61, 13.5), (69, 13) and the feet at 0 % alkalis, read from the drawn lines: the one from
+# (69, 8) to (76.5, 0.5) points at (77, 0). The last four carry a line on straight.
+var lines: i64[186] = {
+    410, 0, 410, 30, 15, 1, 410, 30, 410, 70, 15, 12, 450, 0, 450, 30, 1, 2, 450, 30, 450, 50, 12, 2,
+    520, 0, 520, 50, 2, 3, 570, 0, 570, 59, 3, 4, 630, 0, 630, 70, 4, 5, 690, 80, 690, 130, 10, 6,
+    410, 30, 450, 30, 1, 12, 450, 50, 520, 50, 2, 7,
+    520, 50, 570, 59, 3, 8, 570, 59, 630, 70, 4, 9, 630, 70, 690, 80, 5, 10, 690, 80, 770, 0, 5, 6,
+    450, 50, 494, 73, 7, 12, 494, 73, 530, 93, 8, 13, 530, 93, 576, 117, 9, 14, 576, 117, 610, 135, 10, 11,
+    410, 70, 450, 94, 12, 15, 450, 94, 484, 115, 13, 15, 484, 115, 525, 140, 14, 15,
+    450, 94, 494, 73, 12, 13, 494, 73, 520, 50, 7, 8, 484, 115, 530, 93, 13, 14, 530, 93, 570, 59, 8, 9,
+    525, 140, 576, 117, 14, 11, 576, 117, 630, 70, 9, 10,
+    525, 140, 423, 186, 15, 11, 610, 135, 678, 171, 10, 11, 690, 130, 690, 170, 10, 6, 690, 180, 690, 310, 11, 6};
+const LINES = 31;
+
+# Both functions at one point.
+fn tas(sio2: f64, alkali: f64, want, what: cstring): i64 {
+    assert_eq(khanij_try_classify_tas(sio2, alkali), want, what);
+    return assert_eq(khanij_classify_tas(sio2, alkali), want, what);
+}
+
+# Two hundredths of a percent on each side of every line, near its ends and in its middle.
+fn test_borders(): i64 {
+    test_group("both sides of every line of the TAS diagram");
+    var wrong = 0;
+    for (var k = 0; k < LINES; k = k + 1) {
+        var p = &lines + 48 * k;
+        var x: f64 = f64_from(load64(p)) / 10.0;
+        var y: f64 = f64_from(load64(p + 8)) / 10.0;
+        var dx: f64 = f64_from(load64(p + 16)) / 10.0 - x;
+        var dy: f64 = f64_from(load64(p + 24)) / 10.0 - y;
+        for (var i = 0; i < 3; i = i + 1) {
+            var f: f64 = 0.05 + 0.45 * f64_from(i);
+            var u: f64 = 0.0;
+            var v: f64 = 0.02;
+            if (dx == 0.0) { u = 0.02; v = 0.0; }
+            var under = khanij_classify_tas(x + f * dx - u, y + f * dy - v);
+            var over = khanij_classify_tas(x + f * dx + u, y + f * dy + v);
+            if (under != load64(p + 32) || over != load64(p + 40)) {
+                wrong = wrong + 1;
+                print("  line ", 7); print_num(k); print(", place ", 8); print_num(i); println("");
+            }
+        }
+    }
+    assert_eq(wrong, 0, "93 pairs of points in their fields");
+
+    test_group("points on a border, by the doubles and the printed decimals");
+    tas(66.0, 7.5, KHANIJ_TAS_DACITE, "on a rising line, to the right of it");
+    tas(73.0, 4.0, KHANIJ_TAS_RHYOLITE, "on a falling line, to the right of it");
+    tas(43.0, 3.0, KHANIJ_TAS_TEPHRITE, "on a level line, above it");
+    tas(52.0, 2.0, KHANIJ_TAS_BASALTIC_ANDESITE, "on an upright line, to the right of it");
+    tas(69.0, 10.0, KHANIJ_TAS_RHYOLITE, "at 69 %");
+    tas(55.0, 7.6, KHANIJ_TAS_BASALTIC_TRACHYANDESITE, "the double 7.6 is under 7.6");
+    tas(62.0, 7.8, KHANIJ_TAS_TRACHYANDESITE, "the line from (57.6, 11.7) to (63, 7) is straight, at 7.87 here");
+    tas(60.0, 6.45, KHANIJ_TAS_TRACHYANDESITE, "the double 6.45 is over 6.45");
+
+    test_group("past the last points that the book draws");
+    tas(72.0, 12.0, KHANIJ_TAS_RHYOLITE, "a peralkaline rhyolite");
+    tas(69.3, 15.0, KHANIJ_TAS_RHYOLITE, "nothing is a trachyte past 69 %");
+    tas(80.0, 1.0, KHANIJ_TAS_RHYOLITE, "80 % SiO2");
+    tas(100.0, 0.0, KHANIJ_TAS_RHYOLITE, "nothing but SiO2");
+    tas(62.9, 15.0, KHANIJ_TAS_PHONOLITE, "over the line through (61, 13.5)");
+    tas(62.9, 14.4, KHANIJ_TAS_TRACHYTE, "... and under it");
+    tas(52.0, 14.5, KHANIJ_TAS_PHONOLITE, "a phonolite under 52.5 %");
+    tas(33.0, 10.0, KHANIJ_TAS_FOIDITE, "a foidite under 35 %");
+    tas(20.0, 80.0, KHANIJ_TAS_PHONOLITE, "the far corner");
+    tas(39.0, 1.0, KHANIJ_TAS_FOIDITE, "under 41 % and 3 %, where SiO2 and alkalis cannot tell a picrite");
+
+    test_group("points without a field");
+    tas(19.99, 1.0, KHANIJ_NONE, "a carbonatite");
+    tas(20.0, 1.0, KHANIJ_TAS_FOIDITE, "... begins under 20 %");
+    tas(0.0, 0.0, KHANIJ_NONE, "nothing");
+    tas(-5.0, 2.0, KHANIJ_NONE, "a negative share");
+    tas(50.0, -1.0, KHANIJ_NONE, "... of alkalis");
+    tas(95.0, 6.0, KHANIJ_NONE, "101 % in all");
+    tas(95.0, 5.0, KHANIJ_TAS_RHYOLITE, "100 % in all");
+    tas(95.0, 5.000000000000001, KHANIJ_NONE, "... and a bit more, which the rounded sum loses");
+    tas(100.0, bits(0x3CF6849B86A12B9B), KHANIJ_NONE, "... and 5e-15 beside 100 %");
+    tas(150.0, 5.0, KHANIJ_NONE, "150 %");
+    tas(F64_NAN, 5.0, KHANIJ_NONE, "a NaN");
+    tas(50.0, F64_NAN, KHANIJ_NONE, "... of alkalis");
+    tas(50.0, F64_INFINITY, KHANIJ_NONE, "an infinity");
+    return 0;
+}
+
+# Every point of a net over all that an analysis can be is in one polygon of the table; past 69 % SiO2 rhyolite's comes
+# first.
+fn test_net(): i64 {
+    test_group("the TAS polygons leave no hole and do not overlap");
+    var tried = 0;
+    var wrong = 0;
+    for (var x = 200; x <= 1000; x = x + 5) {
+        for (var y = 0; y <= 1000 - x; y = y + 4) {
+            var held = 0;
+            var first = KHANIJ_NONE;
+            var at = 0;
+            for (var f = 0; f < _KHANIJ_TAS_FIELDS; f = f + 1) {
+                if (_khanij_tas_inside(f64_from(x), 0.0, f64_from(y), 0.0, at, _khanij_tas_count[f]) == 1) {
+                    held = held + 1;
+                    if (first == KHANIJ_NONE) { first = _khanij_tas_class[f]; }
+                }
+                at = at + _khanij_tas_count[f];
+            }
+            tried = tried + 1;
+            var rhyolite = 0;
+            if ((y > 80 && x >= 690) || (y <= 80 && x + y >= 770)) { rhyolite = 1; }
+            if (rhyolite == 1) {
+                if (first != KHANIJ_TAS_RHYOLITE) { wrong = wrong + 1; }
+            } else {
+                if (held != 1 || first == KHANIJ_TAS_RHYOLITE) { wrong = wrong + 1; }
+            }
+        }
+    }
+    assert_eq(tried, 16201, "points");
+    return assert_eq(wrong, 0, "... each in its one field");
+}
+
+# ── analyses ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# SiO2, TiO2, Al2O3, Fe2O3, FeO, MnO, MgO, CaO, Na2O, K2O, P2O5, H2O
+var wet: f64[12] = {50.5, 1.0, 16.0, 2.0, 7.0, 0.2, 6.0, 9.0, 2.5, 0.6, 0.2, 5.0};
+var picrite: f64[12] = {47.0, 1.0, 11.0, 0.0, 11.0, 0.0, 18.0, 10.0, 1.6, 0.4, 0.0, 0.0};
+var komatiite: f64[12] = {46.0, 0.4, 5.0, 0.0, 11.6, 0.0, 30.0, 6.5, 0.4, 0.1, 0.0, 0.0};
+var boninite: f64[12] = {57.0, 0.3, 13.0, 0.0, 8.7, 0.0, 12.0, 7.0, 1.5, 0.5, 0.0, 0.0};
+var foidite: f64[12] = {40.0, 3.0, 14.0, 0.0, 16.0, 0.0, 7.0, 18.0, 1.5, 0.5, 0.0, 0.0};
+var carbonatite: f64[12] = {2.0, 0.0, 0.0, 0.0, 3.0, 0.0, 5.0, 90.0, 0.0, 0.0, 0.0, 0.0};
+var pantellerite: f64[12] = {70.0, 0.4, 10.0, 4.0, 4.0, 0.3, 0.1, 0.5, 6.0, 1.0, 0.1, 0.5};
+var bare: f64[12] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+
+# SiO2, TiO2, Al2O3, FeO, MgO, CaO, Na2O and K2O, which sum to exactly 100: each has one of them on a limit of the
+# high-Mg rocks, and the limits are outside (Le Maitre et al. 2002, section 2.12.2).
+var limits: f64[72] = {
+    52.0, 0.25, 15.0, 9.0, 14.0, 8.25, 1.0, 0.5,
+    56.0, 0.25, 15.0, 9.0, 8.0, 10.25, 1.0, 0.5,
+    56.0, 0.5, 15.0, 9.0, 12.0, 6.0, 1.0, 0.5,
+    30.0, 1.5, 10.0, 20.0, 20.0, 17.5, 0.5, 0.5,
+    46.0, 0.5, 10.0, 11.0, 18.0, 13.5, 0.5, 0.5,
+    46.0, 0.5, 10.0, 11.0, 20.0, 10.5, 1.5, 0.5,
+    46.0, 1.0, 5.0, 11.0, 30.0, 6.5, 0.25, 0.25,
+    48.0, 1.0, 15.0, 11.0, 12.0, 11.0, 1.5, 0.5,
+    48.0, 1.0, 15.0, 11.0, 14.0, 8.0, 2.5, 0.5};
+
+# The rock of the analysis k of these, whose percentages need no recalculation.
+fn at_limit(k, want, what: cstring): i64 {
+    var o: KhanijMajorOxides;
+    var a: *f64 = &limits;
+    var r: *f64 = a + 8 * k;
+    o.sio2 = r[0]; o.tio2 = r[1]; o.al2o3 = r[2]; o.fe2o3 = 0.0; o.feo = r[3]; o.mno = 0.0; o.mgo = r[4]; o.cao = r[5];
+    o.na2o = r[6]; o.k2o = r[7]; o.p2o5 = 0.0; o.h2o = 0.0;
+    is(khanij_oxides_total(&o), 100.0, "100 % to the bit");
+    return assert_eq(khanij_oxides_tas(&o), want, what);
+}
+
+# The analysis with one oxide changed for the length of a call: its rock.
+fn rock(a: *f64, k, x: f64, want, what: cstring): i64 {
+    var before: f64 = a[k];
+    a[k] = x;
+    var got = khanij_oxides_tas(_khanij_ptr(a));
+    a[k] = before;
+    return assert_eq(got, want, what);
+}
+
+# An analysis with oxide k spoiled: nothing answers.
+fn spoiled(k, x: f64, what: cstring): i64 {
+    var before: f64 = wet[k];
+    wet[k] = x;
+    var o: *KhanijMajorOxides = &wet;
+    nan(khanij_oxides_total(o), what);
+    nan(khanij_oxides_total_alkali(o), "... its alkalis");
+    nan(khanij_oxides_mg_number(o), "... its Mg-number");
+    nan(khanij_oxides_mg_number_total_iron(o), "... with all its iron");
+    nan(khanij_oxides_asi(o), "... its alumina");
+    assert_eq(khanij_oxides_is_valid(o), 0, "... it is not valid");
+    assert_eq(khanij_oxides_shand(o), KHANIJ_NONE, "... has no class of Shand's");
+    assert_eq(khanij_oxides_tas(o), KHANIJ_NONE, "... and no name");
+    wet[k] = before;
+    return 0;
+}
+
+# Whole analyses.
+fn test_oxides(): i64 {
+    test_group("whether an analysis is one");
+    var o: *KhanijMajorOxides = &wet;
+    is(khanij_oxides_total(o), 100.0, "100 %");
+    assert_eq(khanij_oxides_is_valid(o), 1, "... is valid");
+    wet[11] = 3.0;
+    assert_eq(khanij_oxides_is_valid(o), 1, "98 %");
+    wet[11] = 2.99;
+    assert_eq(khanij_oxides_is_valid(o), 0, "97.99 %");
+    wet[11] = 7.0;
+    assert_eq(khanij_oxides_is_valid(o), 1, "102 %");
+    wet[11] = 7.01;
+    assert_eq(khanij_oxides_is_valid(o), 0, "102.01 %");
+    wet[11] = 5.0;
+    bare[0] = 120.0; bare[6] = -20.0;
+    assert_eq(khanij_oxides_is_valid(_khanij_ptr(&bare)), 0, "120 % less 20 %");
+    assert_eq(khanij_oxides_tas(_khanij_ptr(&bare)), KHANIJ_NONE, "... which is no rock");
+    bare[0] = 0.0; bare[6] = 0.0;
+    for (var k = 0; k < 12; k = k + 1) {
+        spoiled(k, -1.0, "a negative oxide");
+        spoiled(k, F64_NAN, "a NaN of an oxide");
+        spoiled(k, F64_INFINITY, "an endless oxide");
+        spoiled(k, 102.00000000000001, "an oxide of more than 102 %");
+        bare[k] = 102.0;
+        is(khanij_oxides_total(_khanij_ptr(&bare)), 102.0, "102 % of one oxide");
+        assert_eq(khanij_oxides_is_valid(_khanij_ptr(&bare)), 1, "... are within the error of an analysis");
+        bare[k] = 0.0;
+    }
+
+    test_group("the rock of an analysis");
+    rock(&wet, 11, 5.0, KHANIJ_TAS_BASALTIC_ANDESITE, "50.5 % SiO2 with 5 % water are 53 % without");
+    rock(&wet, 11, 50.0, KHANIJ_TAS_BASALTIC_ANDESITE, "... however much water");
+    rock(&picrite, 6, 18.0, KHANIJ_TAS_PICRITE, "a picrite with 18 % MgO");
+    rock(&picrite, 6, 10.0, KHANIJ_TAS_BASALT, "... is a basalt with 11 %");
+    rock(&picrite, 8, 4.0, KHANIJ_TAS_BASALT, "... and so it is with 4 % alkalis");
+    rock(&komatiite, 1, 0.4, KHANIJ_NONE, "a komatiite has no class");
+    rock(&komatiite, 1, 1.4, KHANIJ_NONE, "nor has a meimechite");
+    rock(&boninite, 1, 0.3, KHANIJ_NONE, "nor a boninite");
+    rock(&boninite, 1, 0.8, KHANIJ_TAS_BASALTIC_ANDESITE, "... which 0.8 % TiO2 is not");
+    rock(&foidite, 6, 7.0, KHANIJ_TAS_FOIDITE, "40 % SiO2 with 7 % MgO is no picrite");
+    rock(&carbonatite, 6, 5.0, KHANIJ_NONE, "a carbonatite");
+    rock(&bare, 0, 0.0, KHANIJ_NONE, "an analysis of nothing");
+    rock(&bare, 11, 100.0, KHANIJ_NONE, "... and of water");
+    rock(&bare, 0, 102.0, KHANIJ_TAS_RHYOLITE, "102 % of silica");
+    rock(&bare, 0, 120.0, KHANIJ_NONE, "120 % of silica");
+    rock(&wet, 7, F64_INFINITY, KHANIJ_NONE, "endless lime");
+    rock(&wet, 11, F64_INFINITY, KHANIJ_NONE, "endless water");
+    rock(&picrite, 11, F64_INFINITY, KHANIJ_NONE, "... in a picrite");
+    assert_eq(khanij_oxides_shand(_khanij_ptr(&pantellerite)), KHANIJ_ASI_PERALKALINE,
+      "a pantellerite, whose soda is not its lime");
+
+    test_group("rocks on a limit of the high-Mg ones");
+    at_limit(0, KHANIJ_TAS_BASALTIC_ANDESITE, "52 % SiO2 make no boninite and no picrite");
+    at_limit(1, KHANIJ_TAS_BASALTIC_ANDESITE, "8 % MgO make no boninite");
+    at_limit(2, KHANIJ_TAS_BASALTIC_ANDESITE, "nor do 0.5 % TiO2");
+    at_limit(3, KHANIJ_TAS_FOIDITE, "30 % SiO2 make no meimechite and no picrite");
+    at_limit(4, KHANIJ_TAS_PICRITE, "18 % MgO make a picrite and no komatiite");
+    at_limit(5, KHANIJ_TAS_PICRITE, "and so do 2 % alkalis");
+    at_limit(6, KHANIJ_TAS_PICRITE, "and 1 % TiO2, between komatiite and meimechite");
+    at_limit(7, KHANIJ_TAS_BASALT, "12 % MgO make no picrite");
+    at_limit(8, KHANIJ_TAS_BASALT, "nor do 3 % alkalis");
+    return 0;
+}
+
+# The indices and the classes of alumina.
+fn test_indices(): i64 {
+    test_group("indices of nothing, and of less");
+    nan(khanij_mg_number(0.0, 0.0), "neither iron nor magnesium");
+    is(khanij_mg_number(5.0, 0.0), 0.0, "iron alone");
+    is(khanij_mg_number(0.0, 5.0), 1.0, "magnesium alone");
+    nan(khanij_mg_number(-5.0, 8.0), "negative iron");
+    nan(khanij_mg_number(5.0, -1.0), "negative magnesium");
+    nan(khanij_mg_number(-5.0, -5.0), "both, whose signs would cancel");
+    is(khanij_mg_number(5.0, F64_INFINITY), 1.0, "endless magnesium");
+    is(khanij_mg_number(F64_INFINITY, 5.0), 0.0, "endless iron");
+    nan(khanij_mg_number(F64_INFINITY, F64_INFINITY), "both");
+    var top: f64 = bits(0x7FE0000000000000);
+    is(khanij_mg_number(F64_INFINITY, top), 0.0, "endless iron beside 2^1023 of magnesium");
+    is(khanij_mg_number(top, F64_INFINITY), 1.0, "... and the other way about");
+    is(khanij_mg_number(top, top), khanij_mg_number(1.0, 1.0), "a ratio does not know its unit");
+    is(khanij_alumina_saturation_index(10.0, 0.0, 0.0, 0.0), F64_INFINITY, "alumina without bases");
+    nan(khanij_alumina_saturation_index(0.0, 0.0, 0.0, 0.0), "neither");
+    nan(khanij_alumina_saturation_index(F64_NAN, 0.0, 0.0, 0.0), "a NaN of alumina without bases");
+    nan(khanij_alumina_saturation_index(14.0, -1.0, 0.0, 0.0), "negative lime");
+    nan(khanij_alumina_saturation_index(-14.0, -1.0, -3.0, -1.0), "all four, whose signs would cancel");
+    is(khanij_alumina_saturation_index(F64_INFINITY, top, 1.0, 1.0), F64_INFINITY, "endless alumina");
+    is(khanij_alumina_saturation_index(top, F64_INFINITY, 1.0, 1.0), 0.0, "endless lime");
+    nan(khanij_alumina_saturation_index(F64_INFINITY, F64_INFINITY, 0.0, 0.0), "both");
+    is(khanij_alkalinity_index(10.0, 0.0, 0.0), F64_INFINITY, "alumina without alkalis");
+    nan(khanij_alkalinity_index(0.0, 0.0, 0.0), "neither");
+    nan(khanij_alkalinity_index(F64_NAN, 0.0, 0.0), "a NaN of alumina without alkalis");
+    nan(khanij_alkalinity_index(14.0, 3.0, -1.0), "negative potash");
+    nan(khanij_alkalinity_index(F64_INFINITY, 1.0, F64_INFINITY), "endless alumina and potash");
+
+    test_group("Shand's classes");
+    assert_eq(khanij_classify_asi(-1.0), KHANIJ_NONE, "a negative index");
+    assert_eq(khanij_classify_asi(0.0), KHANIJ_ASI_METALUMINOUS, "no alumina");
+    assert_eq(khanij_classify_asi(F64_INFINITY), KHANIJ_ASI_PERALUMINOUS, "alumina without bases");
+    assert_eq(khanij_classify_shand(0.0, 0.0, 0.0, 0.0), KHANIJ_NONE, "none of the four");
+    assert_eq(khanij_classify_shand(0.0, 0.5, 0.0, 0.0), KHANIJ_ASI_METALUMINOUS, "lime alone");
+    assert_eq(khanij_classify_shand(0.0, 0.0, 0.5, 0.0), KHANIJ_ASI_PERALKALINE, "soda alone");
+    assert_eq(khanij_classify_shand(10.0, 0.0, 0.0, 0.0), KHANIJ_ASI_PERALUMINOUS, "alumina alone");
+    assert_eq(khanij_classify_shand(F64_NAN, 0.0, 0.0, 0.0), KHANIJ_NONE, "a NaN of alumina");
+    assert_eq(khanij_classify_shand(14.0, -1.0, 0.1, 0.1), KHANIJ_NONE, "negative lime");
+    assert_eq(khanij_classify_shand(14.0, 1.0, -3.0, 1.0), KHANIJ_NONE, "negative soda");
+    assert_eq(khanij_classify_shand(-14.0, 1.0, 3.0, 1.0), KHANIJ_NONE, "negative alumina");
+    assert_eq(khanij_classify_shand(F64_INFINITY, top, 1.0, 1.0), KHANIJ_ASI_PERALUMINOUS, "endless alumina");
+    assert_eq(khanij_classify_shand(top, 1.0, F64_INFINITY, 1.0), KHANIJ_ASI_PERALKALINE, "endless soda");
+    assert_eq(khanij_classify_shand(F64_INFINITY, F64_INFINITY, 1.0, 1.0), KHANIJ_NONE, "endless alumina and lime");
+    assert_eq(khanij_classify_shand(F64_INFINITY, 1.0, F64_INFINITY, 1.0), KHANIJ_NONE, "... and soda");
+    assert_eq(khanij_classify_shand(F64_INFINITY, 1.0, 1.0, F64_INFINITY), KHANIJ_NONE, "... and potash");
+    # 5.6077 % CaO are a tenth of a mole, and so are 10.19600768 % Al2O3 and 6.197853856 % Na2O
+    assert_eq(khanij_classify_shand(10.1961, 5.6077, 0.0, 0.0), KHANIJ_ASI_PERALUMINOUS, "a hair more alumina");
+    assert_eq(khanij_classify_shand(10.1959, 5.6077, 0.0, 0.0), KHANIJ_ASI_METALUMINOUS, "a hair less than lime");
+    assert_eq(khanij_classify_shand(10.1959, 0.0, 6.197853856, 0.0), KHANIJ_ASI_PERALKALINE, "a hair less than soda");
+    assert_eq(khanij_classify_shand(10.1961, 1.0, 6.197853856, 0.0), KHANIJ_ASI_METALUMINOUS, "... and a hair more");
+    # the doubles on both sides of A/NK = 1 and of A/CNK = 1, each pair with an index that rounds to 1
+    assert_eq(khanij_classify_shand(9.892992329535083, 0.0, 2.0, 6.1), KHANIJ_ASI_PERALKALINE, "A/NK under 1 by a bit");
+    assert_eq(khanij_classify_shand(9.892992329535085, 0.0, 2.0, 6.1), KHANIJ_ASI_PERALUMINOUS, "... and over 1");
+    assert_eq(khanij_classify_shand(16.3165128284297, 4.3, 5.1, 0.1), KHANIJ_ASI_PERALUMINOUS, "A/CNK over 1 by a bit");
+    assert_eq(khanij_classify_shand(16.316512828429698, 4.3, 5.1, 0.1), KHANIJ_ASI_METALUMINOUS, "... and under 1");
+
+    test_group("Rayleigh's melts");
+    var e, x = khanij_fractional_crystallization(100.0, 0.5, 0.0); ok(e, x, 200.0, "all of it stays in the melt");
+    e, x = khanij_fractional_crystallization(100.0, 1.0, 0.3); ok(e, x, 100.0, "nothing has crystallized");
+    e, x = khanij_fractional_crystallization(100.0, 0.5, -1.0); no(e, x, "a negative coefficient");
+    e, x = khanij_fractional_crystallization(-100.0, 0.5, 0.1); no(e, x, "a negative concentration");
+    e, x = khanij_fractional_crystallization(5.0, 1.0, F64_NAN); no(e, x, "a NaN that F = 1 would hide");
+    e, x = khanij_fractional_crystallization(5.0, 1.1, 0.5); no(e, x, "more melt than there was");
+    e, x = khanij_fractional_crystallization(5.0, 0.5, F64_INFINITY); ok(e, x, 0.0, "a coefficient without end");
+    e, x = khanij_fractional_crystallization(F64_INFINITY, 0.5, F64_INFINITY); no(e, x, "... and an endless melt");
+    e, x = khanij_fractional_crystallization(F64_INFINITY, 0.5, ten(300.0));
+    ok(e, x, F64_INFINITY, "a power below every double takes nothing from an endless concentration");
+    return 0;
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_deposit();
+    test_curve();
+    test_money();
+    test_borders();
+    test_net();
+    test_oxides();
+    test_indices();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

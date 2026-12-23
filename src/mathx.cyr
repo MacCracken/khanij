@@ -2,7 +2,8 @@
 #
 # Only + − × ÷, f64_sqrt, f64_fma, integer operations and ganita's correctly rounded tier, so the bits are the same on
 # every target. A double-double (h, l) is the unevaluated sum h + l with |l| ≤ ulp(h)/2: about 106 bits. It is used
-# where a formula subtracts numbers that are close, and nowhere else.
+# for differences of close numbers, for the argument of an exponential, and for conversions and long sums that are to be
+# rounded once. Where a step could leave the range of a double, numbers are carried as m·2^e.
 
 const KHANIJ_PI = 3.141592653589793;
 const KHANIJ_LN2 = 0.6931471805599453;
@@ -15,10 +16,9 @@ const KHANIJ_SECONDS_PER_YEAR = 31557600.0;
 # 0 °C in K.
 const KHANIJ_ZERO_CELSIUS_K = 273.15;
 
-var _KHANIJ_GAS_LO: f64 = 0x3CC1E1507AA156C7;       # R, 0 °C and 25 °C less the doubles above
+var _KHANIJ_GAS_LO: f64 = 0x3CC1E1507AA156C7;       # R and 0 °C less the doubles above
 var _KHANIJ_ZERO_C_LO: f64 = 0x3D1999999999999A;
 var _KHANIJ_LN2_LO: f64 = 0x3C7ABC9E3B39803F;
-var _KHANIJ_PI_LO: f64 = 0x3CA1A62633145C07;
 var _KHANIJ_RAD_HI: f64 = 0x3F91DF46A2529D39;     # π/180
 var _KHANIJ_RAD_LO: f64 = 0x3C15C1D8BECDD291;
 var _KHANIJ_DEG_HI: f64 = 0x404CA5DC1A63C1F8;     # 180/π
@@ -37,6 +37,15 @@ fn _khanij_finite(x: f64): i64 { return f64_is_finite(load64(&x)); }
 #must_use
 #pure
 fn _khanij_nan(x: f64): i64 { return f64_is_nan(load64(&x)); }
+
+# x, or F64_NAN for a NaN. x86_64 and aarch64 give a NaN of their own making different signs, and an argument's NaN any
+# bits at all, so a public function whose arithmetic can make or pass on a NaN returns through this.
+#must_use
+#pure
+fn _khanij_number(x: f64): f64 {
+    if (x != x) { return F64_NAN; }
+    return x;
+}
 
 # 1 when x is finite and above 0.
 #must_use
@@ -60,6 +69,17 @@ fn _khanij_clamp(x: f64, lo: f64, hi: f64): f64 {
     return x;
 }
 
+# The index of the first of `n` rising limits that is above x; n when none is.
+#must_use
+fn _khanij_limit_index(limits: *f64, n, x: f64): i64 {
+    var k = 0;
+    while (k < n) {
+        if (x < limits[k]) { return k; }
+        k = k + 1;
+    }
+    return n;
+}
+
 # ── error-free transformations and double-doubles ───────────────────────────────────────────────────────────────────
 
 # a + b exactly, as (sum, error). An overflow gives (±∞, 0).
@@ -67,12 +87,12 @@ fn _khanij_clamp(x: f64, lo: f64, hi: f64): f64 {
 #pure
 fn _khanij_two_sum(a: f64, b: f64): (f64, f64) {
     var s: f64 = a + b;
-    if (_khanij_finite(s) == 0) { return (s, 0.0); }
-    var bb: f64 = s - a;
-    var aa: f64 = s - bb;
-    var ea: f64 = a - aa;
-    var eb: f64 = b - bb;
-    var e: f64 = ea + eb;
+    var x: f64 = s - a;
+    var e: f64 = (a - (s - x)) + (b - x);
+    if (e != e) {
+        if (_khanij_finite(s) == 0) { return (s, 0.0); }
+        return (s, a - (s - b));            # x is above the range, as it may be for a b near the greatest double
+    }
     return (s, e);
 }
 
@@ -90,12 +110,29 @@ fn _khanij_two_prod(a: f64, b: f64): (f64, f64) {
 #must_use
 #pure
 fn _khanij_dd_add(ah: f64, al: f64, bh: f64, bl: f64): (f64, f64) {
-    var s, e = _khanij_two_sum(ah, bh);
-    var t, f = _khanij_two_sum(al, bl);
+    # four two_sums written out, since a call costs as much as one: (s, e), (t, f), (u, v), (h, l)
+    var s: f64 = ah + bh;
+    var x: f64 = s - ah;
+    var e: f64 = (ah - (s - x)) + (bh - x);
+    var t: f64 = al + bl;
+    x = t - al;
+    var f: f64 = (al - (t - x)) + (bl - x);
     e = e + t;
-    var u, v = _khanij_two_sum(s, e);
+    var u: f64 = s + e;
+    x = u - s;
+    var v: f64 = (s - (u - x)) + (e - x);
     v = v + f;
-    var h, l = _khanij_two_sum(u, v);
+    var h: f64 = u + v;
+    x = h - u;
+    var l: f64 = (u - (h - x)) + (v - x);
+    if (l != l) {
+        # x may be above the range for a bh near the greatest double, and is not with the greater one first
+        if (_khanij_finite(s + t) == 1 && _khanij_abs(bh) > _khanij_abs(ah)) {
+            var ch, cl = _khanij_dd_add(bh, bl, ah, al);
+            return (ch, cl);
+        }
+        return (s + t, 0.0);                # an overflow, or an argument that is not finite
+    }
     return (h, l);
 }
 
@@ -111,12 +148,15 @@ fn _khanij_dd_sub(ah: f64, al: f64, bh: f64, bl: f64): (f64, f64) {
 #must_use
 #pure
 fn _khanij_dd_mul(ah: f64, al: f64, bh: f64, bl: f64): (f64, f64) {
-    var p, e = _khanij_two_prod(ah, bh);
-    if (_khanij_finite(p) == 0) { return (p, 0.0); }
-    var c1: f64 = ah * bl;
-    var c2: f64 = al * bh;
-    e = e + (c1 + c2);
-    var h, l = _khanij_two_sum(p, e);
+    var p: f64 = ah * bh;
+    var e: f64 = f64_fma(ah, bh, -p) + (ah * bl + al * bh);
+    var h: f64 = p + e;
+    var x: f64 = h - p;
+    var l: f64 = (p - (h - x)) + (e - x);
+    if (l != l) {                           # an overflow, or an argument that is not finite
+        if (_khanij_finite(p) == 1) { return (h, 0.0); }
+        return (p, 0.0);
+    }
     return (h, l);
 }
 
@@ -125,16 +165,20 @@ fn _khanij_dd_mul(ah: f64, al: f64, bh: f64, bl: f64): (f64, f64) {
 #pure
 fn _khanij_dd_div(ah: f64, al: f64, bh: f64, bl: f64): (f64, f64) {
     var q1: f64 = ah / bh;
-    if (_khanij_finite(q1) == 0 || q1 == 0.0 || _khanij_finite(bh) == 0) { return (q1, 0.0); }
+    if (q1 == 0.0) { return (q1, 0.0); }
     var mh, ml = _khanij_dd_mul(q1, 0.0, bh, bl);
-    var rh, rl = _khanij_dd_sub(ah, al, mh, ml);
+    var rh, rl = _khanij_dd_add(ah, al, -mh, -ml);
     var q2: f64 = rh / bh;
     var nh, nl = _khanij_dd_mul(q2, 0.0, bh, bl);
-    var sh, sl = _khanij_dd_sub(rh, rl, nh, nl);
+    var sh, sl = _khanij_dd_add(rh, rl, -nh, -nl);
     var q3: f64 = sh / bh;
-    var t, f = _khanij_two_sum(q1, q2);
-    f = f + q3;
-    var h, l = _khanij_two_sum(t, f);
+    var t: f64 = q1 + q2;
+    var x: f64 = t - q1;
+    var f: f64 = ((q1 - (t - x)) + (q2 - x)) + q3;
+    var h: f64 = t + f;
+    x = h - t;
+    var l: f64 = (t - (h - x)) + (f - x);
+    if (l != l) { return (q1, 0.0); }       # an overflow, or an argument that is not finite
     return (h, l);
 }
 
@@ -225,25 +269,23 @@ fn _khanij_exp_prod(a: f64, b: f64): f64 {
     return _khanij_exp_dd(h, l);
 }
 
-# x^y for a base h + l near the double h: h^y · (1 + y·l/h).
-#must_use
-#pure
-fn _khanij_pow_dd(h: f64, l: f64, y: f64): f64 {
-    var r: f64 = ganita_f64_pow_cr(h, y);
-    if (_khanij_positive(r) == 0 || h == 0.0 || l == 0.0) { return r; }
-    return f64_fma(r, y * (l / h), r);
-}
-
 # e^(−(E/R)(1/T − 1/T₀)), the Arrhenius factor between T and a reference T₀, for T = th + tl and the difference
-# T − T₀ = dh + dl given apart, since it is where the digits go: e^(E·(T − T₀)/(R·T·T₀)). T₀ is a temperature in K that
-# ends in .15, so that it has 273.15's low part.
+# T − T₀ = dh + dl apart, since it is where the digits go: e^(E·(T − T₀)/(R·T·T₀)). T₀ ends in .15 and lies between
+# 256 and 512 K, as 263.15 and 298.15 do, so that it has 273.15's low part.
 #must_use
 fn _khanij_arrhenius(energy: f64, th: f64, tl: f64, ref: f64, dh: f64, dl: f64): f64 {
+    var h, l = _khanij_arrhenius_exponent(energy, th, tl, ref, dh, dl);
+    return _khanij_exp_dd(h, l);
+}
+
+# Its exponent.
+#must_use
+fn _khanij_arrhenius_exponent(energy: f64, th: f64, tl: f64, ref: f64, dh: f64, dl: f64): (f64, f64) {
     var nh, nl = _khanij_dd_mul(dh, dl, energy, 0.0);
     var ah, al = _khanij_dd_mul(th, tl, ref, _KHANIJ_ZERO_C_LO);
     var bh, bl = _khanij_dd_mul(ah, al, KHANIJ_GAS_CONSTANT, _KHANIJ_GAS_LO);
     var qh, ql = _khanij_dd_div(nh, nl, bh, bl);
-    return _khanij_exp_dd(qh, ql);
+    return (qh, ql);
 }
 
 # c °C in K, as a double-double.
@@ -256,8 +298,76 @@ fn _khanij_kelvin(c: f64): (f64, f64) {
 
 # ── angles in degrees ───────────────────────────────────────────────────────────────────────────────────────────────
 
+# sin k° for k = 0 to 90 as double-doubles, at 2k; cos k° is sin (90 − k)°.
+var _khanij_sin_degrees: i64[182] = {
+    0x0000000000000000, 0x0000000000000000, 0x3F91DF0B2B89DD1E, 0x3C35834D68148788,
+    0x3FA1DE58C9F7DC27, 0x3C46A29ACAFFFA4C, 0x3FAACBC748EFC90E, 0xBC41AAC9507CFE2E,
+    0x3FB1DB8F6D6A5128, 0xBC3EAB8DDC6FD5E1, 0x3FB64FD6B8C28103, 0xBC5C8B5C051CD2DC,
+    0x3FBAC2609B3C576C, 0x3C246278894EE35F, 0x3FBF32D44C4F62D3, 0x3C571DB46A5C3E9E,
+    0x3FC1D06C968D9E19, 0x3C5CE41CC5DA7CE2, 0x3FC4060B67A85375, 0x3BEDCC510FDCC9C4,
+    0x3FC63A1A7E0B738A, 0xBC6744603E3937C7, 0x3FC86C6DDD76624F, 0x3C628F0BC3A8CF76,
+    0x3FCA9CD9AC4258F6, 0xBC593E458481ED0A, 0x3FCCCB3236CDC675, 0xBC58CA1C7B0F9233,
+    0x3FCEF74BF2E4B91D, 0xBC6143D8DF6F6888, 0x3FD0907DC1930690, 0x3C7A5EC4DC53F528,
+    0x3FD1A40ADD328E29, 0x3C79BC8CBB922504, 0x3FD2B637CF83D5C7, 0x3C706EE1A1C0B777,
+    0x3FD3C6EF372FE950, 0xBC7F506319FCFD19, 0x3FD4D61BD000CDDB, 0x3C7C12551F7DC083,
+    0x3FD5E3A8748A0BF5, 0x3C77371A64AFCBD6, 0x3FD6EF801FCED33C, 0x3C57A7C2EC0E8901,
+    0x3FD7F98DEEE59681, 0x3C77CE7221FDB4D2, 0x3FD901BD2298FFAB, 0xBC72B17CCD9E8858,
+    0x3FDA07F921061AD1, 0xBC2300958F09A077, 0x3FDB0C2D77379853, 0xBC5784BF8168BFB9,
+    0x3FDC0E45DABE05C8, 0x3C6F64AED2C5990E, 0x3FDD0E2E2B44DE01, 0xBC6DCAD11F226A79,
+    0x3FDE0BD274245078, 0x3C7D97F1131C42AF, 0x3FDF071EEDEFA0EC, 0x3C7E08E08D88A29A,
+    0x3FE0000000000000, 0x0000000000000000, 0x3FE07B3120FDDF13, 0x3C8F7249B9BB949D,
+    0x3FE0F5193EACDD2A, 0x3C8EB124A84FA5E7, 0x3FE16DAED770771D, 0xBC42CEF38BDD979F,
+    0x3FE1E4E88411FD12, 0x3C84F3ABA7A54ADC, 0x3FE25ABCF87C4978, 0x3C8B805821236B88,
+    0x3FE2CF2304755A5E, 0xBC624BD9A522CA0D, 0x3FE342119455BEB6, 0x3C6CF31DE7818F57,
+    0x3FE3B37FB1BDC939, 0xBC6BBF07ED3A7B9E, 0x3FE4236484487ABE, 0xBC8C69DCCC7E3747,
+    0x3FE491B7523C161D, 0xBC8518A0C6797C16, 0x3FE4FE6F81384FD4, 0x3C64A12A7B6F1EBA,
+    0x3FE5698496E20BD8, 0xBC7B5FEEF3E4CBC6, 0x3FE5D2EE398C9C2B, 0x3C7B9188095A7413,
+    0x3FE63AA430E07310, 0x3C82C3D582A33EB5, 0x3FE6A09E667F3BCD, 0xBC8BDD3413B26456,
+    0x3FE704D4E6A54D39, 0xBC8E43E27F2D691A, 0x3FE7673FE0C86982, 0x3C7B09CCD1E10433,
+    0x3FE7C7D7A833BEC2, 0xBC64FD665C1BFC2C, 0x3FE82694B4A11C37, 0xBC7290EA09AFF038,
+    0x3FE8836FA2CF5039, 0x3C7913AD5051E83C, 0x3FE8DE613515A328, 0xBC7926077627A614,
+    0x3FE9376253F463D1, 0x3C8EDA014796A4E9, 0x3FE98E6C0EA27A14, 0x3C73AA23C4FC810A,
+    0x3FE9E3779B97F4A8, 0xBC7F506319FCFD19, 0x3FEA367E59158747, 0xBC6476F2057C7A75,
+    0x3FEA8779CDA8EEA5, 0xBC88E3108597E53D, 0x3FEAD663A8AE2FDC, 0xBC77D089F38DAAB4,
+    0x3FEB2335C2CDA945, 0x3C6F650E3542F522, 0x3FEB6DEA1E76EADE, 0xBC8A99CCC062EAC6,
+    0x3FEBB67AE8584CAA, 0x3C8CEC95D0B5C1E3, 0x3FEBFCE277D339C7, 0xBC8DEDB255224689,
+    0x3FEC411B4F6D2708, 0xBC8ABC92C5FF4313, 0x3FEC83201D3D2C6D, 0xBC8502F18ECEA53D,
+    0x3FECC2EBBB5638CA, 0xBC89D86CF47B63EC, 0x3FED0079302DD767, 0x3C7EA1AFFBFA8E0F,
+    0x3FED3BC3AEFF7F95, 0x3C80A9585526BD01, 0x3FED74C6982C666F, 0xBC8B4737903637A7,
+    0x3FEDAB7D7997CB58, 0xBC7B12F63F5C16F5, 0x3FEDDFE40EFFB805, 0x3C5BA37AC9812146,
+    0x3FEE11F642522D1C, 0xBC894741676559D4, 0x3FEE41B02BFEB4CB, 0xBC84A4B213EDC43F,
+    0x3FEE6F0E134454FF, 0x3C8798DDB868C354, 0x3FEE9A0C6E7BDB1F, 0x3C8A6BA2D98E8FD3,
+    0x3FEEC2A7E35E7B80, 0xBC8294D8B709433C, 0x3FEEE8DD4748BF15, 0xBC7D5BA34B10D383,
+    0x3FEF0CA99F79BA25, 0xBC277907E4EBB232, 0x3FEF2E0A214E870F, 0xBC73FF9654E4D475,
+    0x3FEF4CFC327A0080, 0xBC8D582906F0E46F, 0x3FEF697D6938B6C2, 0xBC799D15A2CAB020,
+    0x3FEF838B8C811C17, 0x3C8682EC6BDE69D5, 0x3FEF9B24942FE45C, 0xBC8974E46EFC6627,
+    0x3FEFB046A930947A, 0xBC8B0888EA4FC47F, 0x3FEFC2F025A23E8B, 0x3C8DE40913111FAA,
+    0x3FEFD31F94F867C6, 0x3C8B2107407B26FB, 0x3FEFE0D3B41815A2, 0xBC6DC0FF3C26B1BE,
+    0x3FEFEC0B7170FFF6, 0x3C8CCCD75C56B11F, 0x3FEFF4C5ED12E61D, 0x3C87605C7F798BE8,
+    0x3FEFFB0278BF0567, 0xBC8282E2CE2238C1, 0x3FEFFEC097F5AF8A, 0xBC818945FF801A15,
+    0x3FF0000000000000, 0x0000000000000000};
+
+# 1/n! as double-doubles, and as doubles where a term is that small.
+var _KHANIJ_F3_HI: f64 = 0x3FC5555555555555;
+var _KHANIJ_F3_LO: f64 = 0x3C65555555555555;
+var _KHANIJ_F4_HI: f64 = 0x3FA5555555555555;
+var _KHANIJ_F4_LO: f64 = 0x3C45555555555555;
+var _KHANIJ_F5_HI: f64 = 0x3F81111111111111;
+var _KHANIJ_F5_LO: f64 = 0x3C01111111111111;
+var _KHANIJ_F6: f64 = 0x3F56C16C16C16C17;
+var _KHANIJ_F7: f64 = 0x3F2A01A01A01A01A;
+var _KHANIJ_F8: f64 = 0x3EFA01A01A01A01A;
+var _KHANIJ_F9: f64 = 0x3EC71DE3A556C734;
+var _KHANIJ_F10: f64 = 0x3E927E4FB7789F5C;
+var _KHANIJ_F11: f64 = 0x3E5AE64567F544E4;
+var _KHANIJ_F12: f64 = 0x3E21EED8EFF8D898;
+
 # sin and cos of an angle of (dh + dl) degrees, as double-doubles in out[0..1] and out[2..3]. The degrees are reduced
-# before π enters, so sin 180° is 0, cos 90° is 0 and cos 60° is 1/2. A NaN or an infinity gives NaNs.
+# before π enters, by quarter turns and then by whole degrees, both exactly, so sin 180° is 0, cos 90° is 0, cos 60° is
+# 1/2 and a whole degree is the table's. What is left, |x| ≤ π/360, takes Taylor's series: the first terms left out,
+# x¹³/13! and x¹⁴/14!, are below 2^-114 of the result. |dh| ≤ 2^53 where dl is not 0; from 2^46 on dl may bring |x| to
+# π/180 and the error to 2^-96. Below 2^-1016° the sine is subnormal and has fewer digits; _khanij_sind_split keeps
+# them. A NaN or an infinity gives NaNs.
 fn _khanij_sincosd_dd(dh: f64, dl: f64, out: *f64): i64 {
     if (_khanij_finite(dh) == 0) {
         out[0] = F64_NAN; out[1] = 0.0; out[2] = F64_NAN; out[3] = 0.0;
@@ -265,36 +375,73 @@ fn _khanij_sincosd_dd(dh: f64, dl: f64, out: *f64): i64 {
     }
     var r: f64 = f64_fmod(load64(&dh), 0x4076800000000000);     # the remainder by 360 is exact
     var q = f64_to(f64_round(r / 90.0));
-    var qf: f64 = f64_from(q);
-    var y: f64 = r - 90.0 * qf;                                 # exact, |y| ≤ 45
-    var yh, yl = _khanij_two_sum(y, dl);
-    var xh, xl = _khanij_dd_mul(yh, yl, _KHANIJ_RAD_HI, _KHANIJ_RAD_LO);
-    var zh, zl = _khanij_dd_mul(xh, xl, xh, xl);
-    # Taylor's series, |x| ≤ π/4: terms fall below 2^-110 by the fourteenth.
-    var sh: f64 = xh;
-    var sl: f64 = xl;
-    var ch: f64 = 1.0;
-    var cl: f64 = 0.0;
-    var th: f64 = 1.0;
-    var tl: f64 = 0.0;
-    var uh: f64 = xh;
-    var ul: f64 = xl;
-    var k = 1;
-    while (k <= 14) {
-        var n: f64 = f64_from(2 * k * (2 * k - 1));
-        var m: f64 = f64_from(2 * k * (2 * k + 1));
-        var ah, al = _khanij_dd_mul(th, tl, zh, zl);
-        var bh, bl = _khanij_dd_div(ah, al, -n, 0.0);
-        th = bh; tl = bl;
-        var ph, pl = _khanij_dd_add(ch, cl, th, tl);
-        ch = ph; cl = pl;
-        var eh, el = _khanij_dd_mul(uh, ul, zh, zl);
-        var fh, fl = _khanij_dd_div(eh, el, -m, 0.0);
-        uh = fh; ul = fl;
-        var gh, gl = _khanij_dd_add(sh, sl, uh, ul);
-        sh = gh; sl = gl;
-        k = k + 1;
+    var y: f64 = r - 90.0 * f64_from(q);                        # exact, |y| ≤ 45
+    var yl: f64 = dl;
+    var back = 0;
+    if (y < 0.0) { y = -y; yl = -dl; back = 1; }
+    var k = f64_to(f64_round(y));
+    y = y - f64_from(k);                                        # exact, |y| ≤ 1/2
+    var sh: f64 = _khanij_sin_degrees[2 * k];
+    var sl: f64 = _khanij_sin_degrees[2 * k + 1];
+    var ch: f64 = _khanij_sin_degrees[180 - 2 * k];
+    var cl: f64 = _khanij_sin_degrees[181 - 2 * k];
+    if (yl != 0.0) {
+        var ah, al = _khanij_two_sum(y, yl);
+        y = ah; yl = al;
     }
+    if (y != 0.0) {
+        # x = the rest in radians, z = x²
+        var xh: f64 = y * _KHANIJ_RAD_HI;
+        var xl: f64 = f64_fma(y, _KHANIJ_RAD_HI, -xh) + (y * _KHANIJ_RAD_LO + yl * _KHANIJ_RAD_HI);
+        var zh: f64 = xh * xh;
+        var zl: f64 = f64_fma(xh, xh, -zh) + 2.0 * (xh * xl);
+        # e = sin x = x + x·z·(−1/3! + z·(1/5! + z·(−1/7! + z/9! − z²/11!)))
+        var a: f64 = zh * (zh * (_KHANIJ_F9 - zh * _KHANIJ_F11) - _KHANIJ_F7);
+        var uh: f64 = _KHANIJ_F5_HI + a;
+        var ul: f64 = (a - (uh - _KHANIJ_F5_HI)) + _KHANIJ_F5_LO;
+        var ph: f64 = uh * zh;
+        var pl: f64 = f64_fma(uh, zh, -ph) + (uh * zl + ul * zh);
+        var vh: f64 = ph - _KHANIJ_F3_HI;
+        var vl: f64 = (ph - (vh + _KHANIJ_F3_HI)) + (pl - _KHANIJ_F3_LO);
+        var wh: f64 = vh * zh;
+        var wl: f64 = f64_fma(vh, zh, -wh) + (vh * zl + vl * zh);
+        var th: f64 = xh * wh;
+        var tl: f64 = f64_fma(xh, wh, -th) + (xh * wl + xl * wh);
+        var eh: f64 = xh + th;
+        var el: f64 = (th - (eh - xh)) + (tl + xl);
+        # f = cos x − 1 = z·(−1/2 + z·(1/4! + z·(−1/6! + z/8! − z²/10! + z³/12!)))
+        a = zh * (zh * (_KHANIJ_F8 - zh * (_KHANIJ_F10 - zh * _KHANIJ_F12)) - _KHANIJ_F6);
+        uh = _KHANIJ_F4_HI + a;
+        ul = (a - (uh - _KHANIJ_F4_HI)) + _KHANIJ_F4_LO;
+        ph = uh * zh;
+        pl = f64_fma(uh, zh, -ph) + (uh * zl + ul * zh);
+        vh = ph - 0.5;
+        vl = (ph - (vh + 0.5)) + pl;
+        var fh: f64 = vh * zh;
+        var fl: f64 = f64_fma(vh, zh, -fh) + (vh * zl + vl * zh);
+        # sin(k° + x) = s + (c·e + s·f), cos(k° + x) = c + (c·f − s·e): each product is less than what it joins
+        ph = ch * eh;
+        pl = f64_fma(ch, eh, -ph) + (ch * el + cl * eh);
+        wh = sh * fh;
+        wl = f64_fma(sh, fh, -wh) + (sh * fl + sl * fh);
+        uh = sh + ph;
+        ul = ph - (uh - sh);
+        vh = uh + wh;
+        vl = (wh - (vh - uh)) + (ul + (sl + (pl + wl)));
+        th = sh * eh;
+        tl = f64_fma(sh, eh, -th) + (sh * el + sl * eh);
+        sh = vh + vl;
+        sl = vl - (sh - vh);
+        ph = ch * fh;
+        pl = f64_fma(ch, fh, -ph) + (ch * fl + cl * fh);
+        uh = ch - th;
+        ul = (ch - uh) - th;
+        vh = uh + ph;
+        vl = (ph - (vh - uh)) + (ul + (cl + (pl - tl)));
+        ch = vh + vl;
+        cl = vl - (ch - vh);
+    }
+    if (back == 1) { sh = -sh; sl = -sl; }
     var quad = q & 3;
     if (quad == 0) { out[0] = sh; out[1] = sl; out[2] = ch; out[3] = cl; }
     elif (quad == 1) { out[0] = ch; out[1] = cl; out[2] = -sh; out[3] = -sl; }
@@ -309,14 +456,6 @@ fn _khanij_sind(x: f64): f64 {
     var t: f64[4];
     _khanij_sincosd_dd(x, 0.0, &t);
     return (t[0] + t[1]) + 0.0;             # never −0
-}
-
-# cos of x degrees.
-#must_use
-fn _khanij_cosd(x: f64): f64 {
-    var t: f64[4];
-    _khanij_sincosd_dd(x, 0.0, &t);
-    return (t[2] + t[3]) + 0.0;
 }
 
 # tan of x degrees: ±∞ at the odd multiples of 90 (the sine's sign).
@@ -340,18 +479,210 @@ fn _khanij_degrees(x: f64): f64 {
     return h;
 }
 
-# x degrees in radians.
+# ── numbers past the range of a double: m·2^e ───────────────────────────────────────────────────────────────────────
+
+# x as m·2^e with 1 ≤ |m| < 2. A 0, an infinity and a NaN come back as they are, with e = 0.
 #must_use
-#pure
-fn _khanij_radians(x: f64): f64 {
-    var h, l = _khanij_dd_mul(x, 0.0, _KHANIJ_RAD_HI, _KHANIJ_RAD_LO);
-    return h;
+fn _khanij_split(x: f64): (f64, i64) {
+    var v: f64 = x;
+    var w = load64(&v);
+    var k = (w >> 52) & 0x7FF;
+    if (k == 0x7FF || x == 0.0) { return (x, 0); }
+    var less = 1023;
+    if (k == 0) {
+        var up: f64 = 0x43F0000000000000;       # 2^64
+        v = v * up;
+        w = load64(&v);
+        k = (w >> 52) & 0x7FF;
+        less = 1087;
+    }
+    var m: f64 = (w & 0x800FFFFFFFFFFFFF) | 0x3FF0000000000000;
+    return (m, k - less);
+}
+
+# m·2^e for a |m| within 2^±20, or 0, ∞ or a NaN: rounded once, where it is subnormal.
+#must_use
+fn _khanij_join(m: f64, e): f64 {
+    var k = e;
+    if (k > 2000) { k = 2000; }
+    if (k < 0 - 2000) { k = 0 - 2000; }
+    var k1 = k / 2;
+    var k2 = k - k1;
+    var p1: f64 = (1023 + k1) << 52;
+    var p2: f64 = (1023 + k2) << 52;
+    var y: f64 = m * p1;
+    return y * p2;
+}
+
+# p₀·p₁·…/(q₀·q₁·…) as m·2^e, both products from the left: the operations of the plain expression, on the significands,
+# so its bits wherever none of its steps leaves the range.
+#must_use
+fn _khanij_ratio_split(p: *f64, n, q: *f64, m): (f64, i64) {
+    var a, e = _khanij_split(p[0]);
+    var i = 1;
+    while (i < n) {
+        var b, k = _khanij_split(p[i]);
+        a = a * b;
+        e = e + k;
+        i = i + 1;
+    }
+    if (m == 0) { return (a, e); }
+    var d, f = _khanij_split(q[0]);
+    i = 1;
+    while (i < m) {
+        var c, j = _khanij_split(q[i]);
+        d = d * c;
+        f = f + j;
+        i = i + 1;
+    }
+    return (a / d, e - f);
+}
+
+# The same, joined.
+#must_use
+fn _khanij_ratio(p: *f64, n, q: *f64, m): f64 {
+    var a, e = _khanij_ratio_split(p, n, q, m);
+    return _khanij_join(a, e);
+}
+
+# Scales the n doubles at p, step apart, by one 2^−k that brings the greatest size into [1, 2), and gives k: 0 where all
+# are 0 or one is not finite. One 2^-1022 below the greatest loses digits that no sum with it could show.
+fn _khanij_level(p: *f64, n, step): i64 {
+    var top = 0 - 5000;
+    var i = 0;
+    while (i < n) {
+        if (_khanij_finite(p[i * step]) == 0) { return 0; }
+        var m, e = _khanij_split(p[i * step]);
+        if (m != 0.0 && e > top) { top = e; }
+        i = i + 1;
+    }
+    if (top == 0 - 5000) { return 0; }
+    i = 0;
+    while (i < n) {
+        var m, e = _khanij_split(p[i * step]);
+        p[i * step] = _khanij_join(m, e - top);
+        i = i + 1;
+    }
+    return top;
+}
+
+# Adds (h + l)·2^e to the sum (s₀ + s₁)·2^s₂ at `s`, whose exponent s₂ is an integer; three zeros are an empty sum. The
+# exponent is that of the greatest number added, so the sum cannot leave the range. Its digits are those of a plain
+# double-double sum for parts down to 2^-969 of the greatest; what is below 2^-1074 of it is dropped.
+fn _khanij_wide_add(s: *f64, h: f64, l: f64, e): i64 {
+    if (h == 0.0) { return 0; }
+    var m, k = _khanij_split(h);
+    var at = e + k;
+    var top = load64(s + 2);
+    if (s[0] == 0.0) { top = at; }
+    if (at > top) {
+        s[0] = _khanij_join(s[0], top - at);
+        s[1] = _khanij_join(s[1], top - at);
+        top = at;
+    }
+    var a, b = _khanij_dd_add(s[0], s[1], _khanij_join(m, at - top), _khanij_join(l, e - top));
+    s[0] = a;
+    s[1] = b;
+    store64(s + 2, top);
+    return 0;
+}
+
+# √(m·2^e) as such a pair.
+#must_use
+fn _khanij_root_split(m: f64, e): (f64, i64) {
+    var a: f64 = m;
+    var k = e;
+    if ((k & 1) == 1) { a = 2.0 * a; k = k - 1; }
+    return (f64_sqrt(a), k / 2);
+}
+
+# √(m·2^e).
+#must_use
+fn _khanij_root(m: f64, e): f64 {
+    var r, k = _khanij_root_split(m, e);
+    return _khanij_join(r, k);
+}
+
+# e^(h + l) as m·2^e, for any h.
+#must_use
+fn _khanij_exp_split(h: f64, l: f64): (f64, i64) {
+    if (_khanij_nan(h) == 1) { return (h, 0); }
+    if (_khanij_abs(h) < 700.0) {
+        var m, e = _khanij_split(_khanij_exp_dd(h, l));
+        return (m, e);
+    }
+    var far: f64 = 0x43B0000000000000;          # 2^60
+    if (h > far) { return (F64_INFINITY, 0); }
+    if (h < -far) { return (0.0, 0); }
+    var k = f64_to(f64_round(h / KHANIJ_LN2));
+    var mh, ml = _khanij_dd_mul(f64_from(k), 0.0, KHANIJ_LN2, _KHANIJ_LN2_LO);
+    var rh, rl = _khanij_dd_sub(h, l, mh, ml);
+    return (_khanij_exp_dd(rh, rl), k);
+}
+
+# x^y as m·2^e. Where the double is normal, it is ganita's.
+#must_use
+fn _khanij_pow_split(x: f64, y: f64): (f64, i64) {
+    var r: f64 = ganita_f64_pow_cr(x, y);
+    var a: f64 = _khanij_abs(x);
+    var normal: f64 = 0x0010000000000000;
+    if (_khanij_nan(r) == 1 || _khanij_positive(a) == 0 || _khanij_finite(y) == 0
+        || (_khanij_abs(r) >= normal && _khanij_finite(r) == 1)) {
+        var m, e = _khanij_split(r);
+        return (m, e);
+    }
+    var lh, ll = _khanij_ln_dd(a);
+    var h, l = _khanij_dd_mul(lh, ll, y, 0.0);
+    var m, e = _khanij_exp_split(h, l);
+    if (load64(&r) < 0) { m = -m; }
+    return (m, e);
+}
+
+# ln(m·2^e) for m > 0; below 2^±1000 it is ganita's.
+#must_use
+fn _khanij_ln_split(m: f64, e): f64 {
+    if (e > 0 - 1000 && e < 1000) { return ganita_f64_ln_cr(_khanij_join(m, e)); }
+    return f64_fma(f64_from(e), KHANIJ_LN2, ganita_f64_ln_cr(m));
+}
+
+# sin of x degrees as m·2^e: below 2^-900 it is x·π/180, which may be below the range.
+#must_use
+fn _khanij_sind_split(x: f64): (f64, i64) {
+    var m, e = _khanij_split(x);
+    if (e > 0 - 900 || m == 0.0 || _khanij_finite(m) == 0) {
+        var a, k = _khanij_split(_khanij_sind(x));
+        return (a, k);
+    }
+    return (m * _KHANIJ_RAD_HI, e);
 }
 
 # ── the exponential integral ────────────────────────────────────────────────────────────────────────────────────────
 
+# 1/(k·k!) for k = 1 to 37 as double-doubles, at 2k − 2.
+var _khanij_e1_terms: i64[74] = {
+    0x3FF0000000000000, 0x0000000000000000, 0x3FD0000000000000, 0x0000000000000000,
+    0x3FAC71C71C71C71C, 0x3C4C71C71C71C71C, 0x3F85555555555555, 0x3C25555555555555,
+    0x3F5B4E81B4E81B4F, 0xBBFF92C5F92C5F93, 0x3F2E573AC901E574, 0xBBC4DBF86A314DC0,
+    0x3EFDB8B6F9266DD5, 0xBB9AF6D3FF891D24, 0x3ECA01A01A01A01A, 0x3B0A01A01A01A01A,
+    0x3E948C5892F7CD83, 0x3B252F7292065C72, 0x3E5D96E5F25A9894, 0xBAD4E7FDB79BC28E,
+    0x3E2390327A26BDBD, 0xBABD2042F2A5BD24, 0x3DE7E9213FF67620, 0xBA88E90C77D71008,
+    0x3DAB2A2EDD1E100C, 0xBA44B9FF045CDA2A, 0x3D6CD3F30A008E6A, 0x3A0BA31B2A63FE5B,
+    0x3D2CB3264BF2E688, 0xB9CD5FE4F4848EB9, 0x3CEAE7F3E733B81F, 0x3961D8656B0EE8CB,
+    0x3CA7D570699739AF, 0x394CF9E3150D0BB1, 0x3C6402321FC15331, 0x3904600101DEB47B,
+    0x3C1FECCF9F2A88FF, 0xB8BC4C94BB10F54E, 0x3BD843561CCE681E, 0xB878113DD5D9B031,
+    0x3B919B179783C732, 0xB80E93B018AC5706, 0x3B4871C7E568AF04, 0xB7DFC53F3D74F1C7,
+    0x3B0043F7B43BFA81, 0x37A2584400D89BB8, 0x3AB4C8A010F74E50, 0xB7411E6EA8811CB8,
+    0x3A6989FBFC45992A, 0x36C90BB9A1BFD19F, 0x3A1E394271BDEA47, 0xB68E9FB0745C8273,
+    0x39D13F39EEBBBCD2, 0x367C8AE886F9C09E, 0x398301C274CEE4FD, 0xB6174B38F5D9867B,
+    0x39343FF8E04A5032, 0x35C79512276D7B13, 0x38E4E14055A1F565, 0xB5851F3C0B87D74E,
+    0x3894DBB06ADACC1D, 0x352622075E70BBDD, 0x384434D2E783F5BC, 0x34E0B87B91BE9AFF,
+    0x37F30011C6A7CEDB, 0xB480DD0183E397A2, 0x37A15B4D5C00EE91, 0x33FDE6AAF61B37DE,
+    0x374ED4C16C0C85B5, 0x33E434EDB220DB9B, 0x36FAA4E65D6027B3, 0xB3878B3C14D0B0AF,
+    0x36A66BB850121510, 0x33493FE6B8990C3E};
+
 # E₁(u) = ∫ᵤ^∞ e^(−t)/t dt for u > 0 (DLMF 6.2.1): +∞ at 0, a NaN below it.
-#   u ≤ 2: −γ − ln u + Σ (−1)^(k+1) u^k/(k·k!) (DLMF 6.6.2), in double-double, since the terms cancel near u = 0.4;
+#   u ≤ 2: −γ − ln u + Σ (−1)^(k+1) u^k/(k·k!) (DLMF 6.6.2), in double-double, since the parts cancel as
+#          u grows: at 2 they are −1.2704 and 1.3193 and leave 0.0489;
 #   u > 2: e^(−u) · 1/(u + 1 − 1/(u + 3 − 4/(u + 5 − …))) (DLMF 6.9.1's even part), from the last term up.
 #must_use
 fn _khanij_e1(u: f64): f64 {
@@ -359,24 +690,30 @@ fn _khanij_e1(u: f64): f64 {
     if (u == 0.0) { return F64_INFINITY; }
     if (u > 750.0) { return 0.0; }
     if (u > 2.0) { return ganita_f64_exp_cr(-u) * _khanij_e1_tail(u); }
-    var sh: f64 = 0.0;
-    var sl: f64 = 0.0;
-    var th: f64 = -1.0;
-    var tl: f64 = 0.0;
-    var k = 1;
-    while (k <= 40) {
-        var kf: f64 = f64_from(k);
-        var ah, al = _khanij_dd_mul(th, tl, u, 0.0);
-        var bh, bl = _khanij_dd_div(ah, al, -kf, 0.0);
-        th = bh; tl = bl;
-        var ch, cl = _khanij_dd_div(th, tl, kf, 0.0);
-        var dh, dl = _khanij_dd_add(sh, sl, ch, cl);
-        sh = dh; sl = dl;
-        k = k + 1;
+    # Horner's rule from term n down: the first left out is below 2^-110, and those past term m, below 2^-50, need no
+    # more than doubles.
+    var n = 37;
+    var m = 21;
+    if (u <= 0.5) { n = 24; m = 13; }
+    if (u <= 0.0625) { n = 15; m = 8; }
+    var f: f64 = 0.0;
+    while (n > m) {
+        var c: f64 = _khanij_e1_terms[2 * n - 2];
+        f = c - u * f;
+        n = n - 1;
     }
+    var sh: f64 = f;
+    var sl: f64 = 0.0;
+    while (n >= 1) {
+        var ah, al = _khanij_dd_mul(sh, sl, -u, 0.0);
+        var bh, bl = _khanij_dd_add(ah, al, _khanij_e1_terms[2 * n - 2], _khanij_e1_terms[2 * n - 1]);
+        sh = bh; sl = bl;
+        n = n - 1;
+    }
+    var th, tl = _khanij_dd_mul(sh, sl, u, 0.0);
     var lh, ll = _khanij_ln_dd(u);
     var gh, gl = _khanij_dd_add(lh, ll, _KHANIJ_EULER_HI, _KHANIJ_EULER_LO);
-    var rh, rl = _khanij_dd_sub(sh, sl, gh, gl);
+    var rh, rl = _khanij_dd_sub(th, tl, gh, gl);
     return rh;
 }
 
@@ -397,24 +734,66 @@ fn _khanij_e1_tail(u: f64): f64 {
     return 1.0 / (u + 1.0 - f);
 }
 
-# ln x as a double-double, for a positive finite x: the rounded logarithm y, then one Newton step from x·e^(−y) − 1.
+# 1/n! for n = 0 to 23 as double-doubles, at 2n.
+var _khanij_inverse_factorials: i64[48] = {
+    0x3FF0000000000000, 0x0000000000000000, 0x3FF0000000000000, 0x0000000000000000,
+    0x3FE0000000000000, 0x0000000000000000, 0x3FC5555555555555, 0x3C65555555555555,
+    0x3FA5555555555555, 0x3C45555555555555, 0x3F81111111111111, 0x3C01111111111111,
+    0x3F56C16C16C16C17, 0xBBEF49F49F49F49F, 0x3F2A01A01A01A01A, 0x3B6A01A01A01A01A,
+    0x3EFA01A01A01A01A, 0x3B3A01A01A01A01A, 0x3EC71DE3A556C734, 0xBB6C154F8DDC6C00,
+    0x3E927E4FB7789F5C, 0x3B3CBBC05B4FA99A, 0x3E5AE64567F544E4, 0xBAFC062E06D1F209,
+    0x3E21EED8EFF8D898, 0xBAC2AEC959E14C06, 0x3DE6124613A86D09, 0x3A8F28E0CC748EBE,
+    0x3DA93974A8C07C9D, 0x3A305D6F8A2EFD1F, 0x3D6AE7F3E733B81F, 0x39E1D8656B0EE8CB,
+    0x3D2AE7F3E733B81F, 0x39A1D8656B0EE8CB, 0x3CE952C77030AD4A, 0x398AC981465DDC6C,
+    0x3CA6827863B97D97, 0x394EEC01221A8B0B, 0x3C62F49B46814157, 0x38F2650F61DBDCB4,
+    0x3C1E542BA4020225, 0x387EA72B4AFE3C2F, 0x3BD71B8EF6DCF572, 0xB87D043AE40C4647,
+    0x3B90CE396DB7F853, 0xB83AEBCDBD20331C, 0x3B4761B41316381A, 0xB7D3423C7D91404F};
+
+# ln x for d = x − 1 of at most 2^-10: d·(1 − d/2 + d²/3 − …), whose terms from the 13th on are below 2^-123 of it.
+#must_use
+fn _khanij_ln_near_1(d: f64): (f64, f64) {
+    var sh: f64 = 0.0;
+    var sl: f64 = 0.0;
+    var k = 12;
+    while (k >= 1) {
+        var ah, al = _khanij_dd_mul(sh, sl, -d, 0.0);
+        var bh, bl = _khanij_dd_div(1.0, 0.0, f64_from(k), 0.0);
+        sh, sl = _khanij_dd_add(ah, al, bh, bl);
+        k = k - 1;
+    }
+    var h, l = _khanij_dd_mul(sh, sl, d, 0.0);
+    return (h, l);
+}
+
+# ln x for a positive finite x, to 2^-94 of itself: the rounded logarithm y, then a step of Newton's from
+# d = x·e^(−y) − 1, as ln(1 + d) = d − d²/2 + …. Near 1, where that leaves no digits, the series of _khanij_ln_near_1.
 #must_use
 fn _khanij_ln_dd(x: f64): (f64, f64) {
+    var near: f64 = x - 1.0;                    # exact from 1/2 to 2
+    if (_khanij_abs(near) <= 0.0009765625) {    # 2^-10
+        var nh, nl = _khanij_ln_near_1(near);
+        return (nh, nl);
+    }
     var y: f64 = ganita_f64_ln_cr(x);
-    if (_khanij_finite(y) == 0 || y == 0.0) { return (y, 0.0); }
-    # e^(−y) as a double-double: reduce by ln 2, then Taylor's series.
+    if (_khanij_finite(y) == 0) { return (y, 0.0); }
+    # e^(−y) as a double-double: reduce by ln 2, then Taylor's series for |r| ≤ 0.347, whose terms from the 14th on are
+    # below 2^-57 and from the 24th on below 2^-115.
     var k = f64_to(f64_round(y / KHANIJ_LN2));
     var kf: f64 = f64_from(k);
     var mh, ml = _khanij_dd_mul(kf, 0.0, KHANIJ_LN2, _KHANIJ_LN2_LO);
     var rh, rl = _khanij_dd_sub(mh, ml, y, 0.0);
-    var eh: f64 = 1.0;
+    var i = 23;
+    var f: f64 = 0.0;
+    while (i > 13) {
+        var c: f64 = _khanij_inverse_factorials[2 * i];
+        f = c + rh * f;
+        i = i - 1;
+    }
+    var eh: f64 = f;
     var el: f64 = 0.0;
-    var i = 27;
-    while (i >= 1) {
-        var fi: f64 = f64_from(i);
+    while (i >= 0) {
         var ah, al = _khanij_dd_mul(eh, el, rh, rl);
-        var bh, bl = _khanij_dd_div(ah, al, fi, 0.0);
-        var ch, cl = _khanij_dd_add(bh, bl, 1.0, 0.0);
+        var ch, cl = _khanij_dd_add(ah, al, _khanij_inverse_factorials[2 * i], _khanij_inverse_factorials[2 * i + 1]);
         eh = ch; el = cl;
         i = i - 1;
     }
@@ -427,6 +806,6 @@ fn _khanij_ln_dd(x: f64): (f64, f64) {
     xs = xs * p2;
     var wh, wl = _khanij_dd_mul(eh, el, xs, 0.0);
     var dh, dl = _khanij_dd_sub(wh, wl, 1.0, 0.0);
-    var h, l = _khanij_two_sum(y, dh);
+    var h, l = _khanij_two_sum(y, dh - 0.5 * dh * dh);
     return (h, l);
 }

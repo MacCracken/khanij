@@ -1,4 +1,4 @@
-# logging.tcyr — KHANIJ_LOG and the three warnings. It compiles them in whatever the command line says.
+# logging.tcyr — KHANIJ_LOG and the warnings. It compiles them in whatever the command line says.
 
 #ifndef KHANIJ_LOGGING
 #define KHANIJ_LOGGING
@@ -42,13 +42,38 @@ fn test_lists(): i64 {
     return 0;
 }
 
+# A process whose level is debug, and what KHANIJ_LOG makes of it: khanij's level, and sakshi's.
+fn starts(text, khanij, process, what: cstring): i64 {
+    _khanij_log_level = -1;
+    sakshi_set_level(SK_DEBUG);
+    assert_eq(_khanij_log_start(text), khanij, what);
+    assert_eq(_khanij_log_level, khanij, "... which is khanij's level");
+    assert_eq(sakshi_get_level(), process, "... and this the process's");
+    _khanij_log_level = -1;
+    return 0;
+}
+
+# The application's own level stays unless KHANIJ_LOG asks for one, and off is off for fatal events as well.
+fn test_process_level(): i64 {
+    test_group("the level of the process");
+    starts(0, SK_WARN, SK_DEBUG, "without KHANIJ_LOG");
+    starts("loud", SK_WARN, SK_DEBUG, "with one that is not understood");
+    starts("error", SK_ERROR, SK_ERROR, "KHANIJ_LOG=error");
+    starts("trace", SK_TRACE, SK_TRACE, "KHANIJ_LOG=trace");
+    starts("off", 0, -1, "KHANIJ_LOG=off");
+    sakshi_fatal("x", 1);
+    assert_eq(seen, 0, "... and a fatal event is not heard");
+    sakshi_set_level(SK_WARN);
+    return 0;
+}
+
 # A map too large to make, which is worth a warning.
 fn refuse_three(): i64 {
     var e, g = khanij_grid_new(0x7FFFFFFFFFFFFFFF, 0x7FFFFFFFFFFFFFFF, 1.0);
     return e;
 }
 
-# The three warnings, their words, and silence below their level.
+# The warnings, their words, and silence below their level.
 fn test_warnings(): i64 {
     test_group("the warnings");
     var u: KhanijGeologicUnit;
@@ -61,6 +86,10 @@ fn test_warnings(): i64 {
     if (text != 0) { if (_khanij_log_list(text) >= 0) { want = _khanij_log_list(text); } }
     assert_eq(khanij_log_init(), want, "the level: warn, or what KHANIJ_LOG asks for");
     assert_eq(khanij_log_init(), want, "... and the same again");
+    _khanij_log_level = SK_TRACE;
+    sakshi_set_level(SK_FATAL);
+    assert_eq(khanij_log_init(), SK_TRACE, "only the first call decides");
+    assert_eq(sakshi_get_level(), SK_FATAL, "... and a later one leaves the application's level");
     _khanij_log_level = SK_WARN;
     sakshi_set_level(SK_WARN);
     refuse_three();
@@ -70,6 +99,14 @@ fn test_warnings(): i64 {
     heard(SK_WARN, "khanij::grid: khanij_grid_set outside the map", "a unit outside the map");
     khanij_column_add_layer(c, "x", -1.0, "x");
     heard(SK_WARN, "khanij::grid: khanij_column_add_layer refused a thickness", "a negative thickness");
+    khanij_column_add_layer(c, 0, 1.0, "x");
+    heard(SK_WARN, "khanij::grid: khanij_column_add_layer refused a missing name", "a layer without a name");
+    u.age_ma = -1.0;
+    khanij_grid_set(g, 1, 0, &u);
+    heard(SK_WARN, "khanij::grid: khanij_grid_set refused a unit", "a unit of a negative age");
+    khanij_grid_fill(g, &u);
+    heard(SK_WARN, "khanij::grid: khanij_grid_fill refused a unit", "... in every cell");
+    u.age_ma = 1.0;
     khanij_grid_set(g, 1, 0, &u);
     khanij_column_add_layer(c, "x", 1.0, "x");
     assert_eq(seen, 0, "nothing for what succeeds");
@@ -84,6 +121,7 @@ fn main() {
     alloc_init();
     sakshi_set_emit_hook(&on_event);
     test_lists();
+    test_process_level();
     test_warnings();
     return assert_summary();
 }

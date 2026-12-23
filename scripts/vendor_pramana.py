@@ -2,12 +2,13 @@
 
     python3 -I -B scripts/vendor_pramana.py --write ../pramana     # write src/special.cyr and src/special_data.cyr
     python3 -I -B scripts/vendor_pramana.py --check ../pramana     # both are what that tag gives
-    python3 -I -B scripts/vendor_pramana.py --check                # without a pramana checkout: the kernels and the sums alone
+    python3 -I -B scripts/vendor_pramana.py --check                # without a checkout: the sums of all of it
 
-The text comes from pramana's tag, never from its working tree, and each file it reads has a pinned sha256. The script takes the
-functions and tables under two roots and nothing else, and renames them `_khanij_*`. The kernels under them, pramana's
-`_pmn_km_*`, are kimiya's, which ganita has too, as `_gcr_*`: the script compares each one's text with the pinned ganita's
-(lib/ganita.cyr) and calls ganita's, so no kernel is copied and a ganita that changes one fails here.
+The text comes from pramana's tag, never from its working tree, and each file it reads has a pinned sha256. The script
+takes the functions and tables under two roots and nothing else, and renames them `_khanij_*`. The kernels under them,
+pramana's `_pmn_km_*`, are kimiya's, which ganita has too, as `_gcr_*`: the script compares each one's text with the
+pinned ganita's (lib/ganita.cyr) and calls ganita's, so no kernel is copied. Each one's sum is recorded here too, so a
+ganita that changes one fails in both forms of --check.
 """
 import hashlib
 import re
@@ -29,6 +30,15 @@ ROOTS = ("_pmn_cm_erf", "_pmn_cm_erfc")
 WRITTEN = {
     "src/special.cyr": "1c29e96cac5f3f43143f8f8748597ee03da8bb2fa7f1a7ba72573b98bffe5e4e",
     "src/special_data.cyr": "b6683d981d2b1c483184d9d72a9043aa37a5a489bcbd807ce753c2461bd0ed57",
+}
+# What ganita's kernels, all that the two files call from it, must hash to: their text as `kernel` gives it.
+KERNELS = {
+    "_gcr_cr_pow2": "66a176829c01a38d69c00b6a35e0a0e3ac1ad545426229a392c6da01088bfac8",
+    "_gcr_fast_two_sum": "c967a046e6b9b1001c2fc3cb9a1f35650947607aff288855f833c24c194587d3",
+    "_gcr_rn3": "f9183790dc04a0062ebb7aeb61090f9ee472432a0946cfc766f589056b2aea33",
+    "_gcr_ro_sum": "f8b59b588870c9268fdca339bfb2f9c7704725973fb659a07151b737f108ecf4",
+    "_gcr_two_prod": "33fb82e51ee584a45d1758dd98aea92756402aa7b5f257105d998ba181dc27bf",
+    "_gcr_two_sum": "175cd1b50ebc7030e92e2bff01567bce61489b3543be3416406c2d986d0d0eb7",
 }
 CONSTANTS = {"_PMN_F64_NAN": "0x7FF8000000000000", "_PMN_F64_INFINITY": "0x7FF0000000000000"}      # not copied: written where used
 
@@ -90,6 +100,11 @@ def code(text):
     return [re.sub(r"\s+", " ", c) for c in (re.sub(r"#.*", "", ln).strip() for ln in text.split("\n")) if c]
 
 
+def kernel(text):
+    """A kernel's text for a comparison: `code`, with a table named as pramana does, without ganita's &."""
+    return "\n".join(code(text)).replace("&_GCR", "_GCR")
+
+
 def renamed(text):
     text = re.sub(r"\b_pmn_km_(\w+)", r"_gcr_\1", text)
     text = re.sub(r"\b_PMN_KM_(\w+)", r"_GCR_\1", text)
@@ -137,19 +152,24 @@ def words(text):
 
 def check_kernels(wanted):
     """Every kernel under the copied functions, with all it calls and every table it reads, is the pinned ganita's: a function by its
-    text, a table or constant by its words. (pramana names a table without the &, ganita with it.)"""
+    text, a table or constant by its words. Gives {its name in ganita: the sum of its text}."""
     have = items((ROOT / "lib" / "ganita.cyr").read_text(encoding="utf-8"))
     for name, (kind, text) in sorted(wanted.items()):
         name, text = renamed(name), renamed(text)
         if name not in have:
             raise SystemExit(f"vendor_pramana: the pinned ganita has no {name}")
         if kind == "fn":
-            same = [c.replace("&_GCR", "_GCR") for c in code(text)] == [c.replace("&_GCR", "_GCR") for c in code(have[name][1])]
+            same = kernel(text) == kernel(have[name][1])
         else:
             same = words(text) == words(have[name][1]) != []
         if not same:
             raise SystemExit(f"vendor_pramana: ganita's {name} is not pramana's")
-    return len(wanted)
+    return {n: kernel_sum(have, n) for n in sorted(map(renamed, wanted))}
+
+
+def kernel_sum(have, name):
+    """The sum of a kernel's text in ganita's `items`, or None."""
+    return hashlib.sha256(kernel(have[name][1]).encode()).hexdigest() if name in have else None
 
 
 def main(argv):
@@ -157,20 +177,30 @@ def main(argv):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
     if len(argv) == 2:
+        have = items((ROOT / "lib" / "ganita.cyr").read_text(encoding="utf-8"))
         bad = [p for p, h in WRITTEN.items() if hashlib.sha256((ROOT / p).read_bytes()).hexdigest() != h]
-        print(f"vendor_pramana --check: 2 files, {len(bad)} not as recorded; SKIP the comparison with pramana (no checkout given)")
+        bad += [n for n, h in KERNELS.items() if kernel_sum(have, n) != h]
+        for p in bad:
+            print(f"  not as recorded: {p}")
+        print(f"vendor_pramana --check: {len(WRITTEN)} files and {len(KERNELS)} kernels, {len(bad)} not as recorded; "
+              "SKIP the comparison with pramana (no checkout given)")
         return 1 if bad else 0
     files, fns, data, kernels = build(read(Path(argv[2])))
     if argv[1] == "--write":
         for p, text in files.items():
             (ROOT / p).write_text(text, encoding="utf-8")
-            print(f'  "{p}": "{hashlib.sha256(text.encode()).hexdigest()}"')
-        print(f"vendor_pramana --write: {fns} functions and {data} tables; {kernels} kernels are ganita's own")
+            print(f'    "{p}": "{hashlib.sha256(text.encode()).hexdigest()}",')
+        for n, h in kernels.items():
+            print(f'    "{n}": "{h}",')
+        print(f"vendor_pramana --write: {fns} functions and {data} tables; {len(kernels)} kernels are ganita's own. "
+              "The sums belong in WRITTEN and KERNELS")
         return 0
     bad = [p for p, text in files.items() if (ROOT / p).read_text(encoding="utf-8") != text or hashlib.sha256(text.encode()).hexdigest() != WRITTEN[p]]
+    bad += [n for n in {**KERNELS, **kernels} if KERNELS.get(n) != kernels.get(n)]
     for p in bad:
         print(f"  not current: {p}")
-    print(f"vendor_pramana --check: {len(files)} files from pramana {TAG}, {len(bad)} not current; {kernels} kernels equal ganita's")
+    print(f"vendor_pramana --check: {len(files)} files from pramana {TAG} and {len(kernels)} kernels of ganita's, "
+          f"{len(bad)} not current")
     return 1 if bad else 0
 
 

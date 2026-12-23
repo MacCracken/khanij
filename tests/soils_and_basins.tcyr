@@ -1,0 +1,508 @@
+# soils_and_basins.tcyr — soils off the triangle, horizons and the key to the orders at each of its limits, grains and
+# sorting, sea-level cycles, supply and sediment budgets, with what each of them refuses.
+
+include "dist/khanij.cyr"
+
+# The one NaN of the library, to the bit.
+fn nan(x: f64, what: cstring): i64 { return assert_eq(load64(&x), 0x7FF8000000000000, what); }
+# The very double.
+fn is(x: f64, want: f64, what: cstring): i64 { return assert(x == want, what); }
+# Within 1e-12 of it: enough where a logarithm near 2^60, held to about 2^-104 of itself, decides.
+fn near(x: f64, want: f64, what: cstring): i64 {
+    return assert(_khanij_abs(x - want) < want * 0.000000000001, what);
+}
+# No class.
+fn none(k, what: cstring): i64 { return assert_eq(k, KHANIJ_NONE, what); }
+
+# The texture of fractions that no khanij_soil_composition_init has seen.
+fn texture(sand: f64, silt: f64, clay: f64): i64 {
+    var c: KhanijSoilComposition;
+    c.sand = sand; c.silt = silt; c.clay = clay;
+    return khanij_soil_texture(&c);
+}
+
+# Soils as shares of their sum, and fractions that are no soil.
+fn test_texture(): i64 {
+    test_group("soil textures");
+    assert_eq(texture(0.455, 0.28, 0.275), KHANIJ_TEXTURE_SANDY_CLAY_LOAM, "101 %, with 27.2 % clay of the sum");
+    assert_eq(texture(0.525, 0.28, 0.205), KHANIJ_TEXTURE_SANDY_CLAY_LOAM, "101 %, with 20.3 % clay of the sum");
+    assert_eq(texture(0.442, 0.279, 0.269), KHANIJ_TEXTURE_CLAY_LOAM, "99 %, with 27.2 % clay of the sum");
+    assert_eq(texture(0.04, 0.4, 0.56), KHANIJ_TEXTURE_SILTY_CLAY, "40 % silt, though 0.04 + 0.4 + 0.56 is not 1");
+    assert_eq(texture(0.3, 0.3, 1.0 - 0.3 - 0.3), KHANIJ_TEXTURE_CLAY, "40 % clay, by a subtraction that rounds");
+    assert_eq(texture(0.702, 0.296, 0.002), KHANIJ_TEXTURE_SANDY_LOAM, "silt and twice the clay are 30 %");
+    assert_eq(texture(0.852, 0.144, 0.004), KHANIJ_TEXTURE_LOAMY_SAND, "silt and 1.5 times the clay are 15 %");
+    none(texture(F64_NAN, F64_NAN, F64_NAN), "three NaNs");
+    none(texture(F64_NAN, 0.4, 0.2), "one");
+    none(texture(0.4, F64_NAN, 0.2), "... of silt");
+    none(texture(0.4, 0.4, F64_NAN), "... of clay");
+    none(texture(1.2, -0.1, -0.1), "negative shares");
+    none(texture(-0.1, 0.6, 0.5), "... of sand alone");
+    none(texture(0.6, -0.1, 0.5), "... of silt");
+    none(texture(0.6, 0.5, -0.1), "... of clay");
+    none(texture(0.5, 0.5, 0.5), "150 %");
+    none(texture(40.0, 40.0, 20.0), "percents for fractions");
+    none(texture(0.0, 0.0, 0.0), "nothing");
+    none(texture(F64_INFINITY, 0.4, 0.2), "no end of sand");
+
+    test_group("a value that is no class");
+    nan(khanij_available_water_capacity(-1), "the water of texture -1");
+    nan(khanij_available_water_capacity(12), "... of 12");
+    nan(khanij_hydraulic_conductivity(-1), "the conductivity of texture -1");
+    nan(khanij_hydraulic_conductivity(12), "... of 12");
+    none(khanij_soil_order_fertility(-1), "the fertility of order -1");
+    none(khanij_soil_order_fertility(12), "... of 12");
+    assert_streq(khanij_soil_order_environment(-1), "", "the place of order -1");
+    assert_streq(khanij_soil_order_environment(12), "", "... of 12");
+    nan(khanij_cation_exchange_capacity(-0.1, 0.05), "less than no clay");
+    nan(khanij_cation_exchange_capacity(0.3, 5.0), "a percentage of humus");
+    is(khanij_cation_exchange_capacity(0.7, 0.6), 155.0, "two shares of different wholes");
+    is(khanij_cation_exchange_capacity(1.0, 0.0), 50.0, "nothing but clay");
+    return 0;
+}
+
+# A new horizon.
+fn horizon(type, top: f64, bottom: f64, organic: f64, ph: f64, texture): *KhanijSoilHorizon {
+    var h: *KhanijSoilHorizon = _khanij_slots(7);
+    h.horizon_type = type;
+    h.depth_top_cm = top;
+    h.depth_bottom_cm = bottom;
+    h.organic_matter = organic;
+    h.ph = ph;
+    h.texture = texture;
+    h.color = "brown";
+    return h;
+}
+# An O horizon.
+fn peat(top: f64, bottom: f64, organic: f64): *KhanijSoilHorizon {
+    return horizon(KHANIJ_HORIZON_O, top, bottom, organic, 4.5, KHANIJ_TEXTURE_LOAM);
+}
+# An A horizon from the surface down.
+fn topsoil(bottom: f64, organic: f64, ph: f64, texture): *KhanijSoilHorizon {
+    return horizon(KHANIJ_HORIZON_A, 0.0, bottom, organic, ph, texture);
+}
+# A B horizon from 30 cm down, with organic matter that nobody measured.
+fn subsoil(bottom: f64, ph: f64, texture): *KhanijSoilHorizon {
+    return horizon(KHANIJ_HORIZON_B, 30.0, bottom, F64_NAN, ph, texture);
+}
+
+# A profile of up to three horizons.
+fn soil(a: *KhanijSoilHorizon, b: *KhanijSoilHorizon, c: *KhanijSoilHorizon): *KhanijSoilProfile {
+    var p: *KhanijSoilProfile = _khanij_slots(2);
+    p.location = "here";
+    p.horizons = vec_new();
+    if (a != 0) { vec_push(p.horizons, a); }
+    if (b != 0) { vec_push(p.horizons, b); }
+    if (c != 0) { vec_push(p.horizons, c); }
+    return p;
+}
+# Its order.
+fn order(a: *KhanijSoilHorizon, b: *KhanijSoilHorizon, c: *KhanijSoilHorizon, want, what: cstring): i64 {
+    return assert_eq(khanij_soil_profile_classify(soil(a, b, c)), want, what);
+}
+
+# What a horizon and a profile say of themselves.
+fn test_horizons(): i64 {
+    test_group("horizons");
+    var loam = KHANIJ_TEXTURE_LOAM;
+    is(khanij_soil_horizon_thickness(peat(12.5, 40.0, 0.5)), 27.5, "from 12.5 to 40 cm");
+    is(khanij_soil_horizon_thickness(peat(30.0, 30.0, 0.5)), 0.0, "a film");
+    is(khanij_soil_horizon_thickness(peat(30.0, F64_INFINITY, 0.5)), F64_INFINITY, "without a bottom");
+    nan(khanij_soil_horizon_thickness(peat(30.0, 5.0, 0.5)), "upside down");
+    nan(khanij_soil_horizon_thickness(peat(-5.0, 0.0, 0.5)), "above the surface");
+    nan(khanij_soil_horizon_thickness(peat(F64_NAN, 5.0, 0.5)), "a NaN of top");
+    nan(khanij_soil_horizon_thickness(peat(5.0, F64_NAN, 0.5)), "... of bottom");
+    nan(khanij_soil_horizon_thickness(peat(F64_INFINITY, F64_INFINITY, 0.5)), "at no place");
+
+    test_group("profiles");
+    is(khanij_soil_profile_depth(soil(0, 0, 0)), 0.0, "no horizons, no depth");
+    is(khanij_soil_profile_depth(soil(subsoil(110.0, 6.0, loam), topsoil(30.0, 0.04, 6.0, loam), 0)), 110.0,
+      "the deepest bottom, whatever the order");
+    nan(khanij_soil_profile_depth(soil(topsoil(F64_NAN, 0.04, 6.0, loam), 0, 0)), "one bottom, unknown");
+    nan(khanij_soil_profile_depth(soil(topsoil(30.0, 0.04, 6.0, loam), subsoil(F64_NAN, 6.0, loam), 0)),
+      "one of two unknown");
+    nan(khanij_soil_profile_depth(soil(topsoil(30.0, 0.04, 6.0, loam), subsoil(20.0, 6.0, loam), 0)),
+      "one of two upside down");
+    var a: *KhanijSoilHorizon = topsoil(30.0, 0.04, 6.0, loam);
+    var b: *KhanijSoilHorizon = subsoil(110.0, 6.0, loam);
+    var p: *KhanijSoilProfile = soil(a, b, topsoil(200.0, 0.5, 7.0, loam));
+    assert(khanij_soil_profile_horizon(p, KHANIJ_HORIZON_B) == b, "the B horizon");
+    assert(khanij_soil_profile_horizon(p, KHANIJ_HORIZON_A) == a, "the first of two A horizons");
+    assert(khanij_soil_profile_horizon(p, KHANIJ_HORIZON_R) == 0, "no bedrock");
+    var odd: *KhanijSoilProfile = soil(horizon(-1, 0.0, 9.0, 0.1, 6.0, loam), horizon(6, 9.0, 20.0, 0.1, 6.0, loam), a);
+    assert(khanij_soil_profile_horizon(odd, -1) == 0, "no horizon of type -1, though the profile holds the number");
+    assert(khanij_soil_profile_horizon(odd, 6) == 0, "... nor of type 6");
+    assert_eq(khanij_soil_profile_has_horizon(p, KHANIJ_HORIZON_A), 1, "it has an A");
+    assert_eq(khanij_soil_profile_has_horizon(p, KHANIJ_HORIZON_E), 0, "... and no E");
+    none(khanij_soil_profile_has_horizon(p, 6), "a type that is none is no question");
+    none(khanij_soil_profile_has_horizon(p, -1), "... nor is -1");
+    var e, om = khanij_soil_profile_topsoil_organic_matter(p);
+    assert(e == KHANIJ_OK && om == 0.04, "the first A's organic matter");
+    e, om = khanij_soil_profile_topsoil_organic_matter(soil(b, 0, 0));
+    assert_eq(e, KHANIJ_ERR_NOT_FOUND, "no topsoil"); nan(om, "... with a NaN");
+    e, om = khanij_soil_profile_topsoil_organic_matter(soil(topsoil(30.0, F64_NAN, 6.0, loam), 0, 0));
+    assert_eq(e, KHANIJ_ERR_DOMAIN, "a topsoil nobody measured"); nan(om, "... with a NaN");
+    e, om = khanij_soil_profile_topsoil_organic_matter(soil(topsoil(30.0, 4.0, 6.0, loam), 0, 0));
+    assert_eq(e, KHANIJ_ERR_DOMAIN, "a percentage"); nan(om, "... with a NaN");
+    return 0;
+}
+
+# The key to the orders as its comment has it, on both sides of each limit.
+fn test_key(): i64 {
+    var loam = KHANIJ_TEXTURE_LOAM;
+    var clay = KHANIJ_TEXTURE_CLAY;
+    test_group("Histosol: more than 20 % organic matter in the A, or 40 cm of such O horizons");
+    order(topsoil(30.0, 0.3, 6.0, loam), 0, 0, KHANIJ_ORDER_HISTOSOL, "an A of 30 %");
+    order(topsoil(30.0, 0.2, 6.0, loam), 0, 0, KHANIJ_ORDER_MOLLISOL, "of 20 %");
+    order(peat(0.0, 40.0, 0.6), 0, 0, KHANIJ_ORDER_HISTOSOL, "40 cm of peat");
+    order(peat(0.0, 39.9, 0.6), 0, 0, KHANIJ_ORDER_ENTISOL, "39.9 cm");
+    order(peat(24.1, 64.1, 0.6), 0, 0, KHANIJ_ORDER_HISTOSOL, "24.1 to 64.1 cm, which is 40 though 64.1 - 24.1 is not");
+    order(peat(0.3, 20.3, 0.6), peat(20.3, 40.3, 0.6), 0, KHANIJ_ORDER_HISTOSOL, "two layers of 20 cm");
+    order(peat(0.0, 20.0, 0.6), peat(20.0, 39.9, 0.6), 0, KHANIJ_ORDER_ENTISOL, "... or a little less");
+    order(peat(0.0, 45.0, 0.21), 0, 0, KHANIJ_ORDER_HISTOSOL, "45 cm of 21 %");
+    order(peat(0.0, 45.0, 0.2), 0, 0, KHANIJ_ORDER_ENTISOL, "45 cm of 20 %");
+    order(peat(0.0, 45.0, 0.1), 0, 0, KHANIJ_ORDER_ENTISOL, "45 cm of 10 %");
+    test_group("Vertisol: clay in A and B");
+    order(topsoil(30.0, 0.04, 7.0, clay), subsoil(90.0, 7.0, clay), 0, KHANIJ_ORDER_VERTISOL, "clay on clay");
+    order(topsoil(20.0, 0.02, 7.0, clay), subsoil(90.0, 7.0, loam), 0, KHANIJ_ORDER_INCEPTISOL, "clay on loam");
+    order(topsoil(20.0, 0.02, 7.0, loam), subsoil(90.0, 7.0, clay), 0, KHANIJ_ORDER_ALFISOL, "loam on clay");
+    test_group("Mollisol: an A of more than 3 % organic matter, 25 cm and pH 5.5");
+    order(topsoil(25.1, 0.031, 5.6, loam), 0, 0, KHANIJ_ORDER_MOLLISOL, "a little more of each");
+    order(topsoil(25.1, 0.03, 5.6, loam), 0, 0, KHANIJ_ORDER_ENTISOL, "3 %");
+    order(topsoil(25.0, 0.031, 5.6, loam), 0, 0, KHANIJ_ORDER_ENTISOL, "25 cm");
+    order(horizon(KHANIJ_HORIZON_A, 7.2, 32.2, 0.031, 5.6, loam), 0, 0, KHANIJ_ORDER_ENTISOL,
+      "7.2 to 32.2 cm, which is 25 though 32.2 - 7.2 is not");
+    order(topsoil(10.0, 0.04, 6.8, loam), 0, 0, KHANIJ_ORDER_ENTISOL, "10 cm");
+    order(topsoil(25.1, 0.031, 5.5, loam), 0, 0, KHANIJ_ORDER_ENTISOL, "pH 5.5");
+    test_group("Spodosol: an E, with an A below pH 5");
+    var e: *KhanijSoilHorizon = horizon(KHANIJ_HORIZON_E, 10.0, 25.0, F64_NAN, F64_NAN, loam);
+    order(topsoil(10.0, 0.02, 4.9, loam), e, subsoil(60.0, 6.0, loam), KHANIJ_ORDER_SPODOSOL, "pH 4.9");
+    order(topsoil(10.0, 0.02, 5.0, loam), e, subsoil(60.0, 6.0, loam), KHANIJ_ORDER_INCEPTISOL, "pH 5");
+    order(topsoil(10.0, 0.02, 4.9, loam), 0, subsoil(60.0, 6.0, loam), KHANIJ_ORDER_INCEPTISOL, "no E");
+    test_group("Oxisol: a B thicker than 100 cm, below pH 5.5");
+    order(subsoil(130.1, 5.4, clay), 0, 0, KHANIJ_ORDER_OXISOL, "100.1 cm at pH 5.4");
+    order(subsoil(130.1, 5.4, loam), 0, 0, KHANIJ_ORDER_OXISOL, "... of any texture");
+    order(subsoil(130.0, 5.4, clay), 0, 0, KHANIJ_ORDER_ULTISOL, "100 cm");
+    order(horizon(KHANIJ_HORIZON_B, 28.3, 128.3, 0.01, 5.4, clay), 0, 0, KHANIJ_ORDER_ULTISOL,
+      "28.3 to 128.3 cm, which is 100 though 128.3 - 28.3 is not");
+    order(subsoil(130.1, 5.5, clay), 0, 0, KHANIJ_ORDER_ALFISOL, "pH 5.5");
+    test_group("Aridisol: an A of less than 1 % organic matter, above pH 7.5");
+    order(topsoil(10.0, 0.009, 7.6, loam), subsoil(60.0, 8.0, clay), 0, KHANIJ_ORDER_ARIDISOL, "0.9 % at pH 7.6");
+    order(topsoil(10.0, 0.01, 7.6, loam), subsoil(60.0, 8.0, clay), 0, KHANIJ_ORDER_ALFISOL, "1 %");
+    order(topsoil(10.0, 0.009, 7.5, loam), subsoil(60.0, 8.0, clay), 0, KHANIJ_ORDER_ALFISOL, "pH 7.5");
+
+    test_group("Ultisol below pH 5.5, Alfisol from it: a B of clay loam or finer; else Inceptisol");
+    var fine: i64[12];
+    for (var t = 0; t < 12; t = t + 1) { fine[t] = 0; }
+    fine[KHANIJ_TEXTURE_CLAY] = 1; fine[KHANIJ_TEXTURE_SILTY_CLAY] = 1; fine[KHANIJ_TEXTURE_SANDY_CLAY] = 1;
+    fine[KHANIJ_TEXTURE_CLAY_LOAM] = 1; fine[KHANIJ_TEXTURE_SILTY_CLAY_LOAM] = 1;
+    fine[KHANIJ_TEXTURE_SANDY_CLAY_LOAM] = 1;
+    for (var t = 0; t < 12; t = t + 1) {
+        var acid = KHANIJ_ORDER_INCEPTISOL;
+        var rich = KHANIJ_ORDER_INCEPTISOL;
+        if (fine[t] == 1) { acid = KHANIJ_ORDER_ULTISOL; rich = KHANIJ_ORDER_ALFISOL; }
+        order(topsoil(10.0, 0.02, 6.0, loam), subsoil(90.0, 5.4, t), 0, acid, "each texture at pH 5.4");
+        order(topsoil(10.0, 0.02, 6.0, loam), subsoil(90.0, 5.5, t), 0, rich, "... and at 5.5");
+    }
+    order(topsoil(10.0, 0.02, 6.0, loam), 0, 0, KHANIJ_ORDER_ENTISOL, "Entisol: no B");
+    order(horizon(KHANIJ_HORIZON_C, 0.0, 90.0, 0.0, 6.0, loam), 0, 0, KHANIJ_ORDER_ENTISOL, "... nor an A");
+    return 0;
+}
+
+# Profiles that the key cannot judge, and unknowns that it does not read.
+fn test_unknown_soils(): i64 {
+    test_group("soils without an order");
+    var loam = KHANIJ_TEXTURE_LOAM;
+    var clay = KHANIJ_TEXTURE_CLAY;
+    var a: *KhanijSoilHorizon = topsoil(10.0, 0.02, 6.0, loam);
+    order(0, 0, 0, KHANIJ_NONE, "no horizons");
+    order(topsoil(10.0, F64_NAN, 6.0, loam), 0, 0, KHANIJ_NONE, "a NaN of organic matter in the A");
+    order(topsoil(10.0, 0.02, F64_NAN, loam), 0, 0, KHANIJ_NONE, "... of its pH");
+    order(topsoil(F64_NAN, 0.02, 6.0, loam), 0, 0, KHANIJ_NONE, "... of its bottom");
+    order(topsoil(10.0, 0.3, F64_NAN, loam), 0, 0, KHANIJ_NONE, "... of its pH, where the organic matter would do");
+    order(topsoil(10.0, 1.5, 6.0, loam), 0, 0, KHANIJ_NONE, "150 % organic matter");
+    order(topsoil(10.0, -0.1, 6.0, loam), 0, 0, KHANIJ_NONE, "-10 %");
+    order(horizon(KHANIJ_HORIZON_A, 80.0, 30.0, 0.02, 6.0, loam), 0, 0, KHANIJ_NONE, "an A upside down");
+    order(horizon(KHANIJ_HORIZON_A, -5.0, 0.0, 0.02, 6.0, loam), 0, 0, KHANIJ_NONE, "an A above the surface");
+    order(peat(-5.0, 0.0, 0.5), a, 0, KHANIJ_NONE, "an O above it, on an A from 0 cm");
+    order(topsoil(10.0, 0.02, 6.0, KHANIJ_NONE), 0, 0, KHANIJ_NONE, "an A of no texture");
+    order(topsoil(10.0, 0.02, 6.0, 12), 0, 0, KHANIJ_NONE, "... of texture 12");
+    order(a, subsoil(90.0, F64_NAN, clay), 0, KHANIJ_NONE, "a NaN of the B's pH");
+    order(a, subsoil(F64_NAN, 6.0, clay), 0, KHANIJ_NONE, "... of its bottom");
+    order(a, subsoil(20.0, 6.0, clay), 0, KHANIJ_NONE, "a B upside down");
+    order(a, subsoil(90.0, 6.0, KHANIJ_NONE), 0, KHANIJ_NONE, "a B of no texture");
+    order(peat(0.0, 90.0, 0.5), peat(100.0, 30.0, 0.5), 0, KHANIJ_NONE, "an O upside down");
+    order(peat(0.0, 90.0, F64_NAN), 0, 0, KHANIJ_NONE, "a NaN of its organic matter");
+    order(peat(0.0, F64_NAN, 0.1), 0, 0, KHANIJ_NONE, "... of its bottom");
+    order(peat(0.0, 90.0, 60.0), 0, 0, KHANIJ_NONE, "a percentage for a fraction");
+    order(a, horizon(6, 10.0, 20.0, 0.01, 6.0, loam), 0, KHANIJ_NONE, "a horizon of no type");
+    order(a, horizon(-1, 10.0, 20.0, 0.01, 6.0, loam), 0, KHANIJ_NONE, "... of type -1");
+    var rock: *KhanijSoilHorizon = horizon(KHANIJ_HORIZON_R, 60.0, F64_NAN, F64_NAN, F64_NAN, KHANIJ_NONE);
+    order(topsoil(30.0, 0.04, 6.8, loam), rock, 0, KHANIJ_ORDER_MOLLISOL, "bedrock has no pH, and the key reads none");
+    order(horizon(KHANIJ_HORIZON_O, 0.0, 60.0, 0.6, F64_NAN, KHANIJ_NONE), 0, 0, KHANIJ_ORDER_HISTOSOL,
+      "nor does it read a peat's");
+    order(a, topsoil(20.0, F64_NAN, F64_NAN, loam), 0, KHANIJ_ORDER_ENTISOL, "... or a second A");
+    return 0;
+}
+
+# Grains and their diameters.
+fn test_grains(): i64 {
+    test_group("grains");
+    is(khanij_phi_to_mm(2.0), 0.25, "2 phi");
+    is(khanij_phi_to_mm(-1.0), 2.0, "-1 phi");
+    is(khanij_phi_to_mm(F64_INFINITY), 0.0, "no end of phi");
+    is(khanij_mm_to_phi(0.25), 2.0, "a quarter of a mm");
+    is(khanij_mm_to_phi(2.0), -1.0, "2 mm");
+    is(khanij_mm_to_phi(0.0), F64_INFINITY, "a grain of no size");
+    nan(khanij_mm_to_phi(-1.0), "... of less");
+    nan(khanij_mm_to_phi(F64_NAN), "a NaN of mm");
+    nan(khanij_phi_to_mm(F64_NAN), "... of phi");
+    nan(khanij_phi_to_mm(-F64_NAN), "... of the other sign");
+    var lo, hi = khanij_grain_size_range(-1); nan(lo, "class -1 has no least"); nan(hi, "... and no most");
+    lo, hi = khanij_grain_size_range(11); nan(lo, "nor has class 11"); nan(hi, "... either");
+    nan(khanij_grain_size_phi(-1), "class -1 has no phi");
+    nan(khanij_grain_size_phi(11), "nor has class 11");
+    assert_streq(khanij_grain_class_name(-1), "", "the budget's class -1");
+    assert_streq(khanij_grain_class_name(5), "", "... and 5 have no name");
+    assert_eq(khanij_classify_sorting(4.0), KHANIJ_SORTING_VERY_POOR, "4.00 phi is very poorly sorted");
+    assert_eq(khanij_classify_sorting(4.01), KHANIJ_SORTING_EXTREMELY_POOR, "over 4.00 extremely poorly");
+    return 0;
+}
+
+# The level and the tract of a cycle of `amplitude` m and `period` years.
+fn level(amplitude: f64, period: f64, t: f64): f64 {
+    var c: KhanijSeaLevelCycle;
+    c.amplitude_m = amplitude; c.period_years = period;
+    return khanij_sea_level_at(&c, t);
+}
+# Its tract.
+fn tract(amplitude: f64, period: f64, t: f64): i64 {
+    var c: KhanijSeaLevelCycle;
+    c.amplitude_m = amplitude; c.period_years = period;
+    return khanij_systems_tract_at(&c, t);
+}
+
+# Cycles forwards and back, near the ends of the range, and what is no cycle.
+fn test_cycles(): i64 {
+    test_group("sea-level cycles");
+    is(level(50.0, 100000.0, 25000.0), 50.0, "the peak");
+    is(level(50.0, 100000.0, -25000.0), -50.0, "the trough before it");
+    is(level(0.0, 100000.0, 25000.0), 0.0, "a sea that stands still");
+    assert_eq(tract(50.0, 100000.0, 50000.0), KHANIJ_TRACT_FALLING_STAGE, "half way round");
+    assert_eq(tract(50.0, 100000.0, -20000.0), KHANIJ_TRACT_LOWSTAND, "a fifth of a cycle back");
+    var huge: f64 = 0x7FE1CCF385EBC8A0;         # 1e308
+    var half: f64 = huge / 2.0;
+    is(level(100.0, huge, huge / 4.0), 100.0, "the peak of a cycle of 1e308 years");
+    assert_eq(tract(1.0, huge, half), KHANIJ_TRACT_FALLING_STAGE, "... and half way round it");
+    var ago: f64 = 0.0000000001;
+    near(level(huge, huge, ago), 2.0 * KHANIJ_PI * ago, "so near its start that the phase is below the range");
+    nan(level(-50.0, 100000.0, 5000.0), "a negative half range");
+    nan(level(50.0, -100000.0, 5000.0), "a negative length");
+    nan(level(50.0, 0.0, 5000.0), "no length");
+    nan(level(50.0, 100000.0, F64_INFINITY), "a time without end");
+    nan(level(F64_INFINITY, 100000.0, 0.0), "no range to speak of, at 0");
+    is(level(50.0, F64_INFINITY, 0x7FEFFFFFFFFFFFFF), 0.0, "a cycle without end stays at its start");
+    nan(level(F64_NAN, 100000.0, 5000.0), "a NaN of range");
+    nan(level(50.0, F64_NAN, 5000.0), "... of length");
+    nan(level(50.0, 100000.0, F64_NAN), "... of time");
+    none(tract(-50.0, 100000.0, 5000.0), "a negative half range");
+    none(tract(0.0, 100000.0, 50000.0), "a sea that stands still has no tracts");
+    none(tract(50.0, -100.0, 10.0), "a negative length, at 10");
+    none(tract(50.0, -100.0, 50.0), "... at 50");
+    none(tract(50.0, -100.0, 90.0), "... at 90");
+    none(tract(50.0, 0.0, 5.0), "no length");
+    none(tract(F64_NAN, 100000.0, 5000.0), "a NaN of range");
+    none(tract(50.0, F64_NAN, 5000.0), "... of length");
+    none(tract(50.0, 100000.0, F64_NAN), "... of time");
+    none(tract(50.0, 100000.0, F64_INFINITY), "a time without end");
+    none(khanij_classify_systems_tract(F64_INFINITY), "a phase without end");
+    none(khanij_classify_systems_tract(-F64_INFINITY), "... either way");
+
+    test_group("accommodation and supply");
+    is(khanij_accommodation_space(10.0, -15.0), -5.0, "an uplift");
+    nan(khanij_accommodation_space(F64_INFINITY, -F64_INFINITY), "no telling");
+    nan(khanij_accommodation_space(F64_NAN, 1.0), "a NaN");
+    is(khanij_sediment_supply_ratio(-10.0, 5.0), -2.0, "room that is lost");
+    is(khanij_sediment_supply_ratio(10.0, 0.0), F64_INFINITY, "room without supply");
+    is(khanij_sediment_supply_ratio(10.0, -0.0), F64_INFINITY, "... whatever its sign");
+    is(khanij_sediment_supply_ratio(-10.0, 0.0), -F64_INFINITY, "room lost without supply");
+    nan(khanij_sediment_supply_ratio(0.0, 0.0), "neither");
+    nan(khanij_sediment_supply_ratio(-10.0, -5.0), "a negative supply");
+    nan(khanij_sediment_supply_ratio(F64_INFINITY, F64_INFINITY), "no end of both");
+    var out: i64[5];
+    out[0] = 77;
+    assert_eq(khanij_walther_lateral_equivalent(-1, &out), 0, "environment -1 has no neighbours");
+    assert_eq(khanij_walther_lateral_equivalent(8, &out), 0, "nor has 8");
+    assert_eq(out[0], 77, "... and nothing is written");
+    return 0;
+}
+
+var sources: f64[21];       # up to three KhanijSedimentSource, whose rates are words 1, 8 and 15
+var sinks: f64[6];          # up to two KhanijSedimentSink, whose capacities are words 1 and 4
+var budget: f64[4];         # a KhanijBudget: what is made, settles, leaves and waits
+# The budget of two sources and two sinks, into `budget`, which holds sevens before.
+fn balance(a: f64, b: f64, cap: f64, x: f64, y: f64): i64 {
+    sources[1] = a; sources[8] = b; sinks[1] = x; sinks[4] = y;
+    budget[0] = 7.0; budget[1] = 7.0; budget[2] = 7.0; budget[3] = 7.0;
+    return khanij_compute_budget(&sources, 2, cap, &sinks, 2, &budget);
+}
+# A budget and its four rates.
+fn balanced(a: f64, b: f64, cap: f64, x: f64, y: f64, made: f64, settled: f64, left: f64, waits: f64,
+  what: cstring): i64 {
+    assert_eq(balance(a, b, cap, x, y), KHANIJ_OK, what);
+    is(budget[0], made, "... what is made");
+    is(budget[1], settled, "... what settles");
+    is(budget[2], left, "... what leaves");
+    return is(budget[3], waits, "... what waits");
+}
+# One that is refused, with the struct as it was.
+fn no_budget(a: f64, b: f64, cap: f64, x: f64, y: f64, what: cstring): i64 {
+    assert_eq(balance(a, b, cap, x, y), KHANIJ_ERR_DOMAIN, what);
+    return assert(budget[0] == 7.0 && budget[1] == 7.0 && budget[2] == 7.0 && budget[3] == 7.0,
+      "... and nothing is written");
+}
+
+# Sediment made, carried and settled.
+fn test_sediment(): i64 {
+    test_group("a sediment budget");
+    var endless: f64 = F64_INFINITY;
+    balanced(600.0, 400.0, 600.0, 200.0, 100.0, 1000.0, 300.0, 300.0, 400.0, "a river too small and a sink too small");
+    balanced(600.0, 400.0, endless, 200.0, 100.0, 1000.0, 300.0, 700.0, 0.0, "a river without a limit");
+    balanced(600.0, 400.0, 600.0, endless, 0.0, 1000.0, 600.0, 0.0, 400.0, "a sink without one");
+    balanced(600.0, endless, 600.0, 200.0, 100.0, endless, 300.0, 300.0, endless, "sediment without end");
+    balanced(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "nothing at all");
+    var faint: f64 = 0.00000000000000000001;    # 1e-20
+    assert_eq(load64(&faint), 0x3BC79CA10C924223, "1e-20");
+    balanced(1.0, faint, 10.0, 1.0, 0.0, 1.0, 1.0, faint, 0.0, "a faint source, past what settles");
+    balanced(1.0, faint, 1.0, 100.0, 0.0, 1.0, 1.0, 0.0, faint, "... past what the river carries");
+    balanced(1.0, 0.0, 1.0, 1.0, faint, 1.0, 1.0, 0.0, 0.0, "a faint sink takes nothing more");
+    balanced(1.0, 2.0 * faint, 10.0, 1.0, faint, 1.0, 1.0, faint, 0.0, "a faint sink takes half of what is faint");
+    var huge: f64 = 0x7FE1CCF385EBC8A0;         # 1e308
+    balanced(huge, huge, 1.5 * huge, huge, 0.0, endless, huge, 0.5 * huge, 0.5 * huge,
+      "a production past the greatest double, and what waits of it");
+    var vast: f64 = 0x7E37E43C8800759C;         # 1e300
+    var least: f64 = _khanij_join(1.0, 0 - 1074);           # the least double above 0
+    balanced(vast, least, vast, 100.0, 0.0, vast, 100.0, vast, least, "the least of all sources waits beside 1e300");
+    balanced(least, vast, vast, 100.0, 0.0, vast, 100.0, vast, least, "... in the other order");
+    balanced(vast, least, endless, vast, 0.0, vast, vast, least, 0.0, "... leaves a river without a limit");
+    balanced(vast, 0.0, vast, least, 0.0, vast, least, vast, 0.0, "the least of all sinks takes its share of 1e300");
+    balanced(huge, huge, least, 0.0, 0.0, endless, 0.0, least, endless, "the least of all rivers");
+    balanced(huge, huge, endless, 1.5 * huge, 0.0, endless, 1.5 * huge, 0.5 * huge, 0.0, "no limit, and half leaves");
+    balanced(huge, huge, endless, huge, huge, endless, endless, 0.0, 0.0, "all settles, past the greatest double");
+    balanced(least, 0.0, endless, huge, huge, least, least, 0.0, 0.0, "the least source, with sinks past it");
+    sources[15] = least;
+    sources[1] = huge; sources[8] = huge; sinks[1] = huge; sinks[4] = huge;
+    assert_eq(khanij_compute_budget(&sources, 3, endless, &sinks, 2, &budget), KHANIJ_OK, "three sources");
+    is(budget[2], least, "... of which two settle and the least leaves");
+    assert_eq(balance(5.0, 0.0, -0.0, 1.0, 0.0), KHANIJ_OK, "a river that carries -0.0");
+    assert_eq(load64(&budget + 8), 0, "... lets 0.0 settle");
+    assert_eq(khanij_compute_budget(0, 0, 5.0, 0, 0, &budget), KHANIJ_OK, "no sources and no sinks");
+    assert(budget[0] == 0.0 && budget[1] == 0.0 && budget[2] == 0.0 && budget[3] == 0.0, "... move nothing");
+    no_budget(F64_NAN, 1.0, 1.0, 1.0, 1.0, "a NaN of a source");
+    no_budget(1.0, 1.0, F64_NAN, 1.0, 1.0, "... of the river");
+    no_budget(1.0, 1.0, 1.0, 1.0, F64_NAN, "... of a sink");
+    no_budget(-200.0, 1000.0, 500.0, 300.0, 0.0, "a negative source among others");
+    no_budget(1000.0, 0.0, -1.0, 300.0, 0.0, "a negative river");
+    no_budget(1000.0, 0.0, 500.0, 300.0, -1.0, "a negative sink");
+    no_budget(endless, 0.0, endless, 300.0, 0.0, "no end of sediment on a river without a limit");
+    assert_eq(khanij_compute_budget(&sources, -1, 1.0, &sinks, 0, &budget), KHANIJ_ERR_DOMAIN, "-1 sources");
+    assert_eq(khanij_compute_budget(&sources, 0, 1.0, &sinks, -1, &budget), KHANIJ_ERR_DOMAIN, "-1 sinks");
+
+    test_group("sediment made, carried and delivered");
+    is(khanij_sediment_production(1.0, 2700.0, 1000000.0, 0.001), 2700.0, "a millimetre of a square kilometre");
+    is(khanij_sediment_production(0.0, 2700.0, 1000000.0, 0.001), 0.0, "no weathering");
+    nan(khanij_sediment_production(1.5, 2700.0, 1000000.0, 0.001), "a rate above 1");
+    nan(khanij_sediment_production(0.5, -2700.0, 1000000.0, 0.001), "a rock lighter than nothing");
+    nan(khanij_sediment_production(0.5, 2700.0, -1000000.0, 0.001), "less than no land");
+    nan(khanij_sediment_production(0.5, 2700.0, 1000000.0, -0.001), "... than no depth");
+    nan(khanij_sediment_production(-0.5, -2700.0, 1000000.0, 0.001), "two impossible signs");
+    nan(khanij_sediment_production(0.5, 2700.0, -1000000.0, -0.001), "... two others");
+    nan(khanij_sediment_production(0.0, 2700.0, F64_INFINITY, 0.001), "nothing of an endless land");
+    nan(khanij_transport_capacity(-10.0, 0.01, 0.005, 2.0, 1.0), "a river uphill");
+    nan(khanij_transport_capacity(10.0, -0.01, 0.005, 1.5, 2.0), "a slope upwards");
+    nan(khanij_transport_capacity(10.0, 0.01, -0.005, 1.5, 1.0), "a negative coefficient");
+    nan(khanij_transport_capacity(1.0, 0.01, 0.005, F64_NAN, 1.0), "1 to the power of a NaN");
+    nan(khanij_transport_capacity(10.0, 1.0, 0.005, 1.5, F64_NAN), "... for the slope");
+    nan(khanij_transport_capacity(F64_NAN, 0.01, 0.005, 0.0, 1.0), "a NaN to the power of 0");
+    is(khanij_transport_capacity(0.0, 0.01, 0.005, 1.5, 1.0), 0.0, "a dry river");
+    is(khanij_transport_capacity(-0.0, 0.01, 0.005, -1.0, 1.0), F64_INFINITY, "-0.0 is 0");
+    is(khanij_transport_capacity(10.0, -0.0, 0.005, 1.0, -1.0), F64_INFINITY, "... of the slope too");
+    nan(khanij_transport_capacity(0.0, 0.01, F64_INFINITY, 1.5, 1.0), "a dry river and a coefficient without end");
+    nan(khanij_transport_capacity(2.0, 1.0, 0.0, F64_INFINITY, 1.0), "a coefficient of 0 and a power without end");
+    var far: f64 = 100000000000000000000.0;
+    is(khanij_transport_capacity(2.0, 0.5, 1.0, far, far), 31557.6, "2^(1e20) and 2^(-1e20)");
+    is(khanij_transport_capacity(2.0, 0.5, 1.0, far, 2.0 * far), 0.0, "2^(1e20) and 2^(-2e20)");
+    is(khanij_transport_capacity(2.0, 0.5, 1.0, 2.0 * far, far), F64_INFINITY, "2^(2e20) and 2^(-1e20)");
+    is(khanij_transport_capacity(2.0, 0.5, 0.0, 2.0 * far, far), 0.0, "a coefficient of 0 and 2^(1e20)");
+    is(khanij_transport_capacity(2.0, 0.5, F64_INFINITY, far, 2.0 * far), F64_INFINITY, "one without end");
+    is(khanij_transport_capacity(0.0, 2.0, 1.0, 1.5, far), 0.0, "0 and 2^(1e20)");
+    is(khanij_transport_capacity(0.0, 2.0, 1.0, 0.0, far), F64_INFINITY, "0^0, which is 1, and 2^(1e20)");
+    is(khanij_transport_capacity(2.0, 0.0, 1.0, far, 0.0), F64_INFINITY, "... in the other order");
+    is(khanij_transport_capacity(2.0, 0.5, 1.0, F64_INFINITY, far), F64_INFINITY, "no end of a power and 2^(-1e20)");
+    is(khanij_transport_capacity(1.0, 2.0, 1.0, F64_INFINITY, far), F64_INFINITY, "1 to any power, and 2^(1e20)");
+    is(khanij_transport_capacity(2.0, 1.0, 1.0, far, F64_INFINITY), F64_INFINITY, "... in the other order");
+    var over: f64 = 0x43B71547652B8300;         # 1663314137230540800: 2^over is past the reach of _khanij_exp_split
+    var under: f64 = over - 512.0;              # ... and 2^under is not
+    var little: f64 = _khanij_join(1.0, 0 - 512);
+    near(khanij_transport_capacity(2.0, 0.5, little, over, under), 31557.6, "one power past the reach, one within");
+    near(khanij_transport_capacity(0.5, 2.0, little, under, over), 31557.6, "... in the other order");
+    near(khanij_transport_capacity(0.5, 2.0, 1.0, over, under), 31557.6 * little, "one below it");
+    near(khanij_transport_capacity(2.0, 0.5, 1.0, under, over), 31557.6 * little, "... in the other order");
+    # Bases near 1 and exponents of up to 1e34; the wanted values are 4800-bit arithmetic's.
+    var next: f64 = 0x3FEFFFFFFFFFFFFF;         # 1 - 2^-53
+    var q: f64 = 0x3E5D5A565C0DBFDF;            # 2.7337e-08
+    var y: f64 = 0x436D6668E3421600;            # 6.6203e16
+    var z: f64 = 0xC7000004E43CF81E;            # -1.0384642160687098e34
+    var want: f64 = 0x4BE80CB7225E1F4C;         # 4.717569424042041e57
+    near(khanij_transport_capacity(q, next, 1.0, y, z), want, "a slope next to 1, past the reach");
+    near(khanij_transport_capacity(next, q, 1.0, z, y), want, "a discharge next to 1");
+    y = 0x46C8A6E32246C99C;                     # 1e33
+    z = 0xC381C857C5E99579;                     # -1.601713251907459e17
+    want = 0x411632D7E497740B;                  # 363701.97323399846
+    near(khanij_transport_capacity(next, 0.5, 1.0, y, z), want, "both powers within the reach");
+    near(khanij_transport_capacity(0.5, next, 1.0, z, y), want, "... in the other order");
+    q = 0x3FF003999999999A;                     # 1.00087890625
+    y = 0x444B1AE4D6E2EF50;                     # 1e21
+    z = 0x43952DF5ABB235C8;                     # 3.81536491631637e17
+    want = 0x41F48C582992F3EC;                  # 5515870873.184551
+    near(khanij_transport_capacity(q, 0.1, 1.0, y, z), want, "a discharge a little above 1");
+    near(khanij_transport_capacity(0.1, q, 1.0, z, y), want, "a slope a little above 1");
+    is(khanij_transport_capacity(8.0, 0.0625, 1.0, 4.0 * vast, 3.0 * vast), 31557.6, "8^(4e300) and 16^(-3e300)");
+    is(khanij_transport_capacity(0.0625, 8.0, 1.0, 3.0 * vast, 4.0 * vast), 31557.6, "... in the other order");
+    is(khanij_transport_capacity(9.0, 27.0, 1.0, 3.0 * vast, -2.0 * vast), 31557.6, "9^(3e300) and 27^(-2e300)");
+    is(khanij_transport_capacity(27.0, 9.0, 1.0, -2.0 * vast, 3.0 * vast), 31557.6, "... in the other order");
+    q = _khanij_join(1.0, 1000);
+    is(khanij_transport_capacity(q, 1.0 / q, 1.0, huge, huge), 31557.6, "2^(1e311) and 2^(-1e311)");
+    is(khanij_transport_capacity(10.0, 0.1, vast, 0.0, 320.0), 0x3CB6BD59867361EE, "a power of 1e-320");
+    want = 0x47C715ECD1D5F76B;                  # 6.137217082130828e37
+    is(khanij_transport_capacity(3.0, 1.0, 1.0 / q, 700.7, 1.0), want, "3^700.7 and 2^-1000, to the last bit");
+    is(khanij_sediment_delivery_ratio(2.589988110336), 0.42, "a square mile");
+    is(khanij_sediment_delivery_ratio(0.0025), 1.0, "a field delivers all of it");
+    assert(khanij_sediment_delivery_ratio(0.00251) < 1.0, "... and a little more than 0.0025 km2 less");
+    is(khanij_sediment_delivery_ratio(0.0), 1.0, "no land at all");
+    is(khanij_sediment_delivery_ratio(F64_INFINITY), 0.0, "land without end");
+    nan(khanij_sediment_delivery_ratio(-1.0), "a negative catchment");
+    nan(khanij_denudation_rate(-1000.0, 1000000.0, 2700.0), "a negative export");
+    nan(khanij_denudation_rate(1000.0, 0.0, 2700.0), "from no land");
+    nan(khanij_denudation_rate(1000.0, -1000000.0, 2700.0), "... or less");
+    nan(khanij_denudation_rate(1000.0, 1000000.0, 0.0), "rock without weight");
+    nan(khanij_denudation_rate(1000.0, 1000000.0, -2700.0), "... or less than none");
+    nan(khanij_denudation_rate(F64_INFINITY, F64_INFINITY, 2700.0), "no end of either");
+    return 0;
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_texture();
+    test_horizons();
+    test_key();
+    test_unknown_soils();
+    test_grains();
+    test_cycles();
+    test_sediment();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

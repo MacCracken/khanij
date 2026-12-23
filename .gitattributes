@@ -1,3 +1,7 @@
-# cyrius.lock records the exact bytes of every lib/ file, so git must not convert their line
-# endings on checkout (core.autocrlf): `cyrius deps --verify` and `--locked` fail on a CRLF copy.
+# Every checkout has the bytes that were committed, whatever core.autocrlf says: the gates compare the generated files,
+# the examples' output and the bundles byte for byte, and bash does not run a script with CRLF.
+* text=auto eol=lf
+# cyrius.lock records the exact bytes of every lib/ file (`cyrius deps --verify` and `--locked`), and consumers vendor
+# dist/ by its hash. git converts nothing there, not even on commit.
 lib/** -text
+dist/** -text

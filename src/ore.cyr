@@ -19,13 +19,23 @@ enum KhanijResourceCategory {
 # A deposit: a KhanijDepositType, the target's grade as a fraction, depth in m, and tonnage in t.
 struct KhanijOreDeposit { mineral: cstring; deposit_type; grade: f64; depth_m: f64; tonnage: f64; }
 
-# Fills `out`. KHANIJ_ERR_DOMAIN, with `out` left as it was, unless the grade is in 0 to 1 and the depth and tonnage are
-# positive and finite.
+# 1 for a grade in 0 to 1 with a depth and a tonnage that are positive and finite, the numbers a deposit can have.
+#must_use
+#pure
+fn _khanij_is_deposit(grade: f64, depth_m: f64, tonnage: f64): i64 {
+    if (!(grade >= 0.0 && grade <= 1.0) || _khanij_positive(depth_m) == 0 || _khanij_positive(tonnage) == 0) {
+        return 0;
+    }
+    return 1;
+}
+
+# Fills `out`. KHANIJ_ERR_DOMAIN, with `out` left as it was, unless there is a mineral, the type is a KhanijDepositType,
+# the grade is in 0 to 1, and the depth and the tonnage are positive and finite.
 fn khanij_ore_deposit_init(out: *KhanijOreDeposit, mineral: cstring, deposit_type, grade: f64, depth_m: f64,
   tonnage: f64): i64 {
-    if (!(grade >= 0.0 && grade <= 1.0) || _khanij_positive(depth_m) == 0 || _khanij_positive(tonnage) == 0) {
-        return KHANIJ_ERR_DOMAIN;
-    }
+    if (mineral == 0) { return KHANIJ_ERR_DOMAIN; }
+    if (deposit_type < KHANIJ_DEPOSIT_VEIN || deposit_type > KHANIJ_DEPOSIT_PORPHYRY) { return KHANIJ_ERR_DOMAIN; }
+    if (_khanij_is_deposit(grade, depth_m, tonnage) == 0) { return KHANIJ_ERR_DOMAIN; }
     out.mineral = mineral;
     out.deposit_type = deposit_type;
     out.grade = grade;
@@ -34,19 +44,28 @@ fn khanij_ore_deposit_init(out: *KhanijOreDeposit, mineral: cstring, deposit_typ
     return KHANIJ_OK;
 }
 
-# Grade × tonnage, t.
+# Grade × tonnage, t. Like the two functions below, it gives a NaN for a deposit with a grade, a depth or a tonnage that
+# khanij_ore_deposit_init refuses.
 #must_use
-fn khanij_ore_contained_metal(d: *KhanijOreDeposit): f64 { return d.grade * d.tonnage; }
+fn khanij_ore_contained_metal(d: *KhanijOreDeposit): f64 {
+    if (_khanij_is_deposit(d.grade, d.depth_m, d.tonnage) == 0) { return F64_NAN; }
+    return d.grade * d.tonnage;
+}
 
-# The contained metal's price.
+# The contained metal's price. A NaN for a price that is negative or a NaN, and for an endless price of no metal.
 #must_use
 fn khanij_ore_gross_revenue(d: *KhanijOreDeposit, price_per_tonne: f64): f64 {
-    return d.grade * d.tonnage * price_per_tonne;
+    if (_khanij_is_deposit(d.grade, d.depth_m, d.tonnage) == 0 || !(price_per_tonne >= 0.0)) { return F64_NAN; }
+    var p: f64[3];
+    var q: f64[1];
+    p[0] = d.grade; p[1] = d.tonnage; p[2] = price_per_tonne;
+    return _khanij_number(_khanij_ratio(&p, 3, &q, 0));
 }
 
 # The waste-to-ore ratio of an open pit from its depth (simplified): depth/50 m, at least 1.
 #must_use
 fn khanij_ore_stripping_ratio(d: *KhanijOreDeposit): f64 {
+    if (_khanij_is_deposit(d.grade, d.depth_m, d.tonnage) == 0) { return F64_NAN; }
     var r: f64 = d.depth_m / 50.0;
     if (r < 1.0) { return 1.0; }
     return r;
@@ -58,127 +77,210 @@ struct KhanijTonnageGradePoint { cutoff_grade: f64; tonnage_above_cutoff: f64; a
 
 const KHANIJ_MAX_CUTOFF_STEPS = 100000;
 
-# lo + (hi − lo)·k/steps, correctly rounded, for grades lo < hi and 0 ≤ k ≤ steps. A double-double finds the double or
-# its neighbour; which of them is the sign of 2·((steps − k)·lo + k·hi) − steps·(c + d) for the two, c and d, exactly.
+# The sign of 2·((n − k)·lo + k·hi) − n·(c + d), exactly: where the middle of c and d is under lo + (hi − lo)·k/n, it is
+# 1.
+#must_use
+fn _khanij_cutoff_side(lo: f64, hi: f64, k: f64, n: f64, c: f64, d: f64): i64 {
+    var t: f64[8];
+    var work: f64[8];
+    var ah, al = _khanij_two_prod(2.0 * (n - k), lo);
+    var bh, bl = _khanij_two_prod(2.0 * k, hi);
+    var eh, el = _khanij_two_prod(-n, c);
+    var fh, fl = _khanij_two_prod(-n, d);
+    t[0] = ah; t[1] = al; t[2] = bh; t[3] = bl; t[4] = eh; t[5] = el; t[6] = fh; t[7] = fl;
+    return _khanij_exact_sign(&t, 8, &work);
+}
+
+# lo + (hi − lo)·k/steps, correctly rounded, for grades 0 ≤ lo < hi and 0 ≤ k ≤ steps. A double-double finds the double
+# c or its neighbour, and an exact sign says which of c and the next one, d, is nearer.
 #must_use
 fn _khanij_cutoff(lo: f64, hi: f64, k, steps): f64 {
     if (k == 0) { return lo; }
     if (k == steps) { return hi; }
     var n: f64 = f64_from(steps);
+    var faint: f64 = 0x0360000000000000;                        # 2^-969
+    var e = 0;
+    # Grades from 2^-969 on are scaled to about 1, and the cutoff's exponent goes back without a rounding. A low grade
+    # that the scaling would lose keeps its sign, which is all that a tie needs of it. Fainter grades stay: each product
+    # and each error here is a whole number of 2^-1074, and so exact.
+    if (hi >= faint) {
+        var g: f64[2];
+        g[0] = lo; g[1] = hi;
+        e = _khanij_level(&g, 2, 1);
+        if (lo > 0.0 && g[0] == 0.0) { g[0] = _khanij_join(1.0, 0 - 1074); }
+        lo = g[0];
+        hi = g[1];
+    }
     var wh, wl = _khanij_two_sum(hi, -lo);
     var ph, pl = _khanij_dd_mul(wh, wl, f64_from(k), 0.0);
     var qh, ql = _khanij_dd_div(ph, pl, n, 0.0);
     var c, r = _khanij_dd_add(qh, ql, lo, 0.0);
-    if (r == 0.0 || c == 0.0) { return c; }
-    var up = 0;
-    if (r > 0.0) { up = 1; }
-    var word = load64(&c);                                      # the next double away from 0, or towards it
-    if ((up == 1) == (c > 0.0)) { word = word + 1; } else { word = word - 1; }
+    if (hi < faint) { r = f64_from(_khanij_cutoff_side(lo, hi, f64_from(k), n, c, c)); }
+    if (r == 0.0) { return _khanij_join(c, e); }
+    var word = load64(&c);                                      # the next double up, or down
+    if (r > 0.0) { word = word + 1; } else { word = word - 1; }
     var d: f64 = 0.0;
     store64(&d, word);
-    var t: f64[8];
-    var work: f64[8];
-    var ah, al = _khanij_two_prod(2.0 * (n - f64_from(k)), lo);
-    var bh, bl = _khanij_two_prod(2.0 * f64_from(k), hi);
-    var eh, el = _khanij_two_prod(-n, c);
-    var fh, fl = _khanij_two_prod(-n, d);
-    t[0] = ah; t[1] = al; t[2] = bh; t[3] = bl; t[4] = eh; t[5] = el; t[6] = fh; t[7] = fl;
-    var side = _khanij_exact_sign(&t, 8, &work);
-    if (up == 0) { side = -side; }
-    if (side > 0 || (side == 0 && (word & 1) == 0)) { return d; }
-    return c;
+    # The double-double is within 2^-100 of lo + hi: where c is nearer to it than half the gap by more than 2^-95 of
+    # that, c it is.
+    var slack: f64 = 0x3A00000000000000;                        # 2^-95
+    if (hi >= 1.0 && _khanij_abs(r) < 0.5 * _khanij_abs(d - c) - slack * (lo + hi)) { return _khanij_join(c, e); }
+    var side = _khanij_cutoff_side(lo, hi, f64_from(k), n, c, d);
+    if (r < 0.0) { side = -side; }
+    if (side > 0 || (side == 0 && (word & 1) == 0)) { return _khanij_join(d, e); }
+    return _khanij_join(c, e);
 }
 
 # The tonnage–grade curve of the `n` blocks that lie one after the other at `blocks`, as (code, points, count): cutoffs
 # in `cutoff_steps` equal intervals (at most KHANIJ_MAX_CUTOFF_STEPS) from the lowest grade to the highest, or one point
-# when all grades are the same. A cutoff is correctly rounded, and a block counts when its grade is at least the
-# cutoff that the point gives. Where the two should meet, the doubles decide and not the decimals typed: from 0.1 to 0.4
-# in three steps the third cutoff is 0.30000000000000004, three times the double 0.1, and a grade of 0.3 is under it. No
-# blocks or no steps give no points; KHANIJ_ERR_DOMAIN for a tonnage or grade that is not finite.
+# when all grades are the same. The grades may have any one unit: a fraction, percent, g/t. A cutoff is correctly
+# rounded, and a block counts when its grade is at least the cutoff that the point gives. Where the two should meet, the
+# doubles decide and not the decimals typed: from 0.1 to 0.4 in three steps the third cutoff is 0.30000000000000004,
+# three times the double 0.1, and a grade of 0.3 is under it. Where the blocks at or above a cutoff have no tonnes, that
+# point's mean grade is a NaN beside its cutoff and its tonnage of 0. No blocks or no steps give no points;
+# KHANIJ_ERR_DOMAIN for a tonnage or a grade that is negative or not finite, and for a negative count.
+#
+# Beside the 24 bytes of a point a call takes 48 more to add up in, which the default allocator keeps: a program that
+# draws many curves makes them between alloc_push(arena) and alloc_pop().
 #must_use
 fn khanij_tonnage_grade_curve(blocks: *KhanijOreBlock, n, cutoff_steps): (i64, *KhanijTonnageGradePoint, i64) {
-    if (n <= 0 || cutoff_steps <= 0) { return (KHANIJ_OK, 0, 0); }
-    var steps = cutoff_steps;
-    if (steps > KHANIJ_MAX_CUTOFF_STEPS) { steps = KHANIJ_MAX_CUTOFF_STEPS; }
+    if (n < 0 || cutoff_steps < 0) { return (KHANIJ_ERR_DOMAIN, 0, 0); }
     var v: *f64 = blocks;
-    var lo: f64 = v[1];
-    var hi: f64 = v[1];
+    var lo: f64 = F64_INFINITY;
+    var hi: f64 = 0.0;
     var i = 0;
     while (i < n) {
+        var w: f64 = v[2 * i];
         var g: f64 = v[2 * i + 1];
-        if (_khanij_finite(g) == 0 || _khanij_finite(v[2 * i]) == 0) { return (KHANIJ_ERR_DOMAIN, 0, 0); }
+        if (!(w >= 0.0) || !(g >= 0.0) || _khanij_finite(w) == 0 || _khanij_finite(g) == 0) {
+            return (KHANIJ_ERR_DOMAIN, 0, 0);
+        }
         if (g < lo) { lo = g; }
         if (g > hi) { hi = g; }
         i = i + 1;
     }
+    if (n == 0 || cutoff_steps == 0) { return (KHANIJ_OK, 0, 0); }
+    var steps = cutoff_steps;
+    if (steps > KHANIJ_MAX_CUTOFF_STEPS) { steps = KHANIJ_MAX_CUTOFF_STEPS; }
     if (lo == hi) { steps = 0; }
     var out: *f64 = _khanij_slots(3 * (steps + 1));
     if (out == 0) { return (KHANIJ_ERR_OUT_OF_MEMORY, 0, 0); }
+    # The tonnes and the metal of the blocks by the highest cutoff they reach, a sum of three words for each; then the
+    # sums of those from the highest cutoff down.
+    var sums: *f64 = _khanij_slots(6 * (steps + 1));
+    if (sums == 0) { return (KHANIJ_ERR_OUT_OF_MEMORY, 0, 0); }
     var k = 0;
-    while (k <= steps) {
-        var cut: f64 = _khanij_cutoff(lo, hi, k, steps);
-        var th: f64 = 0.0;
-        var tl: f64 = 0.0;
-        var mh: f64 = 0.0;
-        var ml: f64 = 0.0;
-        i = 0;
-        while (i < n) {
-            if (v[2 * i + 1] >= cut) {
-                var ah, al = _khanij_dd_add(th, tl, v[2 * i], 0.0);
-                th = ah; tl = al;
-                var xh, xl = _khanij_two_prod(v[2 * i], v[2 * i + 1]);
-                var bh, bl = _khanij_dd_add(mh, ml, xh, xl);
-                mh = bh; ml = bl;
-            }
-            i = i + 1;
+    while (k <= steps) { out[3 * k] = _khanij_cutoff(lo, hi, k, steps); k = k + 1; }
+    i = 0;
+    while (i < n) {
+        var grade: f64 = v[2 * i + 1];
+        k = 0;
+        var past = steps + 1;
+        while (past - k > 1) {
+            var mid = (k + past) / 2;
+            if (grade >= out[3 * mid]) { k = mid; } else { past = mid; }
         }
-        var mean: f64 = 0.0;
-        if (th > 0.0) {
-            var rh, rl = _khanij_dd_div(mh, ml, th, tl);
-            mean = rh;
+        var a, f = _khanij_split(v[2 * i]);
+        var g, h = _khanij_split(grade);
+        var xh, xl = _khanij_two_prod(a, g);
+        _khanij_wide_add(sums + 6 * k, a, 0.0, f);
+        _khanij_wide_add(sums + (6 * k + 3), xh, xl, f + h);
+        i = i + 1;
+    }
+    var tonnes: f64[3];
+    var metal: f64[3];
+    var te: *i64 = &tonnes;                     # their exponents are the third words
+    var me: *i64 = &metal;
+    i = 0;
+    while (i < 3) { tonnes[i] = 0.0; metal[i] = 0.0; i = i + 1; }
+    k = steps;
+    while (k >= 0) {
+        var s: *f64 = sums + 6 * k;
+        _khanij_wide_add(&tonnes, s[0], s[1], load64(s + 2));
+        _khanij_wide_add(&metal, s[3], s[4], load64(s + 5));
+        var mean: f64 = F64_NAN;                # 0/0 without tonnes
+        if (tonnes[0] > 0.0) {
+            var rh, rl = _khanij_dd_div(metal[0], metal[1], tonnes[0], tonnes[1]);
+            mean = _khanij_join(rh, me[2] - te[2]);
         }
-        out[3 * k] = cut;
-        out[3 * k + 1] = th;
+        out[3 * k + 1] = _khanij_join(tonnes[0], te[2]);
         out[3 * k + 2] = mean;
-        k = k + 1;
+        k = k - 1;
     }
     return (KHANIJ_OK, out, steps + 1);
 }
 
-# The least grade that pays: cost/(price × recovery), a fraction. KHANIJ_ERR_DOMAIN when it would be above 1, or for a
-# price that is not positive, a negative cost, or a recovery outside (0, 1].
+# The least grade that pays: cost/(price × recovery), a fraction. KHANIJ_ERR_DOMAIN when it is above 1, which is decided
+# exactly, for the doubles given: a cost of 3 against a price of 10 and the double 0.3, a little under 3/10, does not
+# pay. Also for a price that is not positive, a cost that is negative or not finite, and a recovery outside (0, 1].
 #must_use
 fn khanij_cutoff_grade(price_per_tonne: f64, cost_per_tonne: f64, recovery: f64): (i64, f64) {
-    if (_khanij_positive(price_per_tonne) == 0 || _khanij_finite(cost_per_tonne) == 0 || cost_per_tonne < 0.0
+    if (!(price_per_tonne > 0.0) || _khanij_finite(cost_per_tonne) == 0 || cost_per_tonne < 0.0
       || !(recovery > 0.0 && recovery <= 1.0)) {
         return (KHANIJ_ERR_DOMAIN, F64_NAN);
     }
-    var g: f64 = cost_per_tonne / (price_per_tonne * recovery);
-    if (g > 1.0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
-    return (KHANIJ_OK, g);
+    var a, i = _khanij_split(price_per_tonne);
+    var b, j = _khanij_split(recovery);
+    var c, k = _khanij_split(cost_per_tonne);
+    var h, l = _khanij_two_prod(a, b);
+    var need: f64 = _khanij_join(c, k - i - j);
+    if (need > h || (need == h && l < 0.0)) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    var p: f64[1];
+    var q: f64[2];
+    p[0] = cost_per_tonne;
+    q[0] = price_per_tonne; q[1] = recovery;
+    return (KHANIJ_OK, _khanij_ratio(&p, 1, &q, 2));
 }
 
-# 1 when a deposit's revenue exceeds its extraction cost. The revenue falls by e^(−k) from the first tonne to the last,
-# with k = 1e-4: g·p·T·(1 − e^(−k))/k. 0 for a tonnage that is not positive and finite, and for a NaN.
+# (1 − e^(−k))/k for k = 1e-4: khanij_is_economically_viable's mean revenue of a tonne, as a part of the first tonne's.
+var _KHANIJ_DECLINE_HI: f64 = 0x3FEFFF97255962B6;
+var _KHANIJ_DECLINE_LO: f64 = 0x3C8A9D196B74F646;
+
+# 1 when the gross value of the metal in place exceeds its extraction cost, 0 when it does not (simplified: no
+# metallurgical recovery and no discounting). The revenue of a tonne falls as e^(−k·t/T) over the tonnage T, with k =
+# 1e-4, an assumed figure: g·p·T·(1 − e^(−k))/k in all. KHANIJ_NONE for a grade outside 0 to 1, a negative tonnage,
+# price or cost, a NaN, and where an infinity leaves no answer. That is −1, which a bare `if` takes for a yes: compare
+# it with 1.
 #must_use
 fn khanij_is_economically_viable(grade: f64, tonnage: f64, price_per_tonne: f64, extraction_cost: f64): i64 {
-    if (_khanij_positive(tonnage) == 0) { return 0; }
-    if (grade * price_per_tonne * tonnage * 0.999950001666625 > extraction_cost) { return 1; }
+    if (!(grade >= 0.0 && grade <= 1.0) || !(tonnage >= 0.0) || !(price_per_tonne >= 0.0)
+      || !(extraction_cost >= 0.0)) {
+        return KHANIJ_NONE;
+    }
+    var a, i = _khanij_split(grade);
+    var b, j = _khanij_split(price_per_tonne);
+    var c, k = _khanij_split(tonnage);
+    var d, m = _khanij_split(extraction_cost);
+    var xh, xl = _khanij_two_prod(a, b);
+    var yh, yl = _khanij_dd_mul(xh, xl, c, 0.0);
+    var h, l = _khanij_dd_mul(yh, yl, _KHANIJ_DECLINE_HI, _KHANIJ_DECLINE_LO);
+    if (_khanij_nan(h) == 1 || (_khanij_finite(h) == 0 && _khanij_finite(d) == 0)) { return KHANIJ_NONE; }
+    if (_khanij_finite(h) == 0) { return 1; }   # endless revenue, whatever the exponents make of the cost below
+    var cost: f64 = _khanij_join(d, m - i - j - k);
+    if (h > cost || (h == cost && l > 0.0)) { return 1; }
     return 0;
 }
 
 # The net present value of a yearly cash flow R − C over `years`, at a continuously compounded rate r (ln(1 + i) for an
 # effective annual rate i): (R − C)(1 − e^(−rT))/r, or (R − C)·T at r = 0. The life may be infinite when r > 0.
-# KHANIJ_ERR_DOMAIN for a negative or infinite rate, a life that is not positive, or a cash flow that is not finite.
+# KHANIJ_ERR_DOMAIN for a negative revenue, cost or rate, a life that is not positive, an infinite one at r = 0, a NaN,
+# and where infinities leave no answer.
 #must_use
 fn khanij_net_present_value(annual_revenue: f64, annual_cost: f64, discount_rate: f64, years: f64): (i64, f64) {
-    var net: f64 = annual_revenue - annual_cost;
-    if (_khanij_finite(discount_rate) == 0 || discount_rate < 0.0 || !(years > 0.0) || _khanij_finite(net) == 0) {
+    if (!(annual_revenue >= 0.0) || !(annual_cost >= 0.0) || !(discount_rate >= 0.0) || !(years > 0.0)
+      || (discount_rate == 0.0 && _khanij_finite(years) == 0)) {
         return (KHANIJ_ERR_DOMAIN, F64_NAN);
     }
+    var net: f64 = annual_revenue - annual_cost;
     var x: f64 = discount_rate * years;
     var v: f64 = net * years;
-    if (_khanij_finite(years) == 0 && discount_rate == 0.0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
-    if (x > 0.00000000000000001) { v = net * (0.0 - ganita_f64_expm1_cr(-x)) / discount_rate; }
+    if (x > 0.00000000000000001) {
+        var p: f64[2];
+        var q: f64[1];
+        p[0] = net; p[1] = 0.0 - ganita_f64_expm1_cr(-x);
+        q[0] = discount_rate;
+        v = _khanij_ratio(&p, 2, &q, 1);
+    }
+    if (_khanij_nan(v) == 1) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
     return (KHANIJ_OK, v);
 }

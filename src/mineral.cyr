@@ -1,8 +1,16 @@
 # mineral.cyr — Mohs hardness and minerals.
 
 # The Vickers hardness, kgf/mm², of the Mohs scale's minerals: talc, gypsum, calcite, fluorite, apatite, orthoclase,
-# quartz, topaz, corundum, diamond.
-var _khanij_vickers: f64[10] = {27.0, 61.0, 157.0, 315.0, 535.0, 795.0, 1120.0, 1427.0, 2060.0, 10000.0};
+# quartz, topaz, corundum, diamond. Fluorite's is from the Handbook of Mineralogy (174 to 203) and Broz, Cook & Whitney
+# (2004, GSA Annual Meeting), who measured 1.9 GPa, or 194. The others are typical values without a source of their own;
+# those authors have 14 for talc, 560 for apatite, 1220 for quartz and topaz, and 2160 for corundum.
+var _khanij_vickers: f64[10] = {27.0, 61.0, 157.0, 190.0, 535.0, 795.0, 1120.0, 1427.0, 2060.0, 10000.0};
+
+# The Knoop hardness, kgf/mm², of the same from gypsum on: the values of Knoop, Peters & Emerson (1939), as Winchell
+# (1945, American Mineralogist 30, 583) lists them in his Table 3. Apatite's and quartz's are the middles of 360 to 493
+# and of 710 to 790, and diamond's is the least of 8000 to 8500. Corundum's is Winchell's own, in his text; his table
+# has 1700 to 2200.
+var _khanij_knoop: f64[9] = {32.0, 135.0, 163.0, 427.0, 560.0, 750.0, 1250.0, 2000.0, 8000.0};
 
 # KHANIJ_OK when a Mohs hardness is from 1 to 10, else KHANIJ_ERR_INVALID_HARDNESS.
 #must_use
@@ -12,31 +20,39 @@ fn khanij_mohs_check(mohs: f64): i64 {
     return KHANIJ_ERR_INVALID_HARDNESS;
 }
 
-# 1 when a mineral of Mohs hardness `a` scratches one of `b`.
+# 1 when a mineral of Mohs hardness `a` scratches one of `b`, 0 when it does not, and KHANIJ_NONE unless both are from 1
+# to 10. Compare it with 1, since KHANIJ_NONE is not 0.
 #must_use
 #pure
 fn khanij_mohs_scratches(a: f64, b: f64): i64 {
+    if (khanij_mohs_check(a) != KHANIJ_OK || khanij_mohs_check(b) != KHANIJ_OK) { return KHANIJ_NONE; }
     if (a > b) { return 1; }
     return 0;
 }
 
-# The Vickers hardness, kgf/mm², of a Mohs hardness (simplified, ±20 %): log-linear between the scale's minerals and
-# exact at them. Between 0 and 1 it is talc's, above 10 diamond's; 0 for 0 or less.
+# Log-linear in the Mohs hardness between the values at `table`, of the minerals from number `first` to diamond, and
+# exact at them. A NaN outside them.
 #must_use
-fn khanij_mohs_to_vickers(mohs: f64): f64 {
-    if (_khanij_nan(mohs) == 1) { return F64_NAN; }
-    if (mohs <= 0.0) { return 0.0; }
-    if (mohs <= 1.0) { return 27.0; }
-    if (mohs >= 10.0) { return 10000.0; }
+fn _khanij_mohs_between(table: *f64, first, mohs: f64): f64 {
+    if (!(mohs >= f64_from(first) && mohs <= 10.0)) { return F64_NAN; }
+    if (mohs == 10.0) { return table[10 - first]; }
     var i = f64_to(f64_floor(mohs));
-    var lo: f64 = _khanij_vickers[i - 1];
-    var hi: f64 = _khanij_vickers[i];
+    var lo: f64 = table[i - first];
+    var hi: f64 = table[i - first + 1];
     return lo * ganita_f64_pow_cr(hi / lo, mohs - f64_from(i));
 }
 
-# The Knoop hardness of a Mohs hardness (simplified): 1.05 × Vickers.
+# The Vickers hardness, kgf/mm², of a Mohs hardness from 1 to 10 (simplified): log-linear between the scale's minerals
+# and exact at them. A NaN off the scale. A mineral's measured hardness can differ from this by a factor of 2 or more:
+# talc's is half of it, and that of chromite, of Mohs 5.5, 1278 to 1456 in the Handbook of Mineralogy, is twice it.
 #must_use
-fn khanij_mohs_to_knoop(mohs: f64): f64 { return 21.0 * khanij_mohs_to_vickers(mohs) / 20.0; }
+fn khanij_mohs_to_vickers(mohs: f64): f64 { return _khanij_mohs_between(&_khanij_vickers, 1, mohs); }
+
+# The Knoop hardness, kgf/mm², of a Mohs hardness from 2 to 10 (simplified): the same between the Knoop hardnesses of
+# the scale's minerals, with the same reservation. A NaN below gypsum's 2, since no Knoop hardness of talc is at hand,
+# and above 10.
+#must_use
+fn khanij_mohs_to_knoop(mohs: f64): f64 { return _khanij_mohs_between(&_khanij_knoop, 2, mohs); }
 
 # The Mohs hardness of a Vickers hardness, khanij_mohs_to_vickers' inverse. KHANIJ_ERR_DOMAIN outside 27 to 10000.
 #must_use
@@ -66,8 +82,13 @@ enum KhanijLuster {
 struct KhanijMineral { name: cstring; formula: cstring; hardness: f64; density: f64; crystal_system; luster;
     color: cstring; }
 
+# Fills a mineral. The presets' hardness and density are those of the Handbook of Mineralogy (Anthony et al.,
+# Mineralogical Society of America), rounded, or lie within its ranges; olivine's lie between those of forsterite and
+# fayalite. The crystal system is that of the point group that the Handbook gives, the first where it gives two, as for
+# apatite. The point groups of quartz, 32, and of calcite and corundum, −3 2/m, are trigonal; the Handbook counts them
+# as hexagonal.
 fn _khanij_mineral_set(m: *KhanijMineral, name: cstring, formula: cstring, hardness: f64, density: f64, crystal_system,
-    luster, color: cstring): i64 {
+  luster, color: cstring): i64 {
     m.name = name;
     m.formula = formula;
     m.hardness = hardness;
@@ -81,19 +102,19 @@ fn _khanij_mineral_set(m: *KhanijMineral, name: cstring, formula: cstring, hardn
 # Quartz, SiO₂.
 fn khanij_mineral_quartz(m: *KhanijMineral): i64 {
     return _khanij_mineral_set(m, "Quartz", "SiO₂", 7.0, 2.65, KHANIJ_TRIGONAL, KHANIJ_LUSTER_VITREOUS,
-        "colorless/white");
+      "colorless/white");
 }
 
 # Feldspar, KAlSi₃O₈.
 fn khanij_mineral_feldspar(m: *KhanijMineral): i64 {
     return _khanij_mineral_set(m, "Feldspar", "KAlSi₃O₈", 6.0, 2.56, KHANIJ_MONOCLINIC, KHANIJ_LUSTER_VITREOUS,
-        "white/pink");
+      "white/pink");
 }
 
 # Calcite, CaCO₃.
 fn khanij_mineral_calcite(m: *KhanijMineral): i64 {
     return _khanij_mineral_set(m, "Calcite", "CaCO₃", 3.0, 2.71, KHANIJ_TRIGONAL, KHANIJ_LUSTER_VITREOUS,
-        "white/colorless");
+      "white/colorless");
 }
 
 # Diamond, C.
@@ -101,16 +122,17 @@ fn khanij_mineral_diamond(m: *KhanijMineral): i64 {
     return _khanij_mineral_set(m, "Diamond", "C", 10.0, 3.52, KHANIJ_CUBIC, KHANIJ_LUSTER_ADAMANTINE, "colorless");
 }
 
-# Talc, Mg₃Si₄O₁₀(OH)₂.
+# Talc, Mg₃Si₄O₁₀(OH)₂: triclinic, by the structure of Rayner & Brown (1973) and the six samples of Akizuki & Zussman
+# (1978). Handbooks also list a monoclinic cell, C2/c.
 fn khanij_mineral_talc(m: *KhanijMineral): i64 {
-    return _khanij_mineral_set(m, "Talc", "Mg₃Si₄O₁₀(OH)₂", 1.0, 2.75, KHANIJ_MONOCLINIC, KHANIJ_LUSTER_PEARLY,
-        "white/green");
+    return _khanij_mineral_set(m, "Talc", "Mg₃Si₄O₁₀(OH)₂", 1.0, 2.75, KHANIJ_TRICLINIC, KHANIJ_LUSTER_PEARLY,
+      "white/green");
 }
 
-# Olivine, (Mg,Fe)₂SiO₄.
+# Olivine, (Mg,Fe)₂SiO₄, a solid solution: its molar mass is asked for by end member.
 fn khanij_mineral_olivine(m: *KhanijMineral): i64 {
     return _khanij_mineral_set(m, "Olivine", "(Mg,Fe)₂SiO₄", 6.5, 3.3, KHANIJ_ORTHORHOMBIC, KHANIJ_LUSTER_VITREOUS,
-        "green");
+      "green");
 }
 
 # Pyrite, FeS₂.
@@ -120,7 +142,7 @@ fn khanij_mineral_pyrite(m: *KhanijMineral): i64 {
 
 # Magnetite, Fe₃O₄.
 fn khanij_mineral_magnetite(m: *KhanijMineral): i64 {
-    return _khanij_mineral_set(m, "Magnetite", "Fe₃O₄", 5.5, 5.17, KHANIJ_CUBIC, KHANIJ_LUSTER_METALLIC, "black");
+    return _khanij_mineral_set(m, "Magnetite", "Fe₃O₄", 5.5, 5.18, KHANIJ_CUBIC, KHANIJ_LUSTER_METALLIC, "black");
 }
 
 # Halite, NaCl.
@@ -131,25 +153,25 @@ fn khanij_mineral_halite(m: *KhanijMineral): i64 {
 # Gypsum, CaSO₄·2H₂O.
 fn khanij_mineral_gypsum(m: *KhanijMineral): i64 {
     return _khanij_mineral_set(m, "Gypsum", "CaSO₄·2H₂O", 2.0, 2.31, KHANIJ_MONOCLINIC, KHANIJ_LUSTER_VITREOUS,
-        "white/colorless");
+      "white/colorless");
 }
 
 # Muscovite, KAl₂(AlSi₃O₁₀)(OH)₂.
 fn khanij_mineral_muscovite(m: *KhanijMineral): i64 {
     return _khanij_mineral_set(m, "Muscovite", "KAl₂(AlSi₃O₁₀)(OH)₂", 2.5, 2.82, KHANIJ_MONOCLINIC,
-        KHANIJ_LUSTER_VITREOUS, "colorless/silver");
+      KHANIJ_LUSTER_VITREOUS, "colorless/silver");
 }
 
 # Fluorite, CaF₂.
 fn khanij_mineral_fluorite(m: *KhanijMineral): i64 {
     return _khanij_mineral_set(m, "Fluorite", "CaF₂", 4.0, 3.18, KHANIJ_CUBIC, KHANIJ_LUSTER_VITREOUS,
-        "purple/green/yellow");
+      "purple/green/yellow");
 }
 
-# Apatite, Ca₅(PO₄)₃(F,Cl,OH).
+# Apatite, Ca₅(PO₄)₃(F,Cl,OH), a solid solution as well.
 fn khanij_mineral_apatite(m: *KhanijMineral): i64 {
     return _khanij_mineral_set(m, "Apatite", "Ca₅(PO₄)₃(F,Cl,OH)", 5.0, 3.19, KHANIJ_HEXAGONAL, KHANIJ_LUSTER_VITREOUS,
-        "green/blue");
+      "green/blue");
 }
 
 # Corundum, Al₂O₃.
@@ -157,8 +179,8 @@ fn khanij_mineral_corundum(m: *KhanijMineral): i64 {
     return _khanij_mineral_set(m, "Corundum", "Al₂O₃", 9.0, 4.02, KHANIJ_TRIGONAL, KHANIJ_LUSTER_ADAMANTINE, "varies");
 }
 
-# Topaz, Al₂SiO₄(F,OH)₂.
+# Topaz, Al₂SiO₄(F,OH)₂, a solid solution as well.
 fn khanij_mineral_topaz(m: *KhanijMineral): i64 {
     return _khanij_mineral_set(m, "Topaz", "Al₂SiO₄(F,OH)₂", 8.0, 3.53, KHANIJ_ORTHORHOMBIC, KHANIJ_LUSTER_VITREOUS,
-        "colorless/yellow/blue");
+      "colorless/yellow/blue");
 }

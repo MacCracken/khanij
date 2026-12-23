@@ -5,7 +5,9 @@ enum KhanijCrystalSystem {
     KHANIJ_TETRAGONAL = 1;      # a = b ≠ c, α = β = γ = 90°
     KHANIJ_ORTHORHOMBIC = 2;    # a ≠ b ≠ c, α = β = γ = 90°
     KHANIJ_HEXAGONAL = 3;       # a = b ≠ c, α = β = 90°, γ = 120°
-    KHANIJ_TRIGONAL = 4;        # a = b = c, α = β = γ ≠ 90°
+    # One threefold axis. On hexagonal axes, as for quartz and calcite: a = b ≠ c, α = β = 90°, γ = 120°. A rhombohedral
+    # lattice, which calcite has and quartz has not, also has a cell with a = b = c, α = β = γ ≠ 90°.
+    KHANIJ_TRIGONAL = 4;
     KHANIJ_MONOCLINIC = 5;      # a ≠ b ≠ c, α = γ = 90°, β ≠ 90°
     KHANIJ_TRICLINIC = 6;       # a ≠ b ≠ c, α ≠ β ≠ γ ≠ 90°
 }

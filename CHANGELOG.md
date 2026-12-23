@@ -4,6 +4,117 @@ All notable changes to khanij are documented in this file.
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-23
+
+The conflicts that 2.0.0 left open are settled: accuracy wins also where Rust 1.1.1 documents another answer. With that came an audit of the whole
+library against its sources, 623 confirmed findings, and a repair for each ([the audit](docs/audit/2026-12-23-audit.md)). Many repairs change results.
+The [register](docs/adr/003-divergences.md) shows them side by side for Rust 1.1.1, 2.0.0 and 2.0.1.
+
+No function, struct field, enum value or JSON document that a program of 2.0.0 uses is gone.
+
+### Read before you upgrade
+
+- **A yes-or-no answer can be missing.** `KHANIJ_NONE` is −1, which a bare `if` takes for a yes. Compare the answer with 1:
+  `khanij_is_economically_viable`, `khanij_mohr_coulomb_failure`, `khanij_is_grain_mobile`, `khanij_is_spontaneous`, `khanij_interval_contains`,
+  `khanij_mohs_scratches`, `khanij_is_reaction_spontaneous` (bridge), `khanij_soil_profile_has_horizon`,
+  `khanij_unit_cell_is_cubic` and its three sisters.
+- **An impossible input is refused everywhere**: a NaN in any argument, a negative mass, length, density, viscosity, time, count or price, a share
+  outside 0 to 1, a temperature below absolute zero, an angle that no cell or slope has. 2.0.0 kept 0, a value held in range or a plausible number
+  where Rust documents one.
+- **The heat functions take kelvins** and the friction angles radians. Degrees passed by mistake are now mostly refused.
+- **The half-life of ¹⁴C** is 5700 years, so ages from `khanij_c14_age` are 0.52 % lower. `khanij_c14_conventional_age` keeps Libby's 8033.
+
+### Changed: constants, from their sources
+
+- **Dating.** ¹⁴C 5700 a, was 5730 (NUBASE2020, Kondev et al. 2021). λ of ¹⁴⁷Sm 6.524e-12 a year, was 6.54e-12 (Villa et al. 2020): Sm–Nd ages are
+  0.25 % higher. Sm–Nd and Lu–Hf are useful from 10 Ma, was 100. Closure temperatures come with grain size, cooling rate and source: U–Pb monazite
+  900, titanite at least 750 (was 600) and apatite 500; K–Ar hornblende 553, muscovite 405, biotite 348 and K-feldspar 223; Rb–Sr biotite 300; Lu–Hf
+  garnet 900 °C. K–Ar in microcline and sanidine and Rb–Sr in K-feldspars give `KHANIJ_ERR_NOT_FOUND`: no source was found.
+- **Hardness.** Fluorite is 190 HV, was 315, which moves every result between Mohs 3 and 5. Knoop numbers have a table of their own (Knoop, Peters &
+  Emerson 1939, in Winchell 1945) and are no longer 1.05 times Vickers: quartz 750, was 1176. Below Mohs 2 there is none.
+- **The TAS diagram** has the borders of Le Maitre et al. (2002): the dacite–rhyolite line runs to (77, 0), the trachyandesite–trachyte border is
+  straight, and the outer fields are open. On a grid from 35 to 80 % SiO₂ and 0 to 16 % alkalis 3,025 of 72,611 points change their field.
+  `khanij_classify_tas` gives no picrite, which SiO₂ and alkalis cannot tell; `khanij_oxides_tas` does, from the MgO.
+- **Rocks.** The tensile strengths of the eight materials are those of rock, 5 to 15 MPa, and were 40 to 300. Conglomerate is 2.4 g/cm³, was 2.5.
+  Shale has a porosity of 0.10, was 0.05, and schist 0.02, was 0.01: those that go with their densities.
+- **Water.** Fresh water has the properties of water at 20 °C (IAPWS): 998.2 kg/m³, 1.0016 mPa·s, 72.74 mN/m, 1482 m/s; brine and muddy water start
+  from it. Lava's speed of sound is 2600 m/s, was 2000. Clay's specific yield is 0.02, was 0.03 (Johnson 1967). Cooper–Jacob and the radius of
+  influence use 4e^−γ, not 2.25.
+- **Soils.** Available water is the midpoint of USDA-NRCS's table (NEH 652, 2-1): seven of twelve textures change, sand to 20 mm/m from 60. The
+  delivery ratio converts Vanoni's 0.42 from square miles exactly, and rises by 0.14 %.
+- **Plates.** Fast ridges reach to 180 mm/yr, was 150 (Seton et al. 2020). **Volcanoes.** VEI 8 has no upper limit; it ended at 10¹³ m³.
+- **Minerals.** Talc is triclinic. Magnetite is 5.18 g/cm³, was 5.17. The reactions of feldspar, pyrite, olivine and gypsum carry the
+  mineral's own formula and products.
+- **Bridges.** Lattice energies use the Coulomb constant of CODATA 2022 and are smaller by 6.8e-10. `khanij_surface_water_config` sets
+  9.80665 m/s², was 9.81. `khanij_ionic_radius` gives `KHANIJ_ERR_NOT_FOUND` for Sn²⁺, which is not in Shannon's table.
+
+### Changed: answers
+
+- **Formulas.** The molar mass of a formula with alternatives, such as (Mg,Fe)₂SiO₄, is refused; it was the mass of all alternatives together. That
+  holds for the presets of olivine, apatite and topaz: ask for an end member. A full stop directly before a digit is refused (write `NaCl·2H2O`), and
+  so are commas without an alternative on each side and empty parts.
+- **JSON.** `khanij_to_json` gives `KHANIJ_OK` only for what `khanij_from_json` reads back as the same value: a NaN, an infinity, a formula with
+  alternatives, or a map with an impossible cell size or age gets a code. Names in a weathering reaction's lists are escaped. Beside an error an
+  enum is `KHANIJ_NONE` and a hardness a NaN; both were 0.
+- **Soils.** Textures are taken from shares of the fractions' sum. Silty clay and sandy clay in a B horizon make an Alfisol from pH 5.5, and the clay
+  loams an Ultisol below it. A sorting of exactly 4.00 φ is very poor. A profile without horizons has no order.
+- **Failure.** `khanij_mohr_coulomb_failure`, `khanij_mohr_coulomb_safety_factor`, `khanij_classify_failure_mode` and
+  `khanij_brittle_ductile_depth` are decided exactly beside the envelope, at its apex and at steep or tiny angles. 0/0 is a NaN, not ∞.
+- **Ore.** A cutoff with no ore above it has a mean grade of NaN, was 0; its JSON still has 0.0, and is read back as the NaN.
+  `khanij_cutoff_grade` decides exactly whether a cutoff is above 1.
+- **Geochemistry.** An oxide outside 0 to 102 % refuses the analysis. The Mg number of a rock with neither iron nor magnesium is a NaN, was 0.
+- **Ice and lava.** Glen's factor refuses above 0 °C, relative to the pressure melting point. `khanij_glen_flow_law` has the sign of the stress for
+  every exponent. A runout uses the angle it is given, not one held to 0.5 to 89°. Lava without viscosity is infinitely fast, was still.
+- **Heat.** `khanij_contact_aureole_temperature` is right on both sides of the sheet, and the country's own temperature for a sheet that is colder.
+- **Wells.** `khanij_cooper_jacob_drawdown` is a NaN past its radius, where the approximation has no answer; `khanij_theis_drawdown` answers there.
+  At the axis both are a NaN for an infinite transmissivity or storage.
+- **Maps, columns and ore.** A unit, a layer or a deposit with 0 for a name or a rock is refused where it is made. In a map's view a rock that is called
+  `empty` has a type of its own.
+- **Weathering.** Gypsum's rate is known at 298.15 K only.
+- **Isochrons** take their sums exactly. A level line has age 0, and a negative ratio is refused.
+- **Infinite arguments** give the model's limit where it has one, also from functions with a code.
+- **Reactions** (bridge) sum exactly: `khanij_equilibrium_temperature` answers for any amount and refuses only an entropy change of exactly 0.
+  `khanij_stable_polymorph` refuses two different compositions, and `khanij_is_reaction_spontaneous` has `KHANIJ_NONE` beside an error, was 0.
+- **Logging.** `KHANIJ_LOG=off` turns off fatal events as well, `khanij_log_init` leaves the application's own level alone unless `KHANIJ_LOG` names
+  one, and `khanij_grid_new`, `khanij_grid_set`, `khanij_grid_fill` and `khanij_column_add_layer` warn of whatever they refuse.
+
+### Fixed
+
+- **Finite inputs of any size have their right answer.** No step overflows or underflows on the way: `khanij_heat_stored(1e200, 1e200, 1e-300)` is
+  1e100. 16 of 2.0.0's cases failed far from ordinary values, and ADR 002 had accepted that; there is no exemption left.
+- **Memory.** A map whose `nx` or `ny` was written to read past its cells; `KhanijGeologicGrid` has a new last field, `count`, and such a map is
+  refused. A unit without a rock type crashed the view, and a material without a name `khanij_weathered_material`. A refused allocation ended the
+  program in maps, columns, JSON and names, and is `KHANIJ_ERR_OUT_OF_MEMORY` now. Parsing a formula kept a buffer for good, and allocates nothing
+  now.
+- **The same NaN on every target**: x86_64 and aarch64 make NaNs of different sign, so every NaN that leaves a function is `F64_NAN` to the bit.
+- **NaNs beside `KHANIJ_OK`** from the principal stresses, the sediment budget, the reactions, a velocity profile and the topsoil's organic matter.
+- **Cells with tiny angles**: volumes, d-spacings and the crystal view keep their digits down to the least double.
+- `khanij_formula_total_atoms` gives the sum itself, not one held at 4294967295. `khanij_dip_direction` of a strike a hair below −90° is
+  359.99999999999994°, was 0.
+
+### Checks
+
+- `truth.py` asks every case about a NaN, both infinities, 0 and the other sign in the place of each input, and `--range` draws from all of binary64.
+  `--cover` asks for a case or a suite for every public function. There are 246
+  cases, was 163, and 20 suites with 10,895 checks. An answer that is finite where the exact one lies past the greatest double no longer passes.
+- `LICENSE` has the full text of the GPL. Every file has the same bytes whatever `core.autocrlf` says. CI holds the toolchain to a sha256 in the
+  repository (`scripts/toolchain.sh`), and only the job that publishes a release has a token that writes.
+- `scripts/version-bump.sh` sets the tags in the guides too, and puts every file back when it fails.
+
+### Performance
+
+Both versions ran at the same moment on a busy AMD Ryzen 7 5800H, with the same programs and inputs. Each figure is the least of 12 runs for a
+function of `tests/twins.bcyr` and of 3 for the others, in ns, 2.0.0 → 2.0.1. Of the 239 benches of `tests/numbers.bcyr` 69 are faster by a fifth or
+more and 62 slower by a quarter or more; the median is level.
+
+- **Faster**, by a table of sines for whole degrees and by fewer steps: `khanij_erosion_rate` 7,884 → 154, `khanij_well_function` 27,122 → 1,430,
+  `khanij_theis_drawdown` 27,138 → 1,563, `khanij_unit_cell_volume` 9,291 → 1,197, a tonnage curve of 100 blocks 142,628 → 27,550,
+  `khanij_d_spacing` 15,935 → 4,704, `khanij_classify_tas` 2,672 → 831. Also `khanij_crystal_view` 81,732 → 3,651, `khanij_plate_velocity`
+  12,115 → 433 and a formula's JSON 4,724,000 → 3,244.
+- **Slower**, for an exact answer: `khanij_classify_shand` 101 → 1,552, `khanij_oxides_shand` 105 → 1,868, an upright isochron 2,622 → 14,812,
+  `khanij_pyroclastic_flow_runout` 86 → 516, `khanij_intrusion_cooling` 40 → 242, `khanij_alumina_saturation_index` 9 → 96. A question about a unit
+  cell's symmetry looks first at whether the cell can exist: 276 → 3,359. Refusing impossible input adds up to 70 ns to a short function.
+
 ## [2.0.0] - 2026-12-23
 
 khanij is written in Cyrius (6.7.24). The Rust crate said which features to carry over, and all 280 of its public functions have a counterpart.
@@ -32,7 +143,8 @@ Accuracy decided the numbers: where 1.1.1 and the exact value differ, the exact 
 - **Soils.** Rawls's conductivities as printed: loamy sand 61.1 mm/h (was 61), clay loam 2.3 (was 2). Fractions that sum to 0.99 or 1.01 are accepted, as
   1.1.1 documented and did not do.
 - **The TAS diagram.** The corner of trachyte and rhyolite is (69, 13), not (71.8, 13.5), and a point on a border falls to one side by an exact test.
-- **Heat.** erf is correctly rounded (was good to 1e-7), so intrusion temperatures and cooling times move in the seventh digit.
+- **Heat.** erf is correctly rounded (was good to 1e-7), so intrusion temperatures move in the seventh digit at most, and cooling
+  times by up to 1.9e-5 on the gate's rows.
 - **Wells.** W(u) from its series and continued fraction, to a few units in the last place (errors reached 7e-13).
 - **Stresses.** Principal stresses without cancellation: near equal ones 1.1.1's errors reached 1.3e-5.
 - **Tonnage–grade curves** have correctly rounded cutoffs. Rust's were often an ulp off, which moved a block that lies at a cutoff to the wrong side.
@@ -40,10 +152,11 @@ Accuracy decided the numbers: where 1.1.1 and the exact value differ, the exact 
 ### Added
 
 - **One error limit for every function**, 16 times what the inputs' own rounding allows, checked against 800-bit arithmetic over at least 300
-  rows a function. The worst seen is 2.9. The same rows give the same bits on x86_64, aarch64 and Windows
+  rows a function, or every value it takes. The worst seen is 2.9. The same rows give the same bits on x86_64, aarch64 and Windows
   ([ADR 002](docs/adr/002-truth-and-bits.md)).
 - `khanij_atomic_weight`, and molar masses without kimiya.
-- JSON both ways for `TimeInterval` and `WeatheringReaction` too, so that every type has it. The documents are 1.1.1's.
+- JSON both ways for `TimeInterval` and `WeatheringReaction` too, so that every type of data has it. The documents are 1.1.1's. `KhanijError` is a
+  number now and has none.
 - Fuzzers for the formula and JSON parsers, and one that gives every numerical function arbitrary bits.
 
 ### Performance

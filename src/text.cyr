@@ -56,6 +56,14 @@ fn _khanij_is_one_of(s: cstring, list: cstring): i64 {
     return 0;
 }
 
+# The length of the item that begins at `p`, up to a comma or the end.
+#must_use
+fn _khanij_item_length(p): i64 {
+    var n = 0;
+    while (load8(p + n) != 0 && load8(p + n) != 44) { n = n + 1; }
+    return n;
+}
+
 # Item `i` of `list` as (its first byte's address, its length); (0, 0) past the end.
 #must_use
 fn _khanij_list_item(list: cstring, i): (i64, i64) {
@@ -68,14 +76,13 @@ fn _khanij_list_item(list: cstring, i): (i64, i64) {
         p = p + 1;
         k = k - 1;
     }
-    var n = 0;
-    while (load8(p + n) != 0 && load8(p + n) != 44) { n = n + 1; }
-    return (p, n);
+    return (p, _khanij_item_length(p));
 }
 
-# `n` zeroed 8-byte slots from the default allocator, or 0.
+# `n` zeroed 8-byte slots from the default allocator, or 0; also 0 for a negative `n` or one whose bytes pass 63 bits.
 #must_use
 fn _khanij_slots(n): *i64 {
+    if (n < 0 || n > 0x0FFFFFFFFFFFFFFF) { return 0; }
     var p = alloc(n * 8);
     if (p == 0) { return 0; }
     var i = 0;
@@ -93,21 +100,52 @@ fn _khanij_text_copy(p, n): cstring {
     return s;
 }
 
-# The items of `list` as a vec of C strings, or 0.
+# The items of `list` as a vec of C strings, none for an empty text, or 0 when an allocation is refused.
 #must_use
 fn _khanij_list_split(list: cstring): i64 {
     var v = vec_new();
-    if (v == 0) { return 0; }
-    var i = 0;
+    if (v == 0 || load8(list) == 0) { return v; }
+    var p = list;
     while (1 == 1) {
-        var p, n = _khanij_list_item(list, i);
-        if (n == 0) { return v; }
+        var n = _khanij_item_length(p);
         var s = _khanij_text_copy(p, n);
         if (s == 0) { return 0; }
-        if (vec_push(v, s) < 0) { return 0; }
-        i = i + 1;
+        if (vec_push_a(default_alloc(), v, s) < 0) { return 0; }
+        if (load8(p + n) == 0) { return v; }
+        p = p + n + 1;
     }
     return 0;
+}
+
+# 1 when the C string s is well-formed UTF-8 (RFC 3629): no overlong form, no surrogate, nothing past U+10FFFF.
+#must_use
+fn _khanij_utf8(s: cstring): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        var c = load8(s + i);
+        var more = 0;                           # the bytes that follow c, the first of them from lo to hi
+        var lo = 0x80;
+        var hi = 0xBF;
+        if (c >= 0x80) {
+            if (c < 0xC2 || c > 0xF4) { return 0; }
+            more = 1;
+            if (c >= 0xE0) { more = 2; }
+            if (c >= 0xF0) { more = 3; }
+            if (c == 0xE0) { lo = 0xA0; }
+            if (c == 0xED) { hi = 0x9F; }
+            if (c == 0xF0) { lo = 0x90; }
+            if (c == 0xF4) { hi = 0x8F; }
+        }
+        i = i + 1;
+        while (more > 0) {
+            if (load8(s + i) < lo || load8(s + i) > hi) { return 0; }           # the end of s as well
+            lo = 0x80;
+            hi = 0xBF;
+            i = i + 1;
+            more = more - 1;
+        }
+    }
+    return 1;
 }
 
 # The word x as an address, for a typed pointer to take.

@@ -55,8 +55,9 @@ fn b_well_function() { sink[0] = khanij_well_function(0.01); return 0; }
 fn b_theis() { sink[0] = khanij_theis_drawdown(0.01, 0.001, 0.0001, 10.0, 86400.0); return 0; }
 # Rust's `intrusion_cooling`.
 fn b_cooling() { sink[0] = khanij_intrusion_cooling(1473.15, 573.15, 500.0, 0.000001, 1000000.0); return 0; }
-# Rust's `mohr_coulomb_strength`.
-fn b_mohr() { sink[0] = khanij_mohr_coulomb_strength(50000000.0, 10000000.0, 0.5235987755982988); return 0; }
+# Rust's `mohr_coulomb_strength`, with its arguments in their places: 10 MPa, 30° and 50 MPa. Rust's own bench gives the
+# cohesion 50 MPa and the angle 10⁷ radians, which is refused here.
+fn b_mohr() { sink[0] = khanij_mohr_coulomb_strength(10000000.0, 0.5235987755982988, 50000000.0); return 0; }
 # Rust's `mineral_weathering_rate`.
 fn b_mineral_weathering() { var e, x = khanij_mineral_weathering_rate("Olivine", 288.15); return e; }
 

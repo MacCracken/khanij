@@ -1,47 +1,75 @@
 # grid.cyr — geologic maps, strike and dip, and stratigraphic columns.
 
+# `code`, with a warning when KHANIJ_LOGGING is defined.
+fn _khanij_refuse(code, message: cstring): i64 {
+    #ifdef KHANIJ_LOGGING
+    _khanij_warn(message);
+    #endif
+    return code;
+}
+
 # A body of rock: its name, its rock's name, and its age in Ma.
 struct KhanijGeologicUnit { name: cstring; rock_type: cstring; age_ma: f64; }
 
 # A surface's strike and dip, degrees.
 struct KhanijStrikeDip { strike_deg: f64; dip_deg: f64; }
 
-# The dip direction by the right-hand rule, strike + 90, in [0, 360). A NaN for a strike that is not finite.
+# The dip direction by the right-hand rule, strike + 90, in [0, 360) for a strike of any size and sign. A NaN for a
+# strike that is not finite, or a dip outside 0 to 90°.
 #must_use
 fn khanij_dip_direction(s: *KhanijStrikeDip): f64 {
     var x: f64 = s.strike_deg;
-    if (_khanij_finite(x) == 0) { return F64_NAN; }
+    if (_khanij_finite(x) == 0 || !(s.dip_deg >= 0.0 && s.dip_deg <= 90.0)) { return F64_NAN; }
     var r: f64 = f64_fmod(load64(&x), 0x4076800000000000);          # exact
     var d: f64 = r + 90.0;
     if (r >= 270.0) { d = r - 270.0; }
     if (r < -90.0) { d = r + 450.0; }
-    if (d >= 360.0) { return 0.0; }                                 # −90 less a hair, rounded
+    if (d >= 360.0) { return 0x40767FFFFFFFFFFF; }                  # −90 less a hair: the greatest double below 360
     return d;
 }
 
-# A map of nx × ny cells, row by row: `cells` is nx·ny words, each a KhanijGeologicUnit's address, or 0 for none.
-struct KhanijGeologicGrid { nx; ny; cell_size_m: f64; cells: *i64; }
+# A map of nx × ny cells, row by row: `cells` is the address of each cell's KhanijGeologicUnit, or 0 for none, and
+# `count` how many cells the map was made with. A program that writes to nx or ny gets no more cells by it.
+struct KhanijGeologicGrid { nx; ny; cell_size_m: f64; cells: *i64; count; }
 
-# A new map with no units, as (code, map). KHANIJ_ERR_DOMAIN for a negative size, KHANIJ_ERR_OUT_OF_MEMORY when it does
-# not fit.
+# A new map with no units, as (code, map). KHANIJ_ERR_DOMAIN for a negative nx or ny, and for a cell size that is not
+# positive and finite; KHANIJ_ERR_OUT_OF_MEMORY when it does not fit.
 #must_use
 fn khanij_grid_new(nx, ny, cell_size_m: f64): (i64, *KhanijGeologicGrid) {
-    if (nx < 0 || ny < 0) { return (KHANIJ_ERR_DOMAIN, 0); }
+    if (nx < 0 || ny < 0 || _khanij_positive(cell_size_m) == 0) {
+        return (_khanij_refuse(KHANIJ_ERR_DOMAIN, "khanij::grid: khanij_grid_new refused a size"), 0);
+    }
     var cells = 0;
     # one more, so that no map asks for nothing
     if (nx == 0 || ny <= 0x0FFFFFFFFFFFFFFF / nx) { cells = _khanij_slots(nx * ny + 1); }
-    var g: *KhanijGeologicGrid = _khanij_slots(4);
-    if (g == 0 || cells == 0) {
-        #ifdef KHANIJ_LOGGING
-        _khanij_warn("khanij::grid: the map is too large to allocate");
-        #endif
-        return (KHANIJ_ERR_OUT_OF_MEMORY, 0);
+    var g: *KhanijGeologicGrid = 0;
+    if (cells != 0) { g = _khanij_slots(5); }
+    if (g == 0) {
+        return (_khanij_refuse(KHANIJ_ERR_OUT_OF_MEMORY, "khanij::grid: the map is too large to allocate"), 0);
     }
     g.nx = nx;
     g.ny = ny;
     g.cell_size_m = cell_size_m;
     g.cells = cells;
+    g.count = nx * ny;
     return (KHANIJ_OK, g);
+}
+
+# Where (x, y) is in `cells`, or −1 outside the map and outside the cells that it was made with.
+#must_use
+fn _khanij_grid_index(g: *KhanijGeologicGrid, x, y): i64 {
+    if (x < 0 || y < 0 || x >= g.nx || y >= g.ny || x >= g.count) { return 0 - 1; }
+    if (y > (g.count - 1 - x) / g.nx) { return 0 - 1; }
+    return y * g.nx + x;
+}
+
+# 1 when nx·ny is the number of cells that the map was made with.
+#must_use
+fn _khanij_grid_whole(g: *KhanijGeologicGrid): i64 {
+    if (g.nx < 0 || g.ny < 0) { return 0; }
+    if (g.nx == 0 || g.ny == 0) { return g.count == 0; }
+    if (g.ny > g.count / g.nx) { return 0; }
+    return g.nx * g.ny == g.count;
 }
 
 # A copy of a unit, or 0. The names are shared.
@@ -54,33 +82,54 @@ fn _khanij_unit_copy(u: *KhanijGeologicUnit): *KhanijGeologicUnit {
     return c;
 }
 
-# Puts a copy of `unit` at (x, y). KHANIJ_ERR_DOMAIN outside the map.
+# 1 for a number that is not negative, a NaN or an infinity, as a thickness and an age must be.
+#must_use
+#pure
+fn _khanij_amount(x: f64): i64 {
+    if (x >= 0.0 && _khanij_finite(x) == 1) { return 1; }
+    return 0;
+}
+
+# 1 for a unit that a map can have: a name, a rock's name, and an age that is not negative, a NaN or an infinity.
+#must_use
+fn _khanij_unit_possible(u: *KhanijGeologicUnit): i64 {
+    if (u.name == 0 || u.rock_type == 0) { return 0; }
+    return _khanij_amount(u.age_ma);
+}
+
+# Puts a copy of `unit` at (x, y). The copy has the caller's two strings, not copies of them: they must stay as they
+# are for as long as the map is used. KHANIJ_ERR_DOMAIN, and no change, outside the map, for a string at 0, and for an
+# age that is negative or not finite.
 fn khanij_grid_set(g: *KhanijGeologicGrid, x, y, unit: *KhanijGeologicUnit): i64 {
-    if (x < 0 || y < 0 || x >= g.nx || y >= g.ny) {
-        #ifdef KHANIJ_LOGGING
-        _khanij_warn("khanij::grid: khanij_grid_set outside the map");
-        #endif
-        return KHANIJ_ERR_DOMAIN;
+    var at = _khanij_grid_index(g, x, y);
+    if (at < 0) { return _khanij_refuse(KHANIJ_ERR_DOMAIN, "khanij::grid: khanij_grid_set outside the map"); }
+    if (_khanij_unit_possible(unit) == 0) {
+        return _khanij_refuse(KHANIJ_ERR_DOMAIN, "khanij::grid: khanij_grid_set refused a unit");
     }
     var c = _khanij_unit_copy(unit);
-    if (c == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
-    g.cells[y * g.nx + x] = c;
+    if (c == 0) { return _khanij_refuse(KHANIJ_ERR_OUT_OF_MEMORY, "khanij::grid: khanij_grid_set is out of memory"); }
+    g.cells[at] = c;
     return KHANIJ_OK;
 }
 
-# The unit at (x, y), or 0 for none and outside the map.
+# The map's own unit at (x, y), or 0 for none and outside the map.
 #must_use
 fn khanij_grid_get(g: *KhanijGeologicGrid, x, y): *KhanijGeologicUnit {
-    if (x < 0 || y < 0 || x >= g.nx || y >= g.ny) { return 0; }
-    return _khanij_ptr(g.cells[y * g.nx + x]);
+    var at = _khanij_grid_index(g, x, y);
+    if (at < 0) { return 0; }
+    return _khanij_ptr(g.cells[at]);
 }
 
-# Puts one copy of `unit` in every cell.
+# Puts one copy of `unit`, with the caller's two strings as in khanij_grid_set, in every cell that the map was made
+# with. KHANIJ_ERR_DOMAIN, and no change, for a string at 0 and for an age that is negative or not finite.
 fn khanij_grid_fill(g: *KhanijGeologicGrid, unit: *KhanijGeologicUnit): i64 {
+    if (_khanij_unit_possible(unit) == 0) {
+        return _khanij_refuse(KHANIJ_ERR_DOMAIN, "khanij::grid: khanij_grid_fill refused a unit");
+    }
     var c = _khanij_unit_copy(unit);
-    if (c == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+    if (c == 0) { return _khanij_refuse(KHANIJ_ERR_OUT_OF_MEMORY, "khanij::grid: khanij_grid_fill is out of memory"); }
     var i = 0;
-    while (i < g.nx * g.ny) { g.cells[i] = c; i = i + 1; }
+    while (i < g.count) { g.cells[i] = c; i = i + 1; }
     return KHANIJ_OK;
 }
 
@@ -100,21 +149,24 @@ fn khanij_column_new(): *KhanijStratigraphicColumn {
     return c;
 }
 
-# Adds a layer below the others. KHANIJ_ERR_DOMAIN, and no layer, for a thickness that is negative or not finite.
+# Adds a layer below the others. It has the caller's two strings, not copies of them: they must stay as they are for as
+# long as the column is used. KHANIJ_ERR_DOMAIN, and no layer, for a string at 0 and for a thickness that is negative or
+# not finite.
 fn khanij_column_add_layer(c: *KhanijStratigraphicColumn, name: cstring, thickness_m: f64, rock_type: cstring): i64 {
-    if (!(thickness_m >= 0.0) || _khanij_finite(thickness_m) == 0) {
-        #ifdef KHANIJ_LOGGING
-        _khanij_warn("khanij::grid: khanij_column_add_layer refused a thickness");
-        #endif
-        return KHANIJ_ERR_DOMAIN;
+    if (name == 0 || rock_type == 0) {
+        return _khanij_refuse(KHANIJ_ERR_DOMAIN, "khanij::grid: khanij_column_add_layer refused a missing name");
     }
+    if (_khanij_amount(thickness_m) == 0) {
+        return _khanij_refuse(KHANIJ_ERR_DOMAIN, "khanij::grid: khanij_column_add_layer refused a thickness");
+    }
+    var full = "khanij::grid: khanij_column_add_layer is out of memory";
     var y: *KhanijGeologicLayer = _khanij_slots(4);
-    if (y == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+    if (y == 0) { return _khanij_refuse(KHANIJ_ERR_OUT_OF_MEMORY, full); }
     y.name = name;
     y.thickness_m = thickness_m;
     y.rock_type = rock_type;
     y.depth_top_m = c.total_hi;
-    if (vec_push(c.layers, y) < 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+    if (vec_push_a(default_alloc(), c.layers, y) < 0) { return _khanij_refuse(KHANIJ_ERR_OUT_OF_MEMORY, full); }
     var h, l = _khanij_dd_add(c.total_hi, c.total_lo, thickness_m, 0.0);
     c.total_hi = h;
     c.total_lo = l;

@@ -1,25 +1,37 @@
 # logging.cyr — khanij's log level and its warnings, on lib/sakshi.cyr. Compiled only with `-D KHANIJ_LOGGING`, Rust's
 # `logging` feature; a program that defines it adds `sakshi` to its stdlib leaves.
 #
-# Three calls warn, those that Rust's did: khanij_grid_new, khanij_grid_set and khanij_column_add_layer, when they
-# refuse. They say nothing before khanij_log_init, as Rust's went nowhere without a subscriber.
+# Four functions of grid.cyr warn of what they refuse: khanij_grid_new of a map's sizes or its memory, khanij_grid_set
+# of a position, a unit or memory, khanij_grid_fill of a unit or memory, and khanij_column_add_layer of a thickness, a
+# name or memory. khanij_from_json makes its maps and columns with the first and the last of these, so it warns with
+# them; a unit's age in a document is refused without a warning. Every other refusal is only its code.
+# Nothing is said before khanij_log_init, as Rust's warnings went nowhere without a subscriber.
 
 #ifdef KHANIJ_LOGGING
 # The level set by khanij_log_init, or −1.
 var _khanij_log_level = -1;
 
 # Sets the log level from the environment variable KHANIJ_LOG, `warn` when it is unset or not understood, and returns
-# it: 0 off, 1 error, 2 warn, 3 info, 4 debug, 5 trace. KHANIJ_LOG is a list with commas of levels, as words in any case
-# or numbers, and `khanij=<level>`; the last `khanij` item wins, then the last level. Only the first call decides. The
-# level is sakshi's, so the whole process shares it: call this before starting threads.
+# it: 0 off, 1 error, 2 warn, 3 info, 4 debug, 5 trace. KHANIJ_LOG is a list with commas of levels, as words in any
+# case or numbers, and `khanij=<level>`; the last `khanij` item wins, then the last level. Only the first call decides.
+#
+# A level that KHANIJ_LOG asks for becomes sakshi's as well, which the whole process shares, whatever the application
+# has set; 0 turns off fatal events too. Without one, sakshi's level stays as it is. Call this before starting threads.
 fn khanij_log_init(): i64 {
     if (_khanij_log_level >= 0) { return _khanij_log_level; }
+    return _khanij_log_start(getenv("KHANIJ_LOG"));
+}
+
+# Sets the level that KHANIJ_LOG asks for in `text`, 0 when it is unset, and returns it.
+fn _khanij_log_start(text): i64 {
     var level = -1;
-    var text = getenv("KHANIJ_LOG");
     if (text != 0) { level = _khanij_log_list(text); }
-    if (level < 0) { level = SK_WARN; }
+    if (level < 0) {
+        _khanij_log_level = SK_WARN;
+        return SK_WARN;
+    }
     _khanij_log_level = level;
-    sakshi_set_level(level);
+    if (level == 0) { sakshi_set_level(-1); } else { sakshi_set_level(level); }
     return level;
 }
 

@@ -2,15 +2,25 @@
 #
 # A KhanijStress is tension-positive, as dravya's is; a scalar normal stress or confining pressure is
 # compression-positive, as geomechanics has it.
+#
+# A function refuses an impossible value, or a NaN, of what its formula has: it looks at no other field of a material.
 
-# An isotropic material: moduli and strengths in Pa, density in kg/m³, thermal expansion in 1/K. A rock preset has
-# static (laboratory) moduli, so its velocities are 10 to 25 % below field values, and its uniaxial compressive strength
-# as yield_strength; its ultimate_tensile_strength is not the rock's, which is about a tenth of that. UPSTREAM(L2):
-# dravya's Material and StressTensor (1.2.1, Rust only today). Use them when dravya has a Cyrius release.
+# An isotropic material: moduli and strengths in Pa, density in kg/m³, thermal expansion in 1/K.
+#
+# A rock preset holds typical round figures from no single source; intact rocks of one name differ by a factor of two
+# and more. The moduli are static (laboratory) ones, so the velocities are 10 to 25 % below field values.
+# yield_strength is the uniaxial compressive strength. ultimate_tensile_strength is the strength in simple tension, so
+# it is less than the yield strength: a figure within the ranges beside each preset, in MPa, first those of the GEO5
+# manual (its table of rocks' strength in simple tension), then those of Penn State's GEOL 615 handout "Some Useful
+# Numbers on the Engineering Properties of Materials".
+#
+# UPSTREAM(L2): dravya's Material and StressTensor, in Cyrius from 2.0.0. Its material refuses a tensile strength below
+# the yield strength, so a bridge must convert.
 struct KhanijMaterial { name: cstring; youngs_modulus: f64; poisson_ratio: f64; yield_strength: f64;
     ultimate_tensile_strength: f64;
     density: f64; thermal_expansion: f64; }
 
+# Fills `m` with a material's name and six numbers.
 fn _khanij_material_set(m: *KhanijMaterial, name: cstring, e: f64, nu: f64, yield_pa: f64, uts: f64, rho: f64,
   alpha: f64): i64 {
     m.name = name;
@@ -23,64 +33,101 @@ fn _khanij_material_set(m: *KhanijMaterial, name: cstring, e: f64, nu: f64, yiel
     return KHANIJ_OK;
 }
 
-# Granite, intact, at room conditions.
+# Granite, intact, at room conditions: tension 11 to 21 and 7 to 25 MPa.
 fn khanij_material_granite(m: *KhanijMaterial): i64 {
-    return _khanij_material_set(m, "Granite", 50000000000.0, 0.25, 150000000.0, 170000000.0, 2700.0, 0.000008);
+    return _khanij_material_set(m, "Granite", 50000000000.0, 0.25, 150000000.0, 12000000.0, 2700.0, 0.000008);
 }
 
-# Basalt, intact, at room conditions.
+# Basalt, intact, at room conditions: tension 3 to 18 and 10 to 30 MPa.
 fn khanij_material_basalt(m: *KhanijMaterial): i64 {
-    return _khanij_material_set(m, "Basalt", 70000000000.0, 0.27, 200000000.0, 250000000.0, 3000.0, 0.000006);
+    return _khanij_material_set(m, "Basalt", 70000000000.0, 0.27, 200000000.0, 14000000.0, 3000.0, 0.000006);
 }
 
-# Limestone, intact, at room conditions.
+# Limestone, intact, at room conditions: tension 3 to 5 and 5 to 25 MPa.
 fn khanij_material_limestone(m: *KhanijMaterial): i64 {
-    return _khanij_material_set(m, "Limestone", 30000000000.0, 0.3, 60000000.0, 80000000.0, 2500.0, 0.000008);
+    return _khanij_material_set(m, "Limestone", 30000000000.0, 0.3, 60000000.0, 5000000.0, 2500.0, 0.000008);
 }
 
-# Sandstone, intact, at room conditions.
+# Sandstone, intact, at room conditions: tension 5 to 11 and 4 to 25 MPa.
 fn khanij_material_sandstone(m: *KhanijMaterial): i64 {
-    return _khanij_material_set(m, "Sandstone", 15000000000.0, 0.2, 40000000.0, 50000000.0, 2300.0, 0.000011);
+    return _khanij_material_set(m, "Sandstone", 15000000000.0, 0.2, 40000000.0, 6000000.0, 2300.0, 0.000011);
 }
 
-# Marble, intact, at room conditions.
+# Marble, intact, at room conditions: tension 7 to 12 and 15 MPa.
 fn khanij_material_marble(m: *KhanijMaterial): i64 {
-    return _khanij_material_set(m, "Marble", 55000000000.0, 0.25, 80000000.0, 100000000.0, 2700.0, 0.000007);
+    return _khanij_material_set(m, "Marble", 55000000000.0, 0.25, 80000000.0, 10000000.0, 2700.0, 0.000007);
 }
 
-# Shale, intact, at room conditions.
+# Shale, intact, at room conditions: tension 2 to 10 MPa in the handout alone.
 fn khanij_material_shale(m: *KhanijMaterial): i64 {
-    return _khanij_material_set(m, "Shale", 10000000000.0, 0.25, 30000000.0, 40000000.0, 2400.0, 0.00001);
+    return _khanij_material_set(m, "Shale", 10000000000.0, 0.25, 30000000.0, 5000000.0, 2400.0, 0.00001);
 }
 
-# Quartzite, intact, at room conditions.
+# Quartzite, intact, at room conditions: tension 4 to 23 and 10 to 30 MPa.
 fn khanij_material_quartzite(m: *KhanijMaterial): i64 {
-    return _khanij_material_set(m, "Quartzite", 80000000000.0, 0.15, 250000000.0, 300000000.0, 2650.0, 0.000012);
+    return _khanij_material_set(m, "Quartzite", 80000000000.0, 0.15, 250000000.0, 15000000.0, 2650.0, 0.000012);
 }
 
-# Gneiss, intact, at room conditions.
+# Gneiss, intact, at room conditions: tension 7 to 16 and 5 to 20 MPa.
 fn khanij_material_gneiss(m: *KhanijMaterial): i64 {
-    return _khanij_material_set(m, "Gneiss", 60000000000.0, 0.25, 160000000.0, 200000000.0, 2700.0, 0.000007);
+    return _khanij_material_set(m, "Gneiss", 60000000000.0, 0.25, 160000000.0, 10000000.0, 2700.0, 0.000007);
 }
 
-# The P-wave velocity √((K + 4G/3)/ρ) = √(E(1 − ν)/(ρ(1 + ν)(1 − 2ν))), m/s. ∞ at ν = 0.5; a NaN for a ν outside −1 to
-# 0.5.
+# 1 for a possible elastic solid: a Young's modulus of at least 0, a density above 0, and a Poisson's ratio above −1 and
+# at most 0.5, where its bulk modulus is not negative.
+#must_use
+fn _khanij_elastic(m: *KhanijMaterial): i64 {
+    if (m.youngs_modulus >= 0.0 && m.density > 0.0 && m.poisson_ratio > -1.0 && m.poisson_ratio <= 0.5) { return 1; }
+    return 0;
+}
+
+# The P-wave velocity as r·2^e, which may be outside the range of a double. (A NaN, 0) for what
+# khanij_p_wave_velocity refuses.
+#must_use
+fn _khanij_p_wave(m: *KhanijMaterial): (f64, i64) {
+    if (_khanij_elastic(m) == 0) { return (F64_NAN, 0); }
+    var nu: f64 = m.poisson_ratio;
+    var p: f64[2];
+    var q: f64[2];
+    p[0] = m.youngs_modulus; p[1] = 1.0 - nu;
+    q[0] = m.density; q[1] = (1.0 + nu) * (1.0 - 2.0 * nu);
+    var x, e = _khanij_ratio_split(&p, 2, &q, 2);
+    var r, k = _khanij_root_split(x, e);
+    return (r, k);
+}
+
+# The P-wave velocity √((K + 4G/3)/ρ) = √(E(1 − ν)/(ρ(1 + ν)(1 − 2ν))), m/s. ∞ at ν = 0.5, where nothing compresses the
+# rock, but a NaN there for E = 0, 0/0: that is a liquid, whose velocity E and ν do not tell. A NaN unless E ≥ 0, ρ > 0
+# and −1 < ν ≤ 0.5.
 #must_use
 fn khanij_p_wave_velocity(m: *KhanijMaterial): f64 {
-    var nu: f64 = m.poisson_ratio;
-    if (!(nu > -1.0 && nu <= 0.5)) { return F64_NAN; }
-    return f64_sqrt(m.youngs_modulus * (1.0 - nu) / (m.density * ((1.0 + nu) * (1.0 - 2.0 * nu))));
+    var r, e = _khanij_p_wave(m);
+    return _khanij_number(_khanij_join(r, e));
 }
 
-# The S-wave velocity √(G/ρ) = √(E/(2ρ(1 + ν))), m/s.
+# The S-wave velocity in the same form.
+#must_use
+fn _khanij_s_wave(m: *KhanijMaterial): (f64, i64) {
+    if (_khanij_elastic(m) == 0) { return (F64_NAN, 0); }
+    var p: f64[1];
+    var q: f64[3];
+    p[0] = m.youngs_modulus;
+    q[0] = 2.0; q[1] = m.density; q[2] = 1.0 + m.poisson_ratio;
+    var x, e = _khanij_ratio_split(&p, 1, &q, 3);
+    var r, k = _khanij_root_split(x, e);
+    return (r, k);
+}
+
+# The S-wave velocity √(G/ρ) = √(E/(2ρ(1 + ν))), m/s. A NaN unless E ≥ 0, ρ > 0 and −1 < ν ≤ 0.5.
 #must_use
 fn khanij_s_wave_velocity(m: *KhanijMaterial): f64 {
-    var nu: f64 = m.poisson_ratio;
-    if (!(nu > -1.0)) { return F64_NAN; }
-    return f64_sqrt(m.youngs_modulus / (2.0 * m.density * (1.0 + nu)));
+    var r, e = _khanij_s_wave(m);
+    return _khanij_number(_khanij_join(r, e));
 }
 
-# Vp/Vs = √((2 − 2ν)/(1 − 2ν)): about 1.5 to 1.7 in dry rock, to 2 when saturated. ∞ at ν = 0.5.
+# Vp/Vs = √((2 − 2ν)/(1 − 2ν)), from Poisson's ratio alone: about 1.6 to 1.8 in sandstone and 1.9 in limestone (Pickett
+# 1963), and above 2 in unconsolidated sediment full of water (Gardner & Harris 1968). ∞ at ν = 0.5. A NaN unless −1 <
+# ν ≤ 0.5.
 #must_use
 fn khanij_vp_vs_ratio(m: *KhanijMaterial): f64 {
     var nu: f64 = m.poisson_ratio;
@@ -88,13 +135,24 @@ fn khanij_vp_vs_ratio(m: *KhanijMaterial): f64 {
     return f64_sqrt(2.0 * (1.0 - nu) / (1.0 - 2.0 * nu));
 }
 
-# Poisson's ratio from the two velocities: (R² − 2)/(2(R² − 1)), R = Vp/Vs. KHANIJ_ERR_DOMAIN when Vs is not positive or
-# R ≤ 1.
+# Poisson's ratio from the two velocities: (R² − 2)/(2(R² − 1)), R = Vp/Vs. 0.5 for an infinite Vp. KHANIJ_ERR_DOMAIN
+# when either velocity is not positive, Vs is infinite, or R² ≤ 4/3, for which the ratio would be −1 or less, or 1 and
+# more for R < 1: no solid is so. Beside that limit a ratio above −1 may round to it.
 #must_use
 fn khanij_poisson_from_velocities(vp: f64, vs: f64): (i64, f64) {
-    if (_khanij_positive(vs) == 0 || _khanij_finite(vp) == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
-    if (!(vp > vs)) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
-    var rh, rl = _khanij_dd_div(vp, 0.0, vs, 0.0);
+    if (_khanij_positive(vs) == 0 || !(vp > 0.0)) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    if (_khanij_finite(vp) == 0) { return (KHANIJ_OK, 0.5); }
+    var w: f64[2];
+    w[0] = vp; w[1] = vs;
+    _khanij_level(&w, 2, 1);
+    # the sign of 3·Vp² − 4·Vs², exactly
+    var ph, pl = _khanij_two_prod(w[0], w[0]);
+    var sh, sl = _khanij_two_prod(w[1], w[1]);
+    var t: f64[6];
+    var work: f64[6];
+    t[0] = 2.0 * ph; t[1] = ph; t[2] = 2.0 * pl; t[3] = pl; t[4] = -4.0 * sh; t[5] = -4.0 * sl;
+    if (_khanij_exact_sign(&t, 6, &work) <= 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    var rh, rl = _khanij_dd_div(w[0], 0.0, w[1], 0.0);
     if (!(rh < 1000000000000000000000000000000.0)) { return (KHANIJ_OK, 0.5); }          # 0.5 less 1/(2R²)
     var qh, ql = _khanij_dd_mul(rh, rl, rh, rl);
     var nh, nl = _khanij_dd_add(qh, ql, -2.0, 0.0);
@@ -105,35 +163,280 @@ fn khanij_poisson_from_velocities(vp: f64, vs: f64): (i64, f64) {
 
 # ── Mohr–Coulomb failure ────────────────────────────────────────────────────────────────────────────────────────────
 
-# A rock's shear strength c + σ_n·tan φ, Pa, for φ in radians and a compression-positive σ_n.
+# 1 for a possible cohesion and friction angle: c ≥ 0, and φ in 0 to π/2, whose double 1.5707963267948966 is within.
+#must_use
+#pure
+fn _khanij_firm(cohesion: f64, friction_angle_rad: f64): i64 {
+    if (cohesion >= 0.0 && friction_angle_rad >= 0.0 && friction_angle_rad <= 1.5707963267948966) { return 1; }
+    return 0;
+}
+
+# A rock's shear strength c + σ_n·tan φ, Pa, for φ in radians and a compression-positive σ_n: below 0 for a tension past
+# the envelope's apex. A NaN unless c ≥ 0 and φ is in 0 to π/2.
 #must_use
 fn khanij_mohr_coulomb_strength(cohesion: f64, friction_angle_rad: f64, normal_stress: f64): f64 {
-    return f64_fma(normal_stress, ganita_f64_tan_cr(friction_angle_rad), cohesion);
+    if (_khanij_firm(cohesion, friction_angle_rad) == 0) { return F64_NAN; }
+    return _khanij_number(f64_fma(normal_stress, ganita_f64_tan_cr(friction_angle_rad), cohesion));
 }
 
 # A stress state, Pa, tension positive.
 struct KhanijStress { xx: f64; yy: f64; zz: f64; xy: f64; yz: f64; zx: f64; }
 
-# The principal stresses of a state, greatest first, at `out` as three double-doubles (Jacobi's rotations in
-# double-double). NaNs for a component that is not finite.
-fn _khanij_principal_dd(s: *KhanijStress, out: *f64): i64 {
+# ── whole numbers of any size ───────────────────────────────────────────────────────────────────────────────────────
+#
+# A number is n digits of 16 bits, the lowest first, each in −2^15 to 2^15 − 1 once it is carried, so that it needs no
+# sign. It is of the first degree in some doubles, which are whole numbers of 2^(u − 1074) for a u that they share, or a
+# product of such numbers, with their digits added. One of the first degree has at most 132 digits, for all the 2098
+# bits of the doubles and a few more, and at most 160 where _khanij_width_side has a smaller number beside them: the
+# arrays have room for 134 or 160.
+
+# The place of a double's last bit above 2^-1074.
+#must_use
+#pure
+fn _khanij_last_bit(x: f64): i64 {
+    var e = (load64(&x) >> 52) & 0x7FF;
+    if (e == 0) { return 0; }
+    return e - 1;
+}
+
+# For the `count` doubles at `p`, finite and not all 0: the u they share, and the digits n of a sum of a few of them.
+#must_use
+fn _khanij_whole_span(p: *f64, count): (i64, i64) {
+    var low = 5000;
+    var top = 0;
+    var i = 0;
+    while (i < count) {
+        if (p[i] != 0.0) {
+            var at = _khanij_last_bit(p[i]);
+            if (at < low) { low = at; }
+            if (at > top) { top = at; }
+        }
+        i = i + 1;
+    }
+    return (low, (top - low + 58) / 16 + 1);
+}
+
+# Adds k·x to the number at `a`.
+fn _khanij_whole_add(a: *i64, x: f64, k, u): i64 {
+    if (x == 0.0) { return 0; }
+    var w = load64(&x);
+    var m = w & 0x000FFFFFFFFFFFFF;
+    if (((w >> 52) & 0x7FF) != 0) { m = m | 0x0010000000000000; }
+    if (w < 0) { m = 0 - m; }
+    m = m * k;
+    var at = _khanij_last_bit(x) - u;
+    var i = at >> 4;
+    while (m != 0) {
+        var d = ((m + 32768) & 0xFFFF) - 32768;
+        a[i] = a[i] + (d << (at & 15));
+        m = (m - d) / 65536;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Adds k·a·b to the number at `out`, for an a of na digits and a b of nb.
+fn _khanij_whole_fma(out: *i64, a: *i64, na, b: *i64, nb, k): i64 {
+    var i = 0;
+    while (i < na) {
+        var t = k * a[i];
+        var j = 0;
+        while (t != 0 && j < nb) {
+            out[i + j] = out[i + j] + t * b[j];
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Carries what is too much for a digit to the next.
+fn _khanij_whole_carry(a: *i64, n): i64 {
+    var c = 0;
+    var i = 0;
+    while (i < n) {
+        var v = a[i] + c;
+        var d = ((v + 32768) & 0xFFFF) - 32768;
+        a[i] = d;
+        c = (v - d) / 65536;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# n digits of 0.
+fn _khanij_whole_clear(a: *i64, n): i64 {
+    var i = 0;
+    while (i < n) { a[i] = 0; i = i + 1; }
+    return 0;
+}
+
+# The number, carried, as (h, l, e), (h + l)·2^e with 1/2 ≤ |h| ≤ 2^15, or zeros: 112 bits and more.
+#must_use
+fn _khanij_whole_read(a: *i64, n): (f64, f64, i64) {
+    var top = n - 1;
+    while (top >= 0 && a[top] == 0) { top = top - 1; }
+    if (top < 0) { return (0.0, 0.0, 0); }
+    var h: f64 = 0.0;
+    var l: f64 = 0.0;
+    var unit: f64 = 1.0;
+    var i = 0;
+    while (i < 8 && top - i >= 0) {
+        var ah, al = _khanij_dd_add(h, l, f64_from(a[top - i]) * unit, 0.0);
+        h = ah; l = al;
+        unit = unit / 65536.0;
+        i = i + 1;
+    }
+    return (h, l, 16 * top);
+}
+
+# The sum of the principal minors, 2n digits at `m`, and the determinant, 3n digits at `d`, of the tensor a·S + b·tr S
+# for the state S at `v`, exactly.
+fn _khanij_invariants(v: *f64, a, b, u, n, m: *i64, d: *i64): i64 {
+    var tensor: i64[960];                   # xx, yy, zz, xy, yz and zx
+    var row: i64[960];                      # the cofactors of xx, xy and zx
+    _khanij_whole_clear(&tensor, 6 * n);
+    _khanij_whole_clear(&row, 6 * n);
+    var xx: *i64 = &tensor;
+    var i = 0;
+    while (i < 3) {
+        _khanij_whole_add(xx + i * n, v[i], a + b, u);
+        _khanij_whole_add(xx + i * n, v[(i + 1) % 3], b, u);
+        _khanij_whole_add(xx + i * n, v[(i + 2) % 3], b, u);
+        _khanij_whole_add(xx + (3 + i) * n, v[3 + i], a, u);
+        i = i + 1;
+    }
+    i = 0;
+    while (i < 6) { _khanij_whole_carry(xx + i * n, n); i = i + 1; }
+    var yy: *i64 = xx + n;
+    var zz: *i64 = yy + n;
+    var xy: *i64 = zz + n;
+    var yz: *i64 = xy + n;
+    var zx: *i64 = yz + n;
+    var p: *i64 = &row;
+    var q: *i64 = p + 2 * n;
+    var r: *i64 = q + 2 * n;
+    _khanij_whole_fma(p, yy, n, zz, n, 1); _khanij_whole_fma(p, yz, n, yz, n, -1);
+    _khanij_whole_fma(q, yz, n, zx, n, 1); _khanij_whole_fma(q, xy, n, zz, n, -1);
+    _khanij_whole_fma(r, xy, n, yz, n, 1); _khanij_whole_fma(r, yy, n, zx, n, -1);
+    _khanij_whole_carry(p, 2 * n);
+    _khanij_whole_carry(q, 2 * n);
+    _khanij_whole_carry(r, 2 * n);
+    i = 0;
+    while (i < 2 * n) { m[i] = p[i]; i = i + 1; }
+    _khanij_whole_fma(m, xx, n, zz, n, 1); _khanij_whole_fma(m, zx, n, zx, n, -1);
+    _khanij_whole_fma(m, xx, n, yy, n, 1); _khanij_whole_fma(m, xy, n, xy, n, -1);
+    _khanij_whole_carry(m, 2 * n);
+    _khanij_whole_clear(d, 3 * n);
+    _khanij_whole_fma(d, xx, n, p, 2 * n, 1);
+    _khanij_whole_fma(d, xy, n, q, 2 * n, 1);
+    _khanij_whole_fma(d, zx, n, r, 2 * n, 1);
+    return _khanij_whole_carry(d, 3 * n);
+}
+
+# Whether the greatest less the least principal stress of the state at `v` is above 2c − x, exactly: 1, 0 where they are
+# the same, or −1, for a c > 0 and a far smaller x = (x₀ + x₁)·2^e, in the form of _khanij_wide_add at `x`. X = 3S −
+# tr S has the characteristic polynomial x³ + px + q, and the squares of its roots' differences are the roots y of
+# y(y + 3p)² + 4p³ + 27q², which grows above y = −3p; its greatest root lies there.
+#must_use
+fn _khanij_width_side(v: *f64, c: f64, x: *f64): i64 {
+    var w: f64[7];
+    var i = 0;
+    while (i < 6) { w[i] = v[i]; i = i + 1; }
+    w[6] = c;
+    var u, n = _khanij_whole_span(&w, 7);
+    # x may lie below the range of a double, and u moves to its last bit. An x₁ past the digits that x is good to adds
+    # nothing, nor does an x that the arrays have no room for, below 2^-2300 of the greatest number: 1 − cos φ is not
+    var e = load64(x + 2);
+    var low: f64 = x[1];
+    var fine: f64 = 0x3870000000000000;     # 2^-120
+    if (_khanij_abs(low) < fine * _khanij_abs(x[0])) { low = 0.0; }
+    var at = _khanij_last_bit(x[0]) + e;
+    if (low != 0.0) { at = _khanij_last_bit(low) + e; }
+    var times = -3;
+    if (x[0] != 0.0 && at < u) {
+        var more = (u - at + 15) / 16;
+        if (n + more > 160) { times = 0; } else { n = n + more; u = at; }
+    }
+    var p: i64[320];
+    var q: i64[480];                        # or −q, which has the same square
+    _khanij_invariants(v, 3, -1, u, n, &p, &q);
+    var r: i64[160];                        # √y = 3(2c − x)
+    var y: i64[320];
+    var s: i64[320];                        # y + 3p
+    _khanij_whole_clear(&r, n);
+    _khanij_whole_add(&r, c, 6, u);
+    _khanij_whole_add(&r, x[0], times, u - e);
+    _khanij_whole_add(&r, low, times, u - e);
+    _khanij_whole_carry(&r, n);
+    _khanij_whole_clear(&y, 2 * n);
+    _khanij_whole_fma(&y, &r, n, &r, n, 1);
+    _khanij_whole_carry(&y, 2 * n);
+    i = 0;
+    while (i < 2 * n) { s[i] = y[i] + 3 * p[i]; i = i + 1; }
+    _khanij_whole_carry(&s, 2 * n);
+    var h, l, k = _khanij_whole_read(&s, 2 * n);
+    if (h < 0.0) { return 1; }
+    var ss: i64[640];
+    var pp: i64[640];
+    var sum: i64[960];
+    _khanij_whole_clear(&ss, 4 * n);
+    _khanij_whole_clear(&pp, 4 * n);
+    _khanij_whole_clear(&sum, 6 * n);
+    _khanij_whole_fma(&ss, &s, 2 * n, &s, 2 * n, 1);
+    _khanij_whole_fma(&pp, &p, 2 * n, &p, 2 * n, 1);
+    _khanij_whole_carry(&ss, 4 * n);
+    _khanij_whole_carry(&pp, 4 * n);
+    _khanij_whole_fma(&sum, &y, 2 * n, &ss, 4 * n, 1);
+    _khanij_whole_fma(&sum, &p, 2 * n, &pp, 4 * n, 4);
+    _khanij_whole_fma(&sum, &q, 3 * n, &q, 3 * n, 27);
+    _khanij_whole_carry(&sum, 6 * n);
+    h, l, k = _khanij_whole_read(&sum, 6 * n);
+    if (h < 0.0) { return 1; }
+    if (h > 0.0) { return 0 - 1; }
+    return 0;
+}
+
+# ── principal stresses ──────────────────────────────────────────────────────────────────────────────────────────────
+
+# The principal stresses of a state, greatest first, at `out` as three double-doubles, number i times 2^ex[i] and the
+# power of two returned; and at out[6] the greatest less the least, times 2^ex[3]. NaNs for a component that is not
+# finite. Jacobi's rotations, in double-double, are those of the state less a hydrostatic one of its xx, so that the
+# difference is good to 2^-98 of itself however much greater the stresses are.
+fn _khanij_principal_dd(s: *KhanijStress, out: *f64, ex: *i64): i64 {
+    ex[0] = 0; ex[1] = 0; ex[2] = 0; ex[3] = 0;
     var v: *f64 = s;
     var i = 0;
     while (i < 6) {
         if (_khanij_finite(v[i]) == 0) {
             i = 0;
-            while (i < 6) { out[i] = F64_NAN; i = i + 1; }
+            while (i < 8) { out[i] = F64_NAN; i = i + 1; }
             return 0;
         }
         i = i + 1;
     }
+    var w: f64[6];
+    i = 0;
+    while (i < 6) { w[i] = v[i]; i = i + 1; }
+    var power = _khanij_level(&w, 6, 1);
+    # yy − xx and zz − xx, then the shears, each at a level of its own, and e the higher
+    var d: f64[4];
+    var yh, yl = _khanij_two_sum(w[1], -w[0]);
+    var zh, zl = _khanij_two_sum(w[2], -w[0]);
+    d[0] = yh; d[1] = yl; d[2] = zh; d[3] = zl;
+    var j = power + _khanij_level(&d, 4, 1);
+    w[3] = v[3]; w[4] = v[4]; w[5] = v[5];
+    var k = _khanij_level(&w + 24, 3, 1);
+    var e = j;
+    if ((d[0] == 0.0 && d[2] == 0.0) || (k > j && (w[3] != 0.0 || w[4] != 0.0 || w[5] != 0.0))) { e = k; }
     var a: f64[18];                         # a[2(3i + j)] and the next: element (i, j)
     i = 0;
     while (i < 18) { a[i] = 0.0; i = i + 1; }
-    a[0] = v[0]; a[8] = v[1]; a[16] = v[2];
-    a[2] = v[3]; a[6] = v[3];
-    a[10] = v[4]; a[14] = v[4];
-    a[4] = v[5]; a[12] = v[5];
+    a[8] = _khanij_join(d[0], j - e); a[9] = _khanij_join(d[1], j - e);
+    a[16] = _khanij_join(d[2], j - e); a[17] = _khanij_join(d[3], j - e);
+    a[2] = _khanij_join(w[3], k - e); a[6] = a[2];
+    a[10] = _khanij_join(w[4], k - e); a[14] = a[10];
+    a[4] = _khanij_join(w[5], k - e); a[12] = a[4];
     var sweep = 0;
     while (sweep < 40) {
         # the largest element off the diagonal, by row p and column q
@@ -150,6 +453,7 @@ fn _khanij_principal_dd(s: *KhanijStress, out: *f64): i64 {
             var dh, dl = _khanij_dd_sub(a[qq], a[qq + 1], a[pp], a[pp + 1]);
             var theta: f64 = dh / (2.0 * a[pq]);
             var t: f64 = 1.0 / (_khanij_abs(theta) + f64_sqrt(theta * theta + 1.0));
+            if (_khanij_abs(theta) > 1000000000000000000000000000000.0) { t = 0.5 / _khanij_abs(theta); }
             if (theta < 0.0) { t = -t; }
             # c = 1/√(1 + t²), s = t·c, to a double-double, so that the rotation is one whatever t was rounded to
             var th, tl = _khanij_two_prod(t, t);
@@ -177,15 +481,25 @@ fn _khanij_principal_dd(s: *KhanijStress, out: *f64): i64 {
         }
         pass = pass + 1;
     }
-    _khanij_principal_small(v, out);
-    return 0;
+    var wide, rest = _khanij_dd_sub(out[0], out[1], out[4], out[5]);
+    out[6] = wide; out[7] = rest; ex[3] = e;
+    i = 0;
+    while (i < 3) {
+        var dh: f64 = _khanij_join(out[2 * i], e - power);
+        var dl: f64 = _khanij_join(out[2 * i + 1], e - power);
+        var th, tl = _khanij_dd_add(w[0], 0.0, dh, dl);
+        out[2 * i] = th; out[2 * i + 1] = tl;
+        i = i + 1;
+    }
+    _khanij_principal_small(v, 1, 0, power, out, ex);
+    return power;
 }
 
-# Jacobi's rotations leave each principal stress an error near 2^-100 of the greatest one, which is too much for one far
-# smaller (0, for a uniaxial state). Below 1e-8 of the greatest, these come from the tensor's invariants, whose sums are
+# The rotations leave each principal stress an error near 2^-98 of the greatest one, which is too much for one far
+# smaller (0, for a uniaxial state). Below 1e-8 of the greatest, these come from the tensor's invariants, which are
 # exact: with L the greatest by size, the other two have the product det/L and the sum (M − det/L)/L, M the sum of the
-# principal minors.
-fn _khanij_principal_small(v: *f64, out: *f64): i64 {
+# principal minors. The tensor is a·S + b·tr S for the state S at `v`, and `out` has its principal values by 2^power.
+fn _khanij_principal_small(v: *f64, a, b, power, out: *f64, ex: *i64): i64 {
     var big = 0;
     if (_khanij_abs(out[4]) > _khanij_abs(out[0])) { big = 4; }
     var far = 4 - big;                      # the other end; the middle one is at 2
@@ -193,92 +507,83 @@ fn _khanij_principal_small(v: *f64, out: *f64): i64 {
     var ll: f64 = out[big + 1];
     var least: f64 = 0.00000001 * _khanij_abs(lh);
     if (lh == 0.0 || (_khanij_abs(out[2]) >= least && _khanij_abs(out[far]) >= least)) { return 0; }
-    var t: f64[20];
-    var work: f64[20];
-    _khanij_product3(v[0], v[1], v[2], &t);
-    _khanij_product3(2.0 * v[3], v[4], v[5], &t + 32);
-    _khanij_product3(-v[0], v[4], v[4], &t + 64);
-    _khanij_product3(-v[1], v[5], v[5], &t + 96);
-    _khanij_product3(-v[2], v[3], v[3], &t + 128);
-    var dh, dl = _khanij_exact_sum(&t, 20, &work);
-    if (_khanij_finite(dh) == 0) { return 0; }
-    var ph, pl = _khanij_dd_div(dh, dl, lh, ll);
+    var u, n = _khanij_whole_span(v, 6);
+    var minors: i64[268];
+    var det: i64[402];
+    _khanij_invariants(v, a, b, u, n, &minors, &det);
+    var dh, dl, de = _khanij_whole_read(&det, 3 * n);
+    de = de + 3 * (u - 1074 - power);
+    var ph, pl = _khanij_dd_div(dh, dl, lh, ll);            # their product, ·2^de
     if (_khanij_abs(out[2]) >= least || _khanij_abs(out[far]) >= least) {
         var one = 2;                        # one alone is small: the product over the other
         if (_khanij_abs(out[2]) >= least) { one = far; }
         var ah, al = _khanij_dd_div(ph, pl, out[far + 2 - one], out[far + 3 - one]);
-        out[one] = ah; out[one + 1] = al;
+        out[one] = ah; out[one + 1] = al; ex[one / 2] = de;
         return 0;
     }
-    var i = 0;
-    while (i < 3) {
-        var ah, al = _khanij_two_prod(v[i], v[(i + 1) % 3]);
-        var bh, bl = _khanij_two_prod(-v[3 + i], v[3 + i]);
-        t[4 * i] = ah; t[4 * i + 1] = al; t[4 * i + 2] = bh; t[4 * i + 3] = bl;
-        i = i + 1;
-    }
-    var mh, ml = _khanij_exact_sum(&t, 12, &work);
-    var nh, nl = _khanij_dd_sub(mh, ml, ph, pl);
+    var mh, ml, me = _khanij_whole_read(&minors, 2 * n);
+    me = me + 2 * (u - 1074 - power);
+    # their sum (M − p)/L and their product p at one scale: x = 2^k·x', with x'² − s'·x' + p' = 0
+    var k = me;
+    if (mh == 0.0 || (ph != 0.0 && de / 2 > k)) { k = de / 2; }
+    if (mh == 0.0 && ph == 0.0) { k = 0; }
+    mh = _khanij_join(mh, me - k); ml = _khanij_join(ml, me - k);
+    var nh, nl = _khanij_dd_sub(mh, ml, _khanij_join(ph, de - k), _khanij_join(pl, de - k));
     var sh, sl = _khanij_dd_div(nh, nl, lh, ll);
+    ph = _khanij_join(ph, de - 2 * k); pl = _khanij_join(pl, de - 2 * k);
     # x² − s·x + p = 0: the root farther from 0 without cancelling, then the other from the product
     var qh, ql = _khanij_dd_mul(sh, sl, sh, sl);
     var eh, el = _khanij_dd_sub(qh, ql, 4.0 * ph, 4.0 * pl);
-    var rh: f64 = 0.0;
-    var rl: f64 = 0.0;
-    if (eh > 0.0) {
-        var gh, gl = _khanij_dd_sqrt(eh, el);
-        rh = gh; rl = gl;
+    # the roots' difference: by the rotations, good to 2^-98 of L, or √(s² − 4p), whose square is good to 2^-104 of s²,
+    # and it to 2^-52 of s at the worst. The first is the better one for two nearly equal ones not far below L
+    var tiny: f64 = 0x3CB0000000000000;     # 2^-52
+    var gh, gl = _khanij_dd_sub(out[2], out[3], out[far], out[far + 1]);
+    if (gh < 0.0) { gh = -gh; gl = -gl; }
+    var rh: f64 = _khanij_join(gh, 0 - k);
+    var rl: f64 = _khanij_join(gl, 0 - k);
+    var span: f64 = tiny * _khanij_abs(sh);
+    if (rh > span) { span = rh; }
+    if (!(_khanij_join(64.0 * _khanij_abs(lh), 0 - k) * span < qh)) {
+        rh = 0.0; rl = 0.0;
+        if (eh > 0.0) { rh, rl = _khanij_dd_sqrt(eh, el); }
     }
     if (sh < 0.0) { rh = -rh; rl = -rl; }
     var xh, xl = _khanij_dd_add(0.5 * sh, 0.5 * sl, 0.5 * rh, 0.5 * rl);
     var yh: f64 = 0.0;
     var yl: f64 = 0.0;
-    if (xh != 0.0) {
-        var wh, wl = _khanij_dd_div(ph, pl, xh, xl);
-        yh = wh; yl = wl;
+    var ye = 0;
+    if (xh != 0.0) {                        # p itself, not p', which may be below the range
+        var wh, wl = _khanij_dd_div(dh, dl, lh, ll);
+        var uh, ul = _khanij_dd_div(wh, wl, xh, xl);
+        yh = uh; yl = ul; ye = de - k;
     }
     # greatest first: out[0] ≥ out[2] ≥ out[4], with the great one at an end
     var first = 2 - big / 2;
-    if (yh > xh) {
+    var xe = k;
+    if (xh < 0.0) {                         # x is the farther from 0, so the lesser one, even by its low part alone
         var zh: f64 = xh;
         var zl: f64 = xl;
         xh = yh; xl = yl; yh = zh; yl = zl;
+        xe = ye; ye = k;
     }
     out[first] = xh; out[first + 1] = xl; out[first + 2] = yh; out[first + 3] = yl;
+    ex[first / 2] = xe; ex[first / 2 + 1] = ye;
     return 0;
 }
 
-# The greatest and the least principal stress of a state added, from the three double-doubles at `t`. Where they cancel,
-# below 1e-8 of either, their sum comes from (t₀ + t₁)(t₁ + t₂)(t₂ + t₀) = tr·M − det, which is exact: 0 in pure shear,
-# whatever t rounds to.
+# The greatest and the least principal stress of a state added, from the three double-doubles at `t`: the middle one of
+# the principal values of tr S − S, which are the sums of two principal stresses, so that it is right where they cancel.
 #must_use
-fn _khanij_principal_ends(s: *KhanijStress, t: *f64): (f64, f64) {
-    var mh, ml = _khanij_dd_add(t[0], t[1], t[4], t[5]);
-    var size: f64 = _khanij_abs(t[0]) + _khanij_abs(t[4]);
-    if (!(_khanij_abs(mh) < 0.00000001 * size)) { return (mh, ml); }
+fn _khanij_principal_ends(v: *f64, power, t: *f64): (f64, f64, i64) {
+    var sums: f64[6];
+    var ex: i64[3];
+    ex[0] = 0; ex[1] = 0; ex[2] = 0;
     var ah, al = _khanij_dd_add(t[0], t[1], t[2], t[3]);
-    var bh, bl = _khanij_dd_add(t[2], t[3], t[4], t[5]);
-    var dh, dl = _khanij_dd_mul(ah, al, bh, bl);
-    if (!(_khanij_abs(dh) > 0.00000001 * size * size)) { return (mh, ml); }
-    var v: *f64 = s;
-    var p: f64[56];
-    var work: f64[56];
-    var i = 0;
-    while (i < 3) {
-        # with j after i: xᵢ²xⱼ + xᵢxⱼ² − (xᵢ + xⱼ)·sᵢⱼ², for the pairs xy, yz, zx
-        var j = (i + 1) % 3;
-        _khanij_product3(v[i], v[i], v[j], &p + 128 * i);
-        _khanij_product3(v[i], v[j], v[j], &p + 128 * i + 32);
-        _khanij_product3(-v[i], v[3 + i], v[3 + i], &p + 128 * i + 64);
-        _khanij_product3(-v[j], v[3 + i], v[3 + i], &p + 128 * i + 96);
-        i = i + 1;
-    }
-    _khanij_product3(2.0 * v[0], v[1], v[2], &p + 384);
-    _khanij_product3(-2.0 * v[3], v[4], v[5], &p + 416);
-    var nh, nl = _khanij_exact_sum(&p, 56, &work);
-    if (_khanij_finite(nh) == 0) { return (mh, ml); }
-    var qh, ql = _khanij_dd_div(nh, nl, dh, dl);
-    return (qh, ql);
+    var bh, bl = _khanij_dd_add(t[0], t[1], t[4], t[5]);
+    var ch, cl = _khanij_dd_add(t[2], t[3], t[4], t[5]);
+    sums[0] = ah; sums[1] = al; sums[2] = bh; sums[3] = bl; sums[4] = ch; sums[5] = cl;
+    _khanij_principal_small(v, -1, 1, power, &sums, &ex);
+    return (sums[2], sums[3], ex[1]);
 }
 
 # a·b·c exactly, as four doubles at `out`.
@@ -309,63 +614,168 @@ fn _khanij_rotate(a: *f64, p, q, row, col, ch: f64, cl: f64, sh: f64, sl: f64): 
     return 0;
 }
 
-# The principal stresses of a state at `out`, three doubles, greatest (most tensile) first.
+# The principal stresses of a state at `out`, three doubles, greatest (most tensile) first. KHANIJ_ERR_DOMAIN, with
+# three NaNs at `out`, for a component that is not finite.
 fn khanij_principal_stresses(s: *KhanijStress, out: *f64): i64 {
-    var t: f64[6];
-    _khanij_principal_dd(s, &t);
-    out[0] = t[0] + 0.0;                    # no −0
-    out[1] = t[2] + 0.0;
-    out[2] = t[4] + 0.0;
+    var t: f64[8];
+    var ex: i64[4];
+    var k = _khanij_principal_dd(s, &t, &ex);
+    if (_khanij_nan(t[0]) == 1) {
+        out[0] = F64_NAN; out[1] = F64_NAN; out[2] = F64_NAN;
+        return KHANIJ_ERR_DOMAIN;
+    }
+    out[0] = _khanij_join(t[0], ex[0] + k) + 0.0;                    # no −0
+    out[1] = _khanij_join(t[2], ex[1] + k) + 0.0;
+    out[2] = _khanij_join(t[4], ex[2] + k) + 0.0;
     return KHANIJ_OK;
+}
+
+# Adds k(t₀ + t₂)·sin φ to the sum at `sum`, t₀ and t₂ the greatest and the least principal stress of the state at `v`,
+# for what _khanij_principal_dd gives of it, and the angle's sine and cosine at `a`.
+fn _khanij_add_ends(sum: *f64, k: f64, v: *f64, power, t: *f64, ex: *i64, a: *f64): i64 {
+    # by 2^power alone, where a small one may be lost: the greatest by size is t₀ or t₂
+    var level: f64[6];
+    var i = 0;
+    while (i < 6) { level[i] = _khanij_join(t[i], ex[i / 2]); i = i + 1; }
+    var mh, ml, me = _khanij_principal_ends(v, power, &level);
+    var sm, se = _khanij_split(a[0]);
+    var h, l = _khanij_dd_mul(mh, ml, k * sm, k * _khanij_join(a[1], 0 - se));
+    return _khanij_wide_add(sum, h, l, power + me + se);
 }
 
 # The Mohr–Coulomb factor of safety of a state, for φ in radians: (c·cos φ + σ_m·sin φ)/((σ₁ − σ₃)/2), with σ_m = (σ₁ +
 # σ₃)/2 and compression positive in the formula: the Mohr circle's largest radius at that mean stress over its radius. 0
-# where the envelope has no strength left, ∞ for a hydrostatic state it can bear.
+# where the envelope has no strength left, and ∞ for a hydrostatic state with strength to spare. A NaN for one without
+# any, 0/0, for a stress that is not finite, and unless c ≥ 0 and φ is in 0 to π/2. The envelope is straight and has no
+# tension cut-off, so in tension it overstates a rock's strength (Labuz & Zang 2012).
 #must_use
 fn khanij_mohr_coulomb_safety_factor(s: *KhanijStress, cohesion: f64, friction_angle_rad: f64): f64 {
-    var t: f64[6];
-    _khanij_principal_dd(s, &t);
-    var sn: f64 = ganita_f64_sin_cr(friction_angle_rad);
-    var cs: f64 = ganita_f64_cos_cr(friction_angle_rad);
-    if (_khanij_nan(t[0]) == 1 || _khanij_nan(sn) == 1 || _khanij_nan(cohesion) == 1) { return F64_NAN; }
-    # σ₁ + σ₃ and σ₁ − σ₃: −(t₀ + t₂) and t₀ − t₂
-    var mh, ml = _khanij_principal_ends(s, &t);
-    var dh, dl = _khanij_dd_sub(t[0], t[1], t[4], t[5]);
-    var ah, al = _khanij_two_prod(2.0 * cohesion, cs);
-    var bh, bl = _khanij_dd_mul(mh, ml, sn, 0.0);
-    var uh, ul = _khanij_dd_sub(ah, al, bh, bl);
-    if (uh < 0.0) { return 0.0; }
-    if (dh <= 0.0) { return F64_INFINITY; }
-    var qh, ql = _khanij_dd_div(uh, ul, dh, dl);
-    return qh;
+    if (_khanij_firm(cohesion, friction_angle_rad) == 0) { return F64_NAN; }
+    var t: f64[8];
+    var ex: i64[4];
+    var power = _khanij_principal_dd(s, &t, &ex);
+    if (_khanij_nan(t[0]) == 1) { return F64_NAN; }
+    if (_khanij_finite(cohesion) == 0) { return F64_INFINITY; }
+    var a: f64[4];
+    _khanij_sincos_dd(friction_angle_rad, &a);
+    # 2c·cos φ − (t₀ + t₂)·sin φ, over t₀ − t₂. The two cancel at the envelope's apex
+    var sum: f64[3];
+    sum[0] = 0.0; sum[1] = 0.0; sum[2] = 0.0;
+    var cm, ce = _khanij_split(cohesion);
+    var h, l = _khanij_dd_mul(a[2], a[3], cm, 0.0);
+    _khanij_wide_add(&sum, h, l, ce + 1);
+    _khanij_add_ends(&sum, -1.0, s, power, &t, &ex, &a);
+    if (sum[0] < 0.0) { return 0.0; }
+    if (t[6] == 0.0) {
+        if (sum[0] > 0.0) { return F64_INFINITY; }
+        return F64_NAN;
+    }
+    var qh, ql = _khanij_dd_div(sum[0], sum[1], t[6], t[7]);
+    return _khanij_join(qh, load64(&sum + 16) - ex[3]);
 }
 
-# 1 when a state fails: its factor of safety is below 1.
+# 1 when a state fails, 0 when it holds: whether its factor of safety is below 1. This is decided to about 2^-100 of the
+# stresses, beyond the digits of a double, so that a state whose factor prints as 1.0 may fail, and one on the envelope
+# itself holds. The factor's NaN has no answer and gives KHANIJ_NONE, which is not 0 either: compare the result with 1.
+# The envelope has no tension cut-off.
 #must_use
 fn khanij_mohr_coulomb_failure(s: *KhanijStress, cohesion: f64, friction_angle_rad: f64): i64 {
-    if (khanij_mohr_coulomb_safety_factor(s, cohesion, friction_angle_rad) < 1.0) { return 1; }
+    if (_khanij_firm(cohesion, friction_angle_rad) == 0) { return KHANIJ_NONE; }
+    var t: f64[8];
+    var ex: i64[4];
+    var power = _khanij_principal_dd(s, &t, &ex);
+    if (_khanij_nan(t[0]) == 1) { return KHANIJ_NONE; }
+    if (_khanij_finite(cohesion) == 0) { return 0; }
+    var a: f64[4];
+    _khanij_sincos_dd(friction_angle_rad, &a);
+    var cm, ce = _khanij_split(cohesion);
+    var gh, gl = _khanij_dd_add(a[0], a[1], 1.0, 0.0);
+    var sum: f64[3];
+    sum[0] = 0.0; sum[1] = 0.0; sum[2] = 0.0;
+    if (a[0] > 0.5) {
+        # the sign of t₀(1 + sin φ)² − t₂·cos² φ − 2c·cos φ(1 + sin φ), where 1 − sin φ is cos² φ over 1 + sin φ
+        var ch, cl = _khanij_dd_mul(a[2], a[3], a[2], a[3]);
+        var th, tl = _khanij_dd_mul(gh, gl, gh, gl);
+        var uh, ul = _khanij_dd_mul(t[0], t[1], th, tl);
+        var wh, wl = _khanij_dd_mul(-t[4], -t[5], ch, cl);
+        var xh, xl = _khanij_dd_mul(a[2], a[3], gh, gl);
+        var yh, yl = _khanij_dd_mul(xh, xl, -cm, 0.0);
+        _khanij_wide_add(&sum, uh, ul, power + ex[0]);
+        _khanij_wide_add(&sum, wh, wl, power + ex[2]);
+        _khanij_wide_add(&sum, yh, yl, ce + 1);
+    } else {
+        # that of x + t₀ − t₂ − 2c for x = (t₀ + t₂)·sin φ + 2c(1 − cos φ), with sin² φ over 1 + cos φ for 1 − cos φ
+        _khanij_add_ends(&sum, 1.0, s, power, &t, &ex, &a);
+        var sm, se = _khanij_split(a[0]);
+        var sl: f64 = _khanij_join(a[1], 0 - se);
+        var ph, pl = _khanij_dd_mul(sm, sl, sm, sl);
+        var kh, kl = _khanij_dd_add(a[2], a[3], 1.0, 0.0);
+        var qh, ql = _khanij_dd_div(ph, pl, kh, kl);
+        var rh, rl = _khanij_dd_mul(qh, ql, cm, 0.0);
+        _khanij_wide_add(&sum, rh, rl, ce + 1 + 2 * se);
+        var last: f64[3];
+        last[0] = 0.0; last[1] = 0.0; last[2] = 0.0;
+        _khanij_wide_add(&last, t[6], t[7], ex[3]);
+        _khanij_wide_add(&last, -cm, 0.0, ce + 1);
+        var near: f64 = 0x3EB0000000000000;             # 2^-20 of t₀ − t₂
+        if (t[6] != 0.0 && _khanij_abs(last[0]) < near
+          && _khanij_join(_khanij_abs(sum[0]), load64(&sum + 16) - load64(&last + 16)) < near) {
+            # t₀ − t₂ is nearly 2c, and x so small that the digits here may not reach it: exactly, for this x
+            if (_khanij_width_side(s, cohesion, &sum) > 0) { return 1; }
+            return 0;
+        }
+        _khanij_wide_add(&sum, last[0], last[1], load64(&last + 16));
+    }
+    if (sum[0] > 0.0) { return 1; }
+    if (sum[0] == 0.0 && t[6] == 0.0) { return KHANIJ_NONE; }
     return 0;
 }
 
-# Drucker and Prager's (α, k) from φ in radians and c, for the outer cone, which meets Mohr–Coulomb in triaxial
-# compression and is too strong elsewhere: α = 2 sin φ/(√3(3 − sin φ)), k = 6c cos φ/(√3(3 − sin φ)).
+# Drucker and Prager's (α, k) from φ in radians and c, for the surface √J₂ + α·I₁ = k with I₁ = σ₁ + σ₂ + σ₃ and tension
+# positive, as in KhanijStress: the rock yields where the left side reaches k. It is the outer cone, which meets
+# Mohr–Coulomb in triaxial compression and is too strong elsewhere: α = 2 sin φ/(√3(3 − sin φ)), k = 6c cos φ/(√3(3 −
+# sin φ)). Two NaNs unless c ≥ 0 and φ is in 0 to π/2.
 #must_use
 fn khanij_mohr_coulomb_to_drucker_prager(friction_angle_rad: f64, cohesion: f64): (f64, f64) {
+    if (_khanij_firm(cohesion, friction_angle_rad) == 0) { return (F64_NAN, F64_NAN); }
     var s: f64 = ganita_f64_sin_cr(friction_angle_rad);
     var d: f64 = 1.7320508075688772 * (3.0 - s);
     var a: f64 = 2.0 * s / d;
-    var k: f64 = 6.0 * cohesion * ganita_f64_cos_cr(friction_angle_rad) / d;
+    var p: f64[3];
+    var q: f64[1];
+    p[0] = 6.0; p[1] = cohesion; p[2] = ganita_f64_cos_cr(friction_angle_rad);
+    q[0] = d;
+    var k: f64 = _khanij_ratio(&p, 3, &q, 1);
     return (a, k);
 }
 
-# 1 − sin φ, without cancelling near 90°: cos²φ/(1 + sin φ).
-#must_use
-fn _khanij_one_less_sin(phi: f64): f64 {
-    var s: f64 = ganita_f64_sin_cr(phi);
-    if (!(s > 0.5)) { return 1.0 - s; }
-    var c: f64 = ganita_f64_cos_cr(phi);
-    return c * c / (1.0 + s);
+# π/2 as three doubles.
+var _KHANIJ_HALF_PI: i64[3] = {0x3FF921FB54442D18, 0x3C91A62633145C07, 0xB91F1976B7ED8FBC};
+
+# sin and cos of x radians, 0 ≤ x ≤ π/2, as double-doubles in out[0..1] and out[2..3], each good to about 2^-100 of
+# itself. Above π/4 they are the cosine and the sine of π/2 − x. The angle goes to _khanij_sincosd_dd in degrees.
+fn _khanij_sincos_dd(x: f64, out: *f64): i64 {
+    var h: f64 = x;
+    var l: f64 = 0.0;
+    var past = 0;
+    if (x > 0.7853981633974484) {
+        past = 1;
+        var half: *f64 = &_KHANIJ_HALF_PI;
+        var ah, al = _khanij_two_sum(half[0] - x, half[1]);         # the difference is exact
+        var bh, bl = _khanij_two_sum(ah, al + half[2]);
+        h = bh; l = bl;
+    }
+    if (h < 0.0000000000000000001) {            # x³/6 and x⁴/24 are below 2^-126 of these
+        out[0] = h; out[1] = l; out[2] = 1.0; out[3] = -0.5 * h * h;
+    } else {
+        var dh, dl = _khanij_dd_mul(h, l, _KHANIJ_DEG_HI, _KHANIJ_DEG_LO);
+        _khanij_sincosd_dd(dh, dl, out);
+    }
+    if (past == 1) {
+        h = out[0]; l = out[1];
+        out[0] = out[2]; out[1] = out[3]; out[2] = h; out[3] = l;
+    }
+    return 0;
 }
 
 enum KhanijFailureMode {
@@ -374,74 +784,181 @@ enum KhanijFailureMode {
     KHANIJ_FAILURE_STABLE = 2;
 }
 
+# x·cos²φ − 2(c·cos φ + σ₃·sin φ)(1 + sin φ) at `sum`, in the form of _khanij_wide_add, for a finite x, c and σ₃ and the
+# angle's sine and cosine at `a`: cos²φ times what x is above the brittle strength 2(c·cos φ + σ₃·sin φ)/(1 − sin φ).
+fn _khanij_brittle_excess(x: f64, cohesion: f64, confining_pressure: f64, a: *f64, sum: *f64): i64 {
+    var gh, gl = _khanij_dd_add(a[0], a[1], 1.0, 0.0);
+    var ch, cl = _khanij_dd_mul(a[2], a[3], gh, gl);
+    var sh, sl = _khanij_dd_mul(a[0], a[1], gh, gl);
+    var qh, ql = _khanij_dd_mul(a[2], a[3], a[2], a[3]);
+    var xm, xe = _khanij_split(x);
+    var cm, ce = _khanij_split(cohesion);
+    var pm, pe = _khanij_split(confining_pressure);
+    var uh, ul = _khanij_dd_mul(qh, ql, xm, 0.0);
+    var vh, vl = _khanij_dd_mul(ch, cl, -cm, 0.0);
+    var wh, wl = _khanij_dd_mul(sh, sl, -pm, 0.0);
+    sum[0] = 0.0; sum[1] = 0.0; sum[2] = 0.0;
+    _khanij_wide_add(sum, vh, vl, ce + 1);
+    _khanij_wide_add(sum, wh, wl, pe + 1);
+    return _khanij_wide_add(sum, uh, ul, xe);
+}
+
+# Its sign, for an infinite x too.
+#must_use
+fn _khanij_brittle_side(x: f64, cohesion: f64, confining_pressure: f64, a: *f64): i64 {
+    if (_khanij_finite(x) == 0) { return 1; }
+    var sum: f64[3];
+    _khanij_brittle_excess(x, cohesion, confining_pressure, a, &sum);
+    if (sum[0] > 0.0) { return 1; }
+    if (sum[0] < 0.0) { return 0 - 1; }
+    return 0;
+}
+
 # How a rock fails under a confining pressure σ₃ and a differential stress σ₁ − σ₃ (Pa, compression positive): at the
-# lower of the Mohr–Coulomb strength 2(c·cos φ + σ₃·sin φ)/(1 − sin φ), brittle, and the yield strength, ductile. A NaN
-# is STABLE.
+# lower of the Mohr–Coulomb strength 2(c·cos φ + σ₃·sin φ)/(1 − sin φ), brittle, and the yield strength, ductile;
+# brittle where the two are equal, and stable, without failure, while the differential stress is below both. This is
+# decided to about 2^-100 of the stresses. KHANIJ_NONE for a NaN, a negative differential stress or yield strength, and
+# unless c ≥ 0 and φ is in 0 to π/2. A negative σ₃ is a tension.
 #must_use
 fn khanij_classify_failure_mode(confining_pressure: f64, differential_stress: f64, cohesion: f64,
   friction_angle_rad: f64, yield_strength: f64): i64 {
-    var top: f64 = cohesion * ganita_f64_cos_cr(friction_angle_rad) + confining_pressure
-    * ganita_f64_sin_cr(friction_angle_rad);
-    var brittle: f64 = 2.0 * top / _khanij_one_less_sin(friction_angle_rad);
-    if (_khanij_nan(brittle) == 1 || _khanij_nan(yield_strength) == 1) { return KHANIJ_FAILURE_STABLE; }
-    if (!(differential_stress >= brittle || differential_stress >= yield_strength)) { return KHANIJ_FAILURE_STABLE; }
-    if (brittle <= yield_strength) { return KHANIJ_FAILURE_BRITTLE; }
+    if (_khanij_firm(cohesion, friction_angle_rad) == 0 || _khanij_nan(confining_pressure) == 1
+      || !(differential_stress >= 0.0) || !(yield_strength >= 0.0)) {
+        return KHANIJ_NONE;
+    }
+    var stress_side = 0;                        # the signs of the two less the brittle strength
+    var yield_side = 0;
+    if (_khanij_finite(cohesion) == 1 && _khanij_finite(confining_pressure) == 1) {
+        var a: f64[4];
+        _khanij_sincos_dd(friction_angle_rad, &a);
+        stress_side = _khanij_brittle_side(differential_stress, cohesion, confining_pressure, &a);
+        yield_side = _khanij_brittle_side(yield_strength, cohesion, confining_pressure, &a);
+    } else {
+        var limit: f64 = cohesion * ganita_f64_cos_cr(friction_angle_rad) + confining_pressure
+        * ganita_f64_sin_cr(friction_angle_rad);
+        if (_khanij_nan(limit) == 1) { return KHANIJ_NONE; }
+        if (differential_stress < limit) { stress_side = 0 - 1; }
+        if (yield_strength < limit) { yield_side = 0 - 1; }
+    }
+    if (stress_side < 0 && differential_stress < yield_strength) { return KHANIJ_FAILURE_STABLE; }
+    if (yield_side >= 0) { return KHANIJ_FAILURE_BRITTLE; }
     return KHANIJ_FAILURE_DUCTILE;
 }
 
 # The depth, m, where the Mohr–Coulomb strength under the rock's own weight reaches its yield strength:
-# (σ_y(1 − sin φ)/2 − c·cos φ)/(ρ·g·sin φ). 0 when it yields from the surface on, ∞ when the strength never grows to σ_y
-# (φ ≤ 0 or g ≤ 0), a NaN for a NaN.
+# (σ_y(1 − sin φ)/2 − c·cos φ)/(ρ·g·sin φ). 0 when it yields from the surface on, and ∞ when the strength never grows to
+# σ_y, at φ = 0 or g = 0. A NaN unless ρ > 0, σ_y ≥ 0, g ≥ 0, c ≥ 0 and φ is in 0 to π/2.
+#
+# Simplified: one yield strength at every depth, and neither temperature, strain rate nor pore pressure, which set the
+# real transition, near 10 to 20 km in continental crust. With a preset's yield strength, a uniaxial compressive
+# strength, the Earth's gravity and a friction angle of 30° or more, the depth is under 5 km.
 #must_use
 fn khanij_brittle_ductile_depth(m: *KhanijMaterial, cohesion: f64, friction_angle_rad: f64, gravity: f64): f64 {
-    var ah, al = _khanij_two_prod(m.yield_strength / 2.0, _khanij_one_less_sin(friction_angle_rad));
-    var bh, bl = _khanij_two_prod(cohesion, ganita_f64_cos_cr(friction_angle_rad));
-    var n, nl = _khanij_dd_sub(ah, al, bh, bl);
-    var d: f64 = m.density * gravity * ganita_f64_sin_cr(friction_angle_rad);
+    if (_khanij_firm(cohesion, friction_angle_rad) == 0 || !(m.density > 0.0) || !(m.yield_strength >= 0.0)
+      || !(gravity >= 0.0)) {
+        return F64_NAN;
+    }
+    var a: f64[4];
+    _khanij_sincos_dd(friction_angle_rad, &a);
+    var n: f64 = m.yield_strength - cohesion;           # ±∞ or a NaN when one of them is infinite
+    var e = 0;
+    if (_khanij_finite(m.yield_strength) == 1 && _khanij_finite(cohesion) == 1) {
+        var sum: f64[3];                                # 2(1 + sin φ) times the numerator
+        _khanij_brittle_excess(m.yield_strength, cohesion, 0.0, &a, &sum);
+        n = sum[0]; e = load64(&sum + 16);
+    }
+    var p: f64[3];
+    var q: f64[1];
+    p[0] = m.density; p[1] = gravity; p[2] = a[0];
+    var d, f = _khanij_ratio_split(&p, 3, &q, 0);
     if (_khanij_nan(n) == 1 || _khanij_nan(d) == 1) { return F64_NAN; }
     if (n <= 0.0) { return 0.0; }
     if (d <= 0.0) { return F64_INFINITY; }
-    return n / d;
+    return _khanij_number(_khanij_join(n / (2.0 * (1.0 + a[0]) * d), e - f));
 }
 
 # The factor of safety of an infinite slope, for angles in radians: c/(γ z sin α cos α) + tan φ/tan α, with γ in N/m³
-# and z the failure plane's depth, m. ∞ on level ground, and at no depth unless c = 0, where it is tan φ/tan α. A NaN
-# for a slope outside 0 to π/2, or a negative weight or depth.
+# and z the failure plane's depth, m. ∞ on level ground, but a NaN there without cohesion and friction, 0/0, and with
+# cohesion alone under an infinite weight; ∞ too for a plane that bears no weight, unless c = 0, where it is tan φ/tan
+# α. A NaN unless c ≥ 0, φ and the slope are in 0 to π/2, γ ≥ 0 and z ≥ 0.
+#
+# Simplified: no pore water pressure. With seepage parallel to the slope, the friction's part falls to the buoyant over
+# the saturated unit weight of this, about half.
 #must_use
 fn khanij_infinite_slope_safety_factor(cohesion: f64, friction_angle_rad: f64, unit_weight: f64, depth_m: f64,
   slope_angle_rad: f64): f64 {
     var a: f64 = slope_angle_rad;
-    if (!(a >= 0.0 && a <= 1.5707963267948966) || !(unit_weight >= 0.0) || !(depth_m >= 0.0)
-      || _khanij_nan(cohesion) == 1) {
+    if (_khanij_firm(cohesion, friction_angle_rad) == 0 || !(a >= 0.0 && a <= 1.5707963267948966)
+      || !(unit_weight >= 0.0) || !(depth_m >= 0.0)) {
         return F64_NAN;
     }
-    if (a == 0.0) { return F64_INFINITY; }
+    if (a == 0.0) {
+        if (friction_angle_rad > 0.0) { return F64_INFINITY; }
+        if (cohesion > 0.0 && _khanij_finite(unit_weight) == 1 && _khanij_finite(depth_m) == 1) { return F64_INFINITY; }
+        return F64_NAN;
+    }
     var friction: f64 = ganita_f64_tan_cr(friction_angle_rad) / ganita_f64_tan_cr(a);
     if (cohesion == 0.0) { return friction; }
-    return cohesion / (unit_weight * depth_m * ganita_f64_sin_cr(a) * ganita_f64_cos_cr(a)) + friction;
+    var p: f64[1];
+    var q: f64[4];
+    p[0] = cohesion;
+    q[0] = unit_weight + 0.0; q[1] = depth_m + 0.0;     # −0.0 is 0
+    q[2] = ganita_f64_sin_cr(a); q[3] = ganita_f64_cos_cr(a);
+    return _khanij_number(_khanij_ratio(&p, 1, &q, 4) + friction);
 }
 
 # ── velocities at depth, and weathered rock ─────────────────────────────────────────────────────────────────────────
 
-# 1 − (k/200000)·ΔT, at least 0.5; a NaN stays one.
+# 1 − (k/200000)·ΔT for a ΔT of d·2^e, at least 0.5; a NaN stays one.
 #must_use
 #pure
-fn _khanij_softening(k: f64, dt: f64): f64 {
-    var f: f64 = 1.0 - k * dt / 200000.0;
+fn _khanij_softening(k: f64, d: f64, e): f64 {
+    var f: f64 = 1.0 - _khanij_join(k * d / 200000.0, e);
     if (f < 0.5) { return 0.5; }
     return f;
 }
 
-# The P-wave velocity at a temperature, m/s: Vp·(1 − 6.5e-5·ΔT), at least half of Vp (Christensen & Mooney 1995).
+# A velocity at a temperature, from the one at the reference, r·2^at: a NaN when either temperature is below absolute
+# zero.
 #must_use
-fn khanij_p_wave_at_temperature(m: *KhanijMaterial, temperature_c: f64, reference_temp_c: f64): f64 {
-    return khanij_p_wave_velocity(m) * _khanij_softening(13.0, temperature_c - reference_temp_c);
+fn _khanij_warmed(r: f64, at, k: f64, temperature_c: f64, reference_temp_c: f64): f64 {
+    var th, tl = _khanij_kelvin(temperature_c);
+    var rh, rl = _khanij_kelvin(reference_temp_c);
+    if (!(th >= 0.0) || !(rh >= 0.0)) { return F64_NAN; }
+    var d, e = _khanij_split(temperature_c - reference_temp_c);
+    return _khanij_number(_khanij_join(r * _khanij_softening(k, d, e), at));
 }
 
-# The S-wave velocity at a temperature, m/s: Vs·(1 − 8e-5·ΔT), at least half of Vs (Christensen 1979).
+# The P-wave velocity at a temperature, m/s: Vp·(1 − 6.5e-5·ΔT), at least half of Vp (Christensen & Mooney 1995: −0.39
+# m/s per °C, over 6 km/s). A NaN for a temperature or a reference below −273.15 °C, and where Vp is one.
+#must_use
+fn khanij_p_wave_at_temperature(m: *KhanijMaterial, temperature_c: f64, reference_temp_c: f64): f64 {
+    var r, e = _khanij_p_wave(m);
+    return _khanij_warmed(r, e, 13.0, temperature_c, reference_temp_c);
+}
+
+# The S-wave velocity at a temperature, m/s: Vs·(1 − 8e-5·ΔT), at least half of Vs. 8e-5 is a round figure within what
+# Kern & Richter (1981, J. Geophys. 49, 47–56) measured at 20 to 500 °C and 6 kbar, −0.139 to −0.393 m/s per °C, which
+# is 4.0e-5 to 1.1e-4 of 3.5 km/s. A NaN as for the P-wave.
 #must_use
 fn khanij_s_wave_at_temperature(m: *KhanijMaterial, temperature_c: f64, reference_temp_c: f64): f64 {
-    return khanij_s_wave_velocity(m) * _khanij_softening(16.0, temperature_c - reference_temp_c);
+    var r, e = _khanij_s_wave(m);
+    return _khanij_warmed(r, e, 16.0, temperature_c, reference_temp_c);
+}
+
+# 1 when a temperature of t + g·z °C, all finite, is not below absolute zero.
+#must_use
+fn _khanij_above_zero_k(t: f64, g: f64, z: f64): i64 {
+    var h, l = _khanij_two_prod(g, z);
+    if (_khanij_finite(h) == 1) {
+        var p: f64[5];
+        var work: f64[5];
+        p[0] = h; p[1] = l; p[2] = t; p[3] = KHANIJ_ZERO_CELSIUS_K; p[4] = _KHANIJ_ZERO_C_LO;
+        if (_khanij_exact_sign(&p, 5, &work) < 0) { return 0; }
+        return 1;
+    }
+    if (h > 0.0) { return 1; }
+    return 0;
 }
 
 struct KhanijVelocityPoint { depth_km: f64; vp: f64; vs: f64; }
@@ -449,57 +966,83 @@ const KHANIJ_MAX_PROFILE_STEPS = 100000;
 
 # Velocities on a linear geotherm, as (code, points, count): `steps` + 1 points (at most KHANIJ_MAX_PROFILE_STEPS + 1)
 # from the surface to `max_depth_km`, for a gradient in °C/km. The temperature is all it takes into account
-# (simplified): in the top 10 km real velocities grow as pressure closes cracks. KHANIJ_ERR_DOMAIN for negative steps.
+# (simplified): in the top 10 km real velocities grow as pressure closes cracks. KHANIJ_ERR_DOMAIN, without points, for
+# negative steps, a depth that is negative, a number that is not finite, a geotherm that is below −273.15 °C at either
+# end, and a material whose velocities are NaNs.
 #must_use
 fn khanij_velocity_depth_profile(m: *KhanijMaterial, surface_temp_c: f64, gradient_c_per_km: f64, max_depth_km: f64,
   steps): (i64, *KhanijVelocityPoint, i64) {
-    if (steps < 0) { return (KHANIJ_ERR_DOMAIN, 0, 0); }
+    var vp, pe = _khanij_p_wave(m);
+    var vs, se = _khanij_s_wave(m);
+    if (steps < 0 || _khanij_nan(vp) == 1 || _khanij_nan(vs) == 1 || _khanij_finite(surface_temp_c) == 0
+      || _khanij_finite(gradient_c_per_km) == 0 || _khanij_finite(max_depth_km) == 0 || max_depth_km < 0.0) {
+        return (KHANIJ_ERR_DOMAIN, 0, 0);
+    }
+    if (_khanij_above_zero_k(surface_temp_c, 0.0, 0.0) == 0
+      || _khanij_above_zero_k(surface_temp_c, gradient_c_per_km, max_depth_km) == 0) {
+        return (KHANIJ_ERR_DOMAIN, 0, 0);
+    }
     var n = steps;
     if (n > KHANIJ_MAX_PROFILE_STEPS) { n = KHANIJ_MAX_PROFILE_STEPS; }
     var out: *f64 = _khanij_slots(3 * (n + 1));
     if (out == 0) { return (KHANIJ_ERR_OUT_OF_MEMORY, 0, 0); }
-    var vp: f64 = khanij_p_wave_velocity(m);
-    var vs: f64 = khanij_s_wave_velocity(m);
-    if (_khanij_finite(surface_temp_c) == 0) { vp = F64_NAN; vs = F64_NAN; }
+    var zm, ze = _khanij_split(max_depth_km);
+    var gm, ge = _khanij_split(gradient_c_per_km);
     var i = 0;
     while (i <= n) {
-        var z: f64 = 0.0;
+        var zi: f64 = 0.0;                              # the depth, zi·2^ze
         if (i > 0) {
-            var ph, pl = _khanij_two_prod(max_depth_km, f64_from(i));
+            var ph, pl = _khanij_two_prod(zm, f64_from(i));
             var qh, ql = _khanij_dd_div(ph, pl, f64_from(n), 0.0);
-            z = qh;
+            zi = qh;
         }
-        var dt: f64 = gradient_c_per_km * z;            # what the geotherm adds to the surface's temperature
-        out[3 * i] = z;
-        out[3 * i + 1] = vp * _khanij_softening(13.0, dt);
-        out[3 * i + 2] = vs * _khanij_softening(16.0, dt);
+        var dt: f64 = gm * zi;                          # what the depth adds to the temperature, over 2^(ge + ze)
+        out[3 * i] = _khanij_join(zi, ze);
+        out[3 * i + 1] = _khanij_join(vp * _khanij_softening(13.0, dt, ge + ze), pe);
+        out[3 * i + 2] = _khanij_join(vs * _khanij_softening(16.0, dt, ge + ze), se);
         i = i + 1;
     }
     return (KHANIJ_OK, out, n + 1);
 }
 
-# Fills `out` with a material weathered by a fraction w, held to 0 to 1 (simplified): E falls by 90 % of w, the
-# strengths by 95 %, the density by 15 %; ν grows by 30 % (to 0.49 at most) and the expansion by 50 %. The name gains "
-# (weathered N%)". KHANIJ_ERR_DOMAIN for a NaN.
+# "NAME (weathered N%)" as a C string of its own, or 0, for the N nearest 100·w, a half going to the even one.
+#must_use
+fn _khanij_weathered_name(name: cstring, w: f64): cstring {
+    var h, l = _khanij_two_prod(100.0, w);
+    var whole = f64_to(f64_floor(h));
+    var rest: f64 = h - f64_from(whole);
+    if (rest > 0.5 || (rest == 0.5 && (l > 0.0 || (l == 0.0 && (whole & 1) == 1)))) { whole = whole + 1; }
+    var n = strlen(name);
+    var text = alloc(n + 18);
+    if (text == 0) { return 0; }
+    memcpy(text, name, n);
+    memcpy(text + n, " (weathered ", 12);
+    var at = text + n + 12;
+    if (whole >= 100) { store8(at, 48 + whole / 100); at = at + 1; }
+    if (whole >= 10) { store8(at, 48 + whole / 10 % 10); at = at + 1; }
+    store8(at, 48 + whole % 10);
+    memcpy(at + 1, "%)", 3);
+    return text;
+}
+
+# Fills `out` with a material weathered by a fraction w in 0 to 1 (simplified): E falls by 90 % of w, the strengths by
+# 95 %, the density by 15 %; ν grows by 30 %, to 0.49 at most or its own where that is more, and the expansion by 50 %.
+# The name gains " (weathered N%)". KHANIJ_ERR_DOMAIN for another w, a material without a name, one that cannot exist (E
+# and the strengths ≥ 0, ρ > 0, −1 < ν ≤ 0.5, no NaN), and a ν that would fall to −1; KHANIJ_ERR_OUT_OF_MEMORY for no
+# room for the name. `out` is then left as it was.
 fn khanij_weathered_material(m: *KhanijMaterial, weathering_fraction: f64, out: *KhanijMaterial): i64 {
-    if (_khanij_nan(weathering_fraction) == 1) { return KHANIJ_ERR_DOMAIN; }
-    var w: f64 = _khanij_clamp(weathering_fraction, 0.0, 1.0);
-    var pct: f64 = 100.0 * w;
-    var whole = f64_to(f64_floor(pct));
-    var rest: f64 = pct - f64_from(whole);
-    # ties to even, as Rust writes them
-    if (rest > 0.5 || (rest == 0.5 && (whole & 1) == 1)) { whole = whole + 1; }
-    var sb = str_builder_new();
-    if (sb == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
-    str_builder_add_cstr(sb, m.name);
-    str_builder_add_cstr(sb, " (weathered ");
-    str_builder_add_int(sb, whole);
-    str_builder_add_cstr(sb, "%)");
-    var text = str_builder_build(sb);
-    var name = _khanij_text_copy(str_data(text), str_len(text));
-    if (name == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+    var w: f64 = weathering_fraction;
+    if (!(w >= 0.0 && w <= 1.0) || m.name == 0 || _khanij_elastic(m) == 0 || !(m.yield_strength >= 0.0)
+      || !(m.ultimate_tensile_strength >= 0.0) || _khanij_nan(m.thermal_expansion) == 1) {
+        return KHANIJ_ERR_DOMAIN;
+    }
+    var most: f64 = 0.49;
+    if (m.poisson_ratio > most) { most = m.poisson_ratio; }
     var nu: f64 = m.poisson_ratio * (10.0 + 3.0 * w) / 10.0;
-    if (nu > 0.49) { nu = 0.49; }
+    if (nu > most) { nu = most; }
+    if (!(nu > -1.0)) { return KHANIJ_ERR_DOMAIN; }
+    var name = _khanij_weathered_name(m.name, w);
+    if (name == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
     var strength: f64 = f64_fma(-19.0, w, 20.0) / 20.0;
     return _khanij_material_set(out, name, m.youngs_modulus * (f64_fma(-9.0, w, 10.0) / 10.0), nu,
       m.yield_strength * strength,
@@ -508,18 +1051,41 @@ fn khanij_weathered_material(m: *KhanijMaterial, weathering_fraction: f64, out: 
 }
 
 # The years until a rock weathering at a fraction per year yields under what lies on it (simplified): the time to
-# w = (1 − ρgz/σ_y)/0.95. 0 when it yields already. KHANIJ_ERR_DOMAIN when it never does, or the rate is not positive.
+# w = (1 − ρgz/σ_y)/0.95, which is 1 when the load is a twentieth of σ_y. 0 when it yields already. KHANIJ_ERR_DOMAIN
+# when it never does, as without a load, and unless ρ > 0, σ_y ≥ 0, g ≥ 0, z ≥ 0 and the rate is positive.
 #must_use
 fn khanij_time_to_weathering_failure(m: *KhanijMaterial, depth_m: f64, gravity: f64, weathering_rate: f64): (i64, f64) {
-    if (!(weathering_rate > 0.0) || _khanij_nan(m.yield_strength) == 1) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
     var y: f64 = m.yield_strength;
-    if (y <= 0.0) { return (KHANIJ_OK, 0.0); }
-    var ah, al = _khanij_two_prod(m.density, gravity);
-    var bh, bl = _khanij_dd_mul(ah, al, depth_m, 0.0);
-    var dh, dl = _khanij_dd_sub(y, 0.0, bh, bl);
-    var w: f64 = 20.0 * dh / (19.0 * y);
-    if (_khanij_nan(w) == 1 || w >= 1.0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
-    if (w <= 0.0) { return (KHANIJ_OK, 0.0); }
-    var t: f64 = w / weathering_rate;
+    if (!(weathering_rate > 0.0) || !(m.density > 0.0) || !(gravity >= 0.0) || !(depth_m >= 0.0) || !(y >= 0.0)) {
+        return (KHANIJ_ERR_DOMAIN, F64_NAN);
+    }
+    var r, re = _khanij_split(m.density);
+    var g, ge = _khanij_split(gravity);
+    var z, ze = _khanij_split(depth_m);
+    var ym, ye = _khanij_split(y);
+    var load: f64 = r * g * z;                  # over its power of two
+    if (!(load > 0.0) || _khanij_finite(y) == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    if (y == 0.0 || _khanij_finite(load) == 0) { return (KHANIJ_OK, 0.0); }
+    var k = re + ge + ze - ye;                  # the load's power of two over the strength's
+    if (k > 8) { return (KHANIJ_OK, 0.0); }
+    if (k < 0 - 8) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    # exactly: 20 times the load less the strength, then the strength less the load
+    var part: f64[4];
+    var p: f64[9];
+    var work: f64[9];
+    _khanij_product3(r, g, z, &part);
+    var i = 0;
+    while (i < 4) {
+        p[2 * i] = _khanij_join(part[i], k + 4); p[2 * i + 1] = _khanij_join(part[i], k + 2);
+        i = i + 1;
+    }
+    p[8] = -ym;
+    if (_khanij_exact_sign(&p, 9, &work) < 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    i = 0;
+    while (i < 4) { p[i] = _khanij_join(-part[i], k); i = i + 1; }
+    p[4] = ym;
+    var dh, dl = _khanij_exact_sum(&p, 5, &work);
+    if (dh <= 0.0) { return (KHANIJ_OK, 0.0); }
+    var t: f64 = 20.0 * dh / (19.0 * ym) / weathering_rate;
     return (KHANIJ_OK, t);
 }

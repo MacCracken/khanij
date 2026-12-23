@@ -22,7 +22,7 @@ benchmarks.md
 
 # Cyrius port
 /rust-old/target/
-/rust-old/**/__pycache__/
+__pycache__/
 /build/
 # the frozen tree is kept whole, its lock file with it
 !/rust-old/Cargo.lock

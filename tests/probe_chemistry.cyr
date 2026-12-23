@@ -9,6 +9,20 @@ fn ok(e, x: f64): f64 {
     return -987654321.0;
 }
 
+# The same for an integer: KHANIJ_NONE beside an error.
+fn whole(e, k): f64 {
+    if (e == 0) { return f64_from(k); }
+    return f64_from(KHANIJ_NONE);
+}
+
+# The same for the n numbers at o, which a struct or an array held: NaNs beside an error, and none without one.
+fn filled(e, o: *f64, n): i64 {
+    for (var i = 0; i < n; i = i + 1) {
+        if (e != 0) { o[i] = F64_NAN; } else { if (o[i] != o[i]) { o[i] = -987654321.0; } }
+    }
+    return 0;
+}
+
 # gibbs_formation
 fn _case_0(a: *f64, o: *f64): i64 {
     var e, x = khanij_gibbs_formation(thermochem_data_formula(f64_to(a[0]))); o[0] = ok(e, x);
@@ -83,28 +97,64 @@ fn _case_6(a: *f64, o: *f64): i64 {
     return 0;
 }
 
-# gibbs_at_temperature
+# is_reaction_spontaneous
 fn _case_7(a: *f64, o: *f64): i64 {
+    var p: f64[4];
+    var r: f64[4];
+    var q: *i64 = &p;
+    var u: *i64 = &r;
+    q[0] = thermochem_data_formula(f64_to(a[0])); p[1] = a[1]; q[2] = thermochem_data_formula(f64_to(a[2]));
+    p[3] = a[3];
+    u[0] = thermochem_data_formula(f64_to(a[4])); r[1] = a[5]; u[2] = thermochem_data_formula(f64_to(a[6]));
+    r[3] = a[7];
+    var e, x = khanij_is_reaction_spontaneous(_khanij_ptr(&p), 2, _khanij_ptr(&r), 2); o[0] = whole(e, x);
+    return 0;
+}
+
+# equilibrium_of_an_amount
+fn _case_8(a: *f64, o: *f64): i64 {
+    var p: f64[6];
+    var r: f64[4];
+    var q: *i64 = &p;
+    var u: *i64 = &r;
+    q[0] = "CaO(s)"; p[1] = a[0]; q[2] = thermochem_data_formula(f64_to(a[2])); p[3] = a[1]; q[4] = "CO2(g)";
+    p[5] = a[0];
+    u[0] = thermochem_data_formula(f64_to(a[2])); r[1] = a[1]; u[2] = "CaCO3(s)"; r[3] = a[0];
+    var e, x = khanij_equilibrium_temperature(_khanij_ptr(&p), 3, _khanij_ptr(&r), 2); o[0] = ok(e, x);
+    return 0;
+}
+
+# gibbs_at_temperature
+fn _case_9(a: *f64, o: *f64): i64 {
     o[0] = khanij_gibbs_at_temperature(a[0], a[1], a[2]);
     return 0;
 }
 
 # stable_polymorph
-fn _case_8(a: *f64, o: *f64): i64 {
+fn _case_10(a: *f64, o: *f64): i64 {
     var x = thermochem_data_formula(f64_to(a[0]));
     var y = thermochem_data_formula(f64_to(a[1]));
     var e, s = khanij_stable_polymorph(x, y, a[2]);
-    o[0] = f64_from(streq(s, y)); if (streq(x, y) == 1) { o[0] = 0.0; }
+    o[0] = whole(e, 0);
+    if (e == KHANIJ_OK && streq(x, y) == 0) { o[0] = f64_from(streq(s, y)); }
+    if (e != KHANIJ_OK && s != 0) { o[0] = -987654321.0; }
     return 0;
 }
 
 # lattice_energy
-fn _case_9(a: *f64, o: *f64): i64 {
+fn _case_11(a: *f64, o: *f64): i64 {
     var e, x = khanij_lattice_energy(a[0], f64_to(a[1]), f64_to(a[2]), a[3], a[4]); o[0] = ok(e, x);
     return 0;
 }
 
-const CASES = 10;
+# ionic_radius
+fn _case_12(a: *f64, o: *f64): i64 {
+    var h = f64_to(a[0]);
+    var e, x = khanij_ionic_radius(ionic_radius_symbol(h), ionic_radius_charge(h)); o[0] = ok(e, x);
+    return 0;
+}
+
+const CASES = 13;
 
 # How many arguments case c has.
 fn case_inputs(c): i64 {
@@ -115,9 +165,12 @@ fn case_inputs(c): i64 {
     if (c == 4) { return 8; }
     if (c == 5) { return 8; }
     if (c == 6) { return 8; }
-    if (c == 7) { return 3; }
+    if (c == 7) { return 8; }
     if (c == 8) { return 3; }
-    if (c == 9) { return 5; }
+    if (c == 9) { return 3; }
+    if (c == 10) { return 3; }
+    if (c == 11) { return 5; }
+    if (c == 12) { return 1; }
     return 0;
 }
 
@@ -133,6 +186,9 @@ fn case_outputs(c): i64 {
     if (c == 7) { return 1; }
     if (c == 8) { return 1; }
     if (c == 9) { return 1; }
+    if (c == 10) { return 1; }
+    if (c == 11) { return 1; }
+    if (c == 12) { return 1; }
     return 0;
 }
 
@@ -145,9 +201,12 @@ fn case_name(c): cstring {
     if (c == 4) { return "reaction_enthalpy"; }
     if (c == 5) { return "reaction_entropy"; }
     if (c == 6) { return "equilibrium_temperature"; }
-    if (c == 7) { return "gibbs_at_temperature"; }
-    if (c == 8) { return "stable_polymorph"; }
-    if (c == 9) { return "lattice_energy"; }
+    if (c == 7) { return "is_reaction_spontaneous"; }
+    if (c == 8) { return "equilibrium_of_an_amount"; }
+    if (c == 9) { return "gibbs_at_temperature"; }
+    if (c == 10) { return "stable_polymorph"; }
+    if (c == 11) { return "lattice_energy"; }
+    if (c == 12) { return "ionic_radius"; }
     return 0;
 }
 
@@ -172,10 +231,16 @@ fn case_whole(c, input): i64 {
     if (c == 6 && input == 2) { return 76; }
     if (c == 6 && input == 4) { return 76; }
     if (c == 6 && input == 6) { return 76; }
-    if (c == 8 && input == 0) { return 76; }
-    if (c == 8 && input == 1) { return 76; }
-    if (c == 9 && input == 1) { return 4; }
-    if (c == 9 && input == 2) { return 3; }
+    if (c == 7 && input == 0) { return 76; }
+    if (c == 7 && input == 2) { return 76; }
+    if (c == 7 && input == 4) { return 76; }
+    if (c == 7 && input == 6) { return 76; }
+    if (c == 8 && input == 2) { return 76; }
+    if (c == 10 && input == 0) { return 28; }
+    if (c == 10 && input == 1) { return 10; }
+    if (c == 11 && input == 1) { return 4; }
+    if (c == 11 && input == 2) { return 3; }
+    if (c == 12 && input == 0) { return 30; }
     return 0 - 1;
 }
 
@@ -191,5 +256,8 @@ fn case_run(c, a: *f64, o: *f64): i64 {
     if (c == 7) { return _case_7(a, o); }
     if (c == 8) { return _case_8(a, o); }
     if (c == 9) { return _case_9(a, o); }
+    if (c == 10) { return _case_10(a, o); }
+    if (c == 11) { return _case_11(a, o); }
+    if (c == 12) { return _case_12(a, o); }
     return 0;
 }

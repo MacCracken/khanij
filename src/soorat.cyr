@@ -1,36 +1,46 @@
 # soorat.cyr — geology as plain data for soorat, the renderer.
 
-# A map for drawing: `cells` a vec of indexes into `rock_types` row by row (0 for no unit, 65535 for every type past the
-# 65534th), `ages` a vec of Ma (as bits), and `rock_types` a vec of names, the first of them "empty".
+# A map for drawing: `cells` a vec of indexes into `rock_types` row by row (0 for no unit, 65535 for every type past
+# the 65534th), `ages` a vec of Ma (as bits), 0 where there is no unit, which is no age: ask `cells` first; and
+# `rock_types` a vec of names, the first of them "empty".
 struct KhanijGridView { cells; ages; nx; ny; cell_size: f64; rock_types; }
 
-# Fills `out` from a map.
-fn khanij_grid_view(g: *KhanijGeologicGrid, out: *KhanijGridView): i64 {
+# Fills `out` from a map. The names in `rock_types` are the map's own strings. KHANIJ_ERR_DOMAIN, with `out` as it was,
+# for a map whose nx·ny is not the number of its cells, a cell size that is not positive and finite, and a unit whose
+# rock_type is 0 or whose age is negative or not finite.
+fn khanij_grid_view(g: *KhanijGeologicGrid, out: *KhanijGridView): i64 { return _khanij_grid_view(g, 65535, out); }
+
+# The same with `last` for every rock type from that place in the list on.
+fn _khanij_grid_view(g: *KhanijGeologicGrid, last, out: *KhanijGridView): i64 {
+    if (_khanij_grid_whole(g) == 0 || _khanij_positive(g.cell_size_m) == 0) { return KHANIJ_ERR_DOMAIN; }
+    var by = default_alloc();
     var cells = vec_new();
     var ages = vec_new();
     var types = vec_new();
     if (cells == 0 || ages == 0 || types == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
-    var bad = 0;
-    if (vec_push(types, "empty") < 0) { bad = 1; }
+    if (vec_reserve_a(by, cells, g.count) < 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+    if (vec_reserve_a(by, ages, g.count) < 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+    var bad = vec_push_a(by, types, "empty");
     var i = 0;
-    while (i < g.nx * g.ny) {
+    while (i < g.count) {
         var u: *KhanijGeologicUnit = _khanij_ptr(g.cells[i]);
         var id = 0;
         var age: f64 = 0.0;
         if (u != 0) {
             age = u.age_ma;
+            if (u.rock_type == 0 || _khanij_amount(age) == 0) { return KHANIJ_ERR_DOMAIN; }
+            id = 1;                             # not the first, which is for no unit whatever a rock is called
             while (id < vec_len(types)) {
                 if (streq(vec_get(types, id), u.rock_type) == 1) { break; }
                 id = id + 1;
             }
-            if (id == vec_len(types)) { if (vec_push(types, u.rock_type) < 0) { bad = 1; } }
-            if (id > 65535) { id = 65535; }
+            if (id == vec_len(types)) { bad = bad | vec_push_a(by, types, u.rock_type); }
+            if (id > last) { id = last; }
         }
-        if (vec_push(cells, id) < 0) { bad = 1; }
-        if (vec_push(ages, load64(&age)) < 0) { bad = 1; }
+        bad = bad | vec_push_a(by, cells, id) | vec_push_a(by, ages, load64(&age));
+        if (bad != 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
         i = i + 1;
     }
-    if (bad == 1) { return KHANIJ_ERR_OUT_OF_MEMORY; }
     out.cells = cells;
     out.ages = ages;
     out.nx = g.nx;
@@ -44,34 +54,44 @@ fn khanij_grid_view(g: *KhanijGeologicGrid, out: *KhanijGridView): i64 {
 # fractional coordinates each (as bits); a vec of atomic numbers; and a KhanijCrystalSystem.
 struct KhanijCrystalView { lattice_vectors: f64[9]; atom_positions; atom_types; system; }
 
-# Fills `out` with a cell's lattice vectors, a along x and b in the xy plane, and no atoms. KHANIJ_ERR_DOMAIN for angles
-# that no cell has.
+# Fills `out` with a cell's lattice vectors, a along x and b in the xy plane, and no atoms. KHANIJ_ERR_DOMAIN, with
+# `out` as it was, for a cell that khanij_unit_cell_volume refuses and for a `system` that is no KhanijCrystalSystem.
 fn khanij_crystal_view(cell: *KhanijUnitCell, system, out: *KhanijCrystalView): i64 {
-    var vol: f64 = khanij_unit_cell_volume(cell);
-    if (_khanij_positive(vol) == 0) { return KHANIJ_ERR_DOMAIN; }
-    var a: f64[4];
-    var b: f64[4];
-    var g: f64[4];
-    _khanij_sincosd_dd(cell.alpha, 0.0, &a);
-    _khanij_sincosd_dd(cell.beta, 0.0, &b);
-    _khanij_sincosd_dd(cell.gamma, 0.0, &g);
-    # c's y: c·(cos α − cos β·cos γ)/sin γ; its z: the volume over a·b·sin γ
-    var ph, pl = _khanij_dd_mul(b[2], b[3], g[2], g[3]);
-    var dh, dl = _khanij_dd_sub(a[2], a[3], ph, pl);
-    var yh, yl = _khanij_dd_div(dh, dl, g[0], g[1]);
+    if (system < KHANIJ_CUBIC || system > KHANIJ_TRICLINIC) { return KHANIJ_ERR_DOMAIN; }
+    var root: f64[3];
+    if (_khanij_cell_root(cell, &root) == 0) { return KHANIJ_ERR_DOMAIN; }
     var positions = vec_new();
     var types = vec_new();
     if (positions == 0 || types == 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
+    var s: f64[3];                              # sin γ
+    var n: f64[3];                              # cos α − cos β·cos γ
+    var beta: f64[4];
+    var gamma: f64[4];
+    _khanij_sincosd_dd(cell.beta, 0.0, &beta);
+    _khanij_sincosd_dd(cell.gamma, 0.0, &gamma);
+    var least: f64 = 0x39B0000000000000;        # 2^-100: from there up, gamma has the sine in full
+    if (cell.gamma < least) { _khanij_wide_sind(&s, cell.gamma, 0.0, 1); }
+    else { _khanij_wide(&s, gamma[0], gamma[1], 0); }
+    _khanij_cell_lean(cell, &beta, &gamma, &n);
+    _khanij_wide_div(&n, &n, &s);
+    var b, be = _khanij_split(cell.b);
+    var c, ce = _khanij_split(cell.c);
     var v: *f64 = out;
     v[0] = cell.a;
     v[1] = 0.0;
     v[2] = 0.0;
-    v[3] = cell.b * (g[2] + g[3]) + 0.0;
-    v[4] = cell.b * (g[0] + g[1]);
+    v[3] = cell.b * (gamma[2] + gamma[3]) + 0.0;
+    v[4] = _khanij_join(b * (s[0] + s[1]), be + load64(&s + 16));
     v[5] = 0.0;
-    v[6] = cell.c * (b[2] + b[3]) + 0.0;
-    v[7] = cell.c * yh + 0.0;
-    v[8] = vol / (cell.a * cell.b * (g[0] + g[1]));
+    v[6] = cell.c * (beta[2] + beta[3]) + 0.0;
+    v[7] = _khanij_join(c * n[0], ce + load64(&n + 16)) + 0.0;
+    # c's height: the volume over the area a·b·sin γ
+    var p: f64[4];
+    var q: f64[3];
+    p[0] = cell.a; p[1] = cell.b; p[2] = cell.c; p[3] = root[0];
+    q[0] = cell.a; q[1] = cell.b; q[2] = s[0] + s[1];
+    var h, e = _khanij_ratio_split(&p, 4, &q, 3);
+    v[8] = _khanij_join(h, e + load64(&root + 16) - load64(&s + 16));
     out.atom_positions = positions;
     out.atom_types = types;
     out.system = system;
@@ -84,13 +104,16 @@ struct KhanijLayerView { name: cstring; rock_type: cstring; thickness: f64; age_
 # A column for drawing: a vec of KhanijLayerView pointers from the bottom up, and its height in m.
 struct KhanijColumnView { layers; total_height: f64; }
 
-# Fills `out` with those layers and the sum of their thicknesses.
+# Fills `out` with those layers, the caller's own vec, and the sum of their thicknesses. KHANIJ_ERR_DOMAIN, with `out`
+# as it was, for a layer whose thickness or one of whose ages is negative or not finite.
 fn khanij_column_view(layers, out: *KhanijColumnView): i64 {
     var h: f64 = 0.0;
     var l: f64 = 0.0;
     var i = 0;
     while (i < vec_len(layers)) {
         var y: *KhanijLayerView = _khanij_ptr(vec_get(layers, i));
+        if (_khanij_amount(y.thickness) == 0) { return KHANIJ_ERR_DOMAIN; }
+        if (_khanij_amount(y.age_base_ma) == 0 || _khanij_amount(y.age_top_ma) == 0) { return KHANIJ_ERR_DOMAIN; }
         var sh, sl = _khanij_dd_add(h, l, y.thickness, 0.0);
         h = sh; l = sl;
         i = i + 1;
@@ -103,12 +126,15 @@ fn khanij_column_view(layers, out: *KhanijColumnView): i64 {
 # A strike and dip at a point of the map, m, with its dip direction, for a symbol.
 struct KhanijStrikeDipMarker { x: f64; z: f64; strike_deg: f64; dip_deg: f64; dip_direction_deg: f64; }
 
-# Fills `out` for a measurement at (x, z).
+# Fills `out` for a measurement at (x, z). KHANIJ_ERR_DOMAIN, with `out` as it was, for an x, a z or a strike that is
+# not finite, or a dip outside 0 to 90°.
 fn khanij_strike_dip_marker(x: f64, z: f64, s: *KhanijStrikeDip, out: *KhanijStrikeDipMarker): i64 {
+    var d: f64 = khanij_dip_direction(s);
+    if (d != d || _khanij_finite(x) == 0 || _khanij_finite(z) == 0) { return KHANIJ_ERR_DOMAIN; }
     out.x = x;
     out.z = z;
     out.strike_deg = s.strike_deg;
     out.dip_deg = s.dip_deg;
-    out.dip_direction_deg = khanij_dip_direction(s);
+    out.dip_direction_deg = d;
     return KHANIJ_OK;
 }

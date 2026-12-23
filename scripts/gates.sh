@@ -4,69 +4,133 @@
 #   bash scripts/gates.sh                # all of it; the logs are in build/gates/
 #   bash scripts/gates.sh truth suites   # some parts
 #
-#   files     the lock, the generated files, the bundles, format, lint, documentation, the documents' links and code
-#   truth     every numerical function against 800-bit arithmetic under one limit, and bit for bit the same as an x86_64 ELF, an
-#             aarch64 ELF (qemu) and an x86_64 PE (wine) (ADR 002); the values in the register of divergences (ADR 003)
-#   suites    the suites on x86_64, plain and with KHANIJ_LOGGING, and the examples
+#   files     the lock, the tags that lib/ comes from, the generated files, the exact arithmetic's self-check, a truth
+#             case or a suite for every public function, the bundles, format, lint, documentation, the documents' links,
+#             code and versions
+#   truth     every numerical function against exact arithmetic under one limit, on ordinary inputs and on all of
+#             binary64, and bit for bit the same as an x86_64 ELF, an aarch64 ELF (qemu) and an x86_64 PE (wine)
+#             (ADR 002); the values in the register of divergences (ADR 003)
+#   suites    the suites on x86_64, plain and with KHANIJ_LOGGING, the logging suite under KHANIJ_LOG, and the examples
 #   foreign   the suites and the examples on aarch64 and as PE, held to x86_64's output
 #   last      the fuzzers, the benches and `cyrius audit`
 #
-# cyrius steps run one at a time, since builds share lib/ and build/. A bare `cyrius distlib` ends with 1, because a bridge's
-# bundle does not compile without the core's and its library's; the examples build both bridges as a program does.
+# cyrius steps run one at a time, since builds share lib/ and build/. The Python steps read only what no other step
+# writes, so they run beside each other and beside those, with at most JOBS processes in all. A bare `cyrius distlib`
+# ends with 1, because a bridge's bundle does not compile without the core's and its library's; the examples build both
+# bridges as a program does.
 set -u
 cd "$(dirname "$0")/.." || exit 2
 ALL="files truth suites foreign last"
-PARTS=${*:-$ALL}
-for p in $PARTS; do
-    case " $ALL " in *" $p "*) ;; *) echo "usage: bash scripts/gates.sh [$ALL]"; exit 2 ;; esac
+[ $# -gt 0 ] || set -- $ALL
+for p in "$@"; do
+    case " $ALL " in *" ${p:-?} "*) ;; *) echo "usage: bash scripts/gates.sh [$ALL]"; exit 2 ;; esac
 done
+PARTS=$*
 want() { case " $PARTS " in *" $1 "*) return 0 ;; esac; return 1; }
 OUT=build/gates
 mkdir -p "$OUT"
 export WINEDEBUG=-all
 ulimit -c 0
 PY="python3 -I -B"
-ROWS=${ROWS:-300}           # rows a case in the truth gate
+TRUTH="$PY scripts/oracle/truth.py"
+ROWS=${ROWS:-300}           # rows a case in the truth gate, from the case's own range
+RANGE_ROWS=${RANGE_ROWS:-40}            # and from all of binary64
 JOBS=${JOBS:-$(($(nproc) / 2 > 1 ? $(nproc) / 2 : 1))}
+HALF=$((JOBS > 1 ? JOBS / 2 : 1))
 SUITES=$(find tests -name '*.tcyr' | wc -l)
+FUZZERS=$(find tests -name '*.fcyr' | wc -l)
+BENCHES=$(find tests -name '*.bcyr' | wc -l)
+RAN=0
 FAILED=()
+BESIDE=()                   # the steps under way: process, how many processes it may have, when it began, name, pattern
+BUSY=0                      # how many they may have together
 
 fail() { FAILED+=("$1"); echo "    FAILED: $1"; [ -z "${2:-}" ] || tail -12 "$2" | cut -c1-200 | sed 's/^/    | /'; }
 
-# step <name> <pattern its log must have> <command...>
-step() {
-    local name=$1 pattern=$2 rc t=$SECONDS
-    shift 2
-    if declare -F "$1" > /dev/null; then "$@" > "$OUT/$name.log" 2>&1; else timeout --foreground 1200 "$@" > "$OUT/$name.log" 2>&1; fi
-    rc=$?
-    printf '%-22s %4d s  %s\n' "$name" $((SECONDS - t)) "$(grep -E "$pattern" "$OUT/$name.log" | tail -1 | cut -c1-120)"
-    if [ $rc -ne 0 ]; then fail "$name (exit $rc)" "$OUT/$name.log"; return 1; fi
-    grep -qE "$pattern" "$OUT/$name.log" || fail "$name (no verdict)" "$OUT/$name.log"
+verdict() { # verdict <name> <pattern its log must have> <exit status> <seconds>
+    RAN=$((RAN + 1))
+    printf '%-22s %4d s  %s\n' "$1" "$4" "$(grep -E "$2" "$OUT/$1.log" | tail -1 | cut -c1-120)"
+    if [ "$3" -ne 0 ]; then fail "$1 (exit $3)" "$OUT/$1.log"; return 1; fi
+    grep -qE "$2" "$OUT/$1.log" || fail "$1 (no verdict)" "$OUT/$1.log"
 }
 
-source_rules() { # format, lint and documentation of every source
-    local f bad=0
-    for f in src/*.cyr docs/examples/*.cyr tests/*.*cyr; do
-        cyrius fmt --check "$f" > /dev/null 2>&1 || { echo "not formatted: $f"; bad=1; }
-        if cyrius lint "$f" 2>&1 | grep -E 'warn line|error:'; then echo "^ lint: $f"; bad=1; fi
-        if cyrius doc --check "$f" 2>&1 | grep -E ' [1-9][0-9]* undocumented'; then echo "^ undocumented: $f"; bad=1; fi
+room() { # room <n>: waits for the steps beside, the oldest first, until n more processes fit into JOBS or none is left
+    local pid n began name pattern
+    while [ ${#BESIDE[@]} -gt 0 ] && [ $((BUSY + $1)) -gt "$JOBS" ]; do
+        IFS=$'\t' read -r pid n began name pattern <<< "${BESIDE[0]}"
+        wait "$pid"
+        verdict "$name" "$pattern" $? $(($(stat -c %Y "$OUT/$name.log") - began))
+        BESIDE=("${BESIDE[@]:1}")
+        BUSY=$((BUSY - n))
     done
-    [ $bad -eq 0 ] && echo "sources: clean"
+}
+
+# beside <n> <name> <pattern> <command...>: a step of at most n processes that writes nothing but its log, at the same
+# time as the next ones
+beside() {
+    local n=$1 name=$2 pattern=$3
+    shift 3
+    room "$n"
+    timeout 1200 "$@" > "$OUT/$name.log" 2>&1 &         # in a process group of its own, all of which ends with timeout
+    BESIDE+=("$!"$'\t'"$n"$'\t'"$(date +%s)"$'\t'"$name"$'\t'"$pattern")
+    BUSY=$((BUSY + n))
+}
+settle() { room "$JOBS"; }      # waits for all of them
+trap 'for b in "${BESIDE[@]}"; do kill "${b%%$'"'\t'"'*}" 2> /dev/null; done' EXIT
+
+step() { # step <name> <pattern its log must have> <command...>
+    local name=$1 pattern=$2 t rc
+    shift 2
+    room 1
+    t=$SECONDS
+    if declare -F "$1" > /dev/null; then "$@" > "$OUT/$name.log" 2>&1; else timeout --foreground 1200 "$@" > "$OUT/$name.log" 2>&1; fi
+    rc=$?
+    verdict "$name" "$pattern" $rc $((SECONDS - t))
+}
+
+# Format, lint and documentation of every source. Each tool ends with 0 only when it has read every file and has nothing
+# to say.
+sources() {
+    local files=(src/*.cyr docs/examples/*.cyr tests/*.*cyr) bad=0 f
+    cyrius fmt --check "${files[@]}" || { echo "fmt ends with $?"; bad=1; }
+    cyrius lint --exit-with-count "${files[@]}" > "$OUT/lint.txt" 2>&1 || {
+        echo "lint ends with $?"; bad=1
+        awk '/^=== /{at = $3} !/^===|^0 |warnings/{print at ": " $0}' "$OUT/lint.txt"
+    }
+    cyrius doc --check "${files[@]}" > "$OUT/doc.txt" 2>&1 || {
+        echo "doc ends with $?"; bad=1
+        grep -vE '^[0-9]+ documented' "$OUT/doc.txt"
+    }
+    # a private function has its comment too, which `cyrius doc` does not ask for
+    for f in src/*.cyr; do
+        case $f in src/special*) continue ;; esac
+        awk -v file="$f" '/^fn /{if (above !~ /^# /) {print file ":" NR ": no comment above " $2; bad = 1}}
+            !/^#[a-z_]+$/{above = $0} END{exit bad}' "$f" || bad=1
+    done
+    [ $bad -eq 0 ] && echo "sources: ${#files[@]} files, clean"
 }
 
 flags() { case $1 in aarch64) echo --aarch64 ;; pe) echo --win ;; esac; }
 runner() { case $1 in aarch64) echo qemu-aarch64 ;; pe) echo wine ;; esac; }
 
-examples() { # each example on one target prints its .expected
-    local e name
+examples() { # each example on one target ends with 0 and prints its .expected
+    local e name out bad=0
     for e in docs/examples/*.cyr; do
         name=$(basename "$e" .cyr)
+        out=$OUT/$name-$1
         # shellcheck disable=SC2046
-        cyrius build $(flags "$1") "$e" "$OUT/$name-$1" > "$OUT/$name-$1.build" 2>&1 || { cat "$OUT/$name-$1.build"; return 1; }
+        cyrius build $(flags "$1") "$e" "$out" > "$out.build" 2>&1 || {
+            cat "$out.build"; echo "$name on $1 does not build"; bad=1; continue
+        }
         # shellcheck disable=SC2046
-        $(runner "$1") "$OUT/$name-$1" | tr -d '\r' | diff - "docs/examples/$name.expected" || { echo "$name on $1"; return 1; }
+        timeout --foreground 300 $(runner "$1") "$out" > "$out.txt" || {
+            echo "$name on $1 ends with $?"; bad=1; continue
+        }
+        tr -d '\r' < "$out.txt" | diff - "docs/examples/$name.expected" || {
+            echo "$name on $1 prints something else"; bad=1
+        }
     done
-    echo "examples on $1: as expected"
+    [ $bad -eq 0 ] && echo "examples on $1: as expected"
 }
 
 told() { tr -d '\r' < "$1" | grep -E '^===|^[0-9]+ passed|FAIL'; } # what a suite says, without the compiler's notes
@@ -79,15 +143,19 @@ suites() { # suites <target> <options...>
 }
 
 if want files; then
-    step lock 'verified|ok|match' cyrius deps --verify
-    step vendored '2 files, 0 not as recorded' $PY scripts/vendor_pramana.py --check
-    step probe-core 'is current' $PY scripts/oracle/truth.py --probe tests/probe_core.cyr --check
-    step probe-bridge 'is current' $PY scripts/oracle/truth.py --cases cases_chemistry --probe tests/probe_chemistry.cyr --check
-    step golden-core 'is current' $PY scripts/oracle/truth.py --golden tests/golden_core.cyr --check -j "$JOBS"
-    step golden-bridge 'is current' $PY scripts/oracle/truth.py --cases cases_chemistry --golden tests/golden_chemistry.cyr --check
+    beside 1 mpfr 'published values, ok$' $PY scripts/oracle/mp.py
+    beside 1 vendored '2 files and [1-9][0-9]* kernels, 0 not as recorded' $PY scripts/vendor_pramana.py --check
+    beside 1 cover ' 0 by neither' $TRUTH --cover dist/khanij.cyr dist/khanij-chemistry.cyr dist/khanij-fluids.cyr
+    beside 1 probe-core 'is current' $TRUTH --probe tests/probe_core.cyr --check
+    beside 1 probe-bridge 'is current' $TRUTH --cases cases_chemistry --probe tests/probe_chemistry.cyr --check
+    beside "$HALF" golden-core 'is current' $TRUTH --golden tests/golden_core.cyr --check -j "$HALF"
+    beside 1 golden-bridge 'is current' $TRUTH --cases cases_chemistry --golden tests/golden_chemistry.cyr --check -j 1
+    step lock '^[1-9][0-9]* verified, 0 failed' cyrius deps --verify
+    step tags 'exactly what the tags resolve' cyrius deps --locked --features chemistry,fluids
     step bundles 'current: dist/khanij.cyr' cyrius distlib --check
-    step sources 'sources: clean' source_rules
+    step sources 'sources: .*, clean' sources
     step documents 'documents: ' $PY scripts/check_docs.py
+    settle
 fi
 
 if want truth; then
@@ -97,17 +165,24 @@ if want truth; then
         # shellcheck disable=SC2046
         step "bridge-$t" 'OK' cyrius build $(flags $t) tests/probe_bridge.cyr "$OUT/bridge-$t"
     done
-    step truth-core ', ok$' $PY scripts/oracle/truth.py --run "$OUT/probe-x86_64" -n "$ROWS" -j "$JOBS" \
-        --same "qemu-aarch64 $OUT/probe-aarch64" --same "wine $OUT/probe-pe"
-    step truth-register 'rows of the register, 0 wrong' $PY scripts/oracle/truth.py --register docs/adr/003-divergences.md \
+    CORE=(--run "$OUT/probe-x86_64" --same "qemu-aarch64 $OUT/probe-aarch64" --same "wine $OUT/probe-pe" -j "$HALF")
+    BRIDGE=(--cases cases_chemistry --run "$OUT/bridge-x86_64" --same "qemu-aarch64 $OUT/bridge-aarch64" \
+        --same "wine $OUT/bridge-pe" -j "$HALF")
+    beside "$HALF" truth-core ', ok$' $TRUTH "${CORE[@]}" -n "$ROWS"
+    beside "$HALF" truth-range ', ok$' $TRUTH "${CORE[@]}" --range -n "$RANGE_ROWS"
+    beside 1 truth-register 'rows of the register, 0 wrong' $TRUTH --register docs/adr/003-divergences.md \
         --run "$OUT/probe-x86_64"
-    step truth-bridge ', ok$' $PY scripts/oracle/truth.py --cases cases_chemistry --run "$OUT/bridge-x86_64" -n "$ROWS" -j "$JOBS" \
-        --same "qemu-aarch64 $OUT/bridge-aarch64" --same "wine $OUT/bridge-pe"
+    beside 1 truth-register-bridge 'rows of the register, 0 wrong' $TRUTH --cases cases_chemistry \
+        --register docs/adr/003-divergences.md --run "$OUT/bridge-x86_64"
+    beside "$HALF" truth-bridge ', ok$' $TRUTH "${BRIDGE[@]}" -n "$ROWS"
+    beside "$HALF" truth-bridge-range ', ok$' $TRUTH "${BRIDGE[@]}" --range -n "$RANGE_ROWS"
+    settle
 fi
 
 if want suites || want foreign; then suites x86_64; fi
 if want suites; then
     suites logging -D KHANIJ_LOGGING
+    step log-variable '^[1-9][0-9]* passed, 0 failed' env KHANIJ_LOG=error cyrius test tests/logging.tcyr
     step examples-x86_64 'as expected' examples x86_64
 fi
 if want foreign; then
@@ -118,13 +193,14 @@ if want foreign; then
 fi
 
 if want last; then
-    step fuzz '2 passed, 0 failed' cyrius fuzz --poison --bounds
-    step bench '2 passed, 0 failed' cyrius bench
-    step audit 'audit|clean|ok' cyrius audit
+    step fuzz "$FUZZERS passed, 0 failed" cyrius fuzz --poison --bounds
+    step bench "$BENCHES passed, 0 failed" cyrius bench
+    step audit 'ok: docs complete' cyrius audit
 fi
 
 if [ ${#FAILED[@]} -gt 0 ]; then
     printf 'FAILED: %s\n' "${FAILED[@]}"
     exit 1
 fi
-echo "every gate of: $PARTS"
+[ $RAN -gt 0 ] || { echo "no gate ran"; exit 1; }
+echo "every gate of: $PARTS ($RAN steps)"

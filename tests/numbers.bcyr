@@ -1,12 +1,51 @@
-# numbers.bcyr — every numerical function, at the first row the truth gate keeps for it in tests/golden_core.cyr, called
-# through the probe's table: a figure to compare with the same figure of an earlier run (scripts/bench-history.sh), not
-# with another library.
+# numbers.bcyr — every numerical function, at the first row with an answer that tests/golden_core.cyr has for it, called
+# through the probe's table, and three types as JSON: a figure to compare with the same figure of an earlier run
+# (scripts/bench-history.sh), not with another library.
 
 include "dist/khanij.cyr"
 include "tests/probe_core.cyr"
 include "tests/golden_core.cyr"
+include "tests/json_documents.cyr"
 
 const WINDOWS = 9;          # the least of them is the one to read on a busy computer
+
+# 1 for a row of the golden table, from the word `at` on, whose answers are numbers.
+fn answers(at): i64 {
+    var c = golden[at];
+    var from = at + 1 + case_inputs(c);
+    for (var k = 0; k < case_outputs(c); k = k + 1) {
+        if (golden[from + 2 * k] == load64(&F64_NAN)) { return 0; }
+    }
+    return 1;
+}
+
+# 1 where row r, from the word `at` on, has another of its case after it.
+fn follows(at, r): i64 {
+    var c = golden[at];
+    if (r + 1 == GOLDEN_ROWS) { return 0; }
+    return golden[at + 1 + case_inputs(c) + 2 * case_outputs(c)] == c;
+}
+
+# Times a type's document, written and read.
+fn json(type, writes: cstring, reads: cstring): i64 {
+    var doc = json_document(type);
+    var n = strlen(doc);
+    var e, v = khanij_from_json(type, doc, n);
+    var b = bench_new(writes);
+    for (var w = 0; w < WINDOWS; w = w + 1) {
+        bench_batch_start(b);
+        for (var i = 0; i < 64; i = i + 1) { var e2, text = khanij_to_json(type, v); }
+        bench_batch_stop(b, 64);
+    }
+    bench_report(b);
+    b = bench_new(reads);
+    for (var w = 0; w < WINDOWS; w = w + 1) {
+        bench_batch_start(b);
+        for (var i = 0; i < 64; i = i + 1) { var e3, back = khanij_from_json(type, doc, n); }
+        bench_batch_stop(b, 64);
+    }
+    return bench_report(b);
+}
 
 # Times each bench.
 fn main(): i64 {
@@ -16,7 +55,7 @@ fn main(): i64 {
     var at = 0;
     for (var r = 0; r < GOLDEN_ROWS; r = r + 1) {
         var c = golden[at];
-        if (c != last) {
+        if (c != last && (answers(at) == 1 || follows(at, r) == 0)) {
             var b = bench_new(case_name(c));
             var calls = 512;
             if (streq(case_name(c), "intrusion_cooling_time") == 1) { calls = 32; }
@@ -26,10 +65,13 @@ fn main(): i64 {
                 bench_batch_stop(b, calls);
             }
             bench_report(b);
+            last = c;
         }
-        last = c;
         at = at + 1 + case_inputs(c) + 2 * case_outputs(c);
     }
+    json(KHANIJ_JSON_FORMULA, "formula_to_json", "formula_from_json");
+    json(KHANIJ_JSON_MINERAL, "mineral_to_json", "mineral_from_json");
+    json(KHANIJ_JSON_WEATHERING_REACTION, "weathering_reaction_to_json", "weathering_reaction_from_json");
     return 0;
 }
 

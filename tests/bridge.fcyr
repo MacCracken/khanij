@@ -1,0 +1,8 @@
+# bridge.fcyr — the same as numbers.fcyr for the bridge to kimiya (fuzz_driver.cyr).
+
+include "lib/hisab.cyr"
+include "lib/kimiya.cyr"
+include "dist/khanij.cyr"
+include "src/chemistry.cyr"
+include "tests/probe_chemistry.cyr"
+include "tests/fuzz_driver.cyr"

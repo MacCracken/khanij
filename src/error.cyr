@@ -5,8 +5,9 @@
 #     var e, age = khanij_c14_age(0.5);
 #     if (e != KHANIJ_OK) { … }
 #
-# The value beside an error is a NaN (or 0 for a pointer), so it cannot pass for a result. Codes 1 to 4 are the Rust
-# crate's `KhanijError` variants in order; the others are the port's. They are append-only and never renumbered.
+# The value beside an error is a NaN, KHANIJ_NONE for a class, or 0 for a pointer, so it cannot pass for a result. Codes
+# 1 to 4 are the Rust crate's `KhanijError` variants in order; the others are the port's. They are append-only and never
+# renumbered.
 
 enum KhanijErrorCode {
     KHANIJ_OK = 0;

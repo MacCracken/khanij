@@ -31,8 +31,8 @@ Include:
 
 ## Scope
 
-This policy covers the khanij library, its bundles and its published API. Vulnerabilities in
-upstream dependencies should be reported to the respective maintainers; we will
+This policy covers the khanij library, its bundles and its published API. Vulnerabilities in the vendored
+libraries (the Cyrius standard library, hisab, kimiya and pravash) should be reported to their maintainers; we will
 track and update our dependency pins as fixes become available.
 
 Security concerns for this library primarily involve:
@@ -40,10 +40,15 @@ Security concerns for this library primarily involve:
 - **Text from outside**: formulas and JSON documents that crash the parsers or make them read or write out of bounds
 - **Denial of service**: Inputs that cause excessive computation or memory usage
 - **Numerical overflow**: Calculations that produce incorrect results silently
-- **Dependency vulnerabilities**: Issues in upstream crates
+- **Dependency vulnerabilities**: Issues in the vendored libraries in `lib/`
+- **The build**: anything that lets someone else change what CI builds or releases
 
-CI fuzzes both parsers with bounds checks and poisoned memory, and checks every
-vendored library in `lib/` against `cyrius.lock`.
+CI fuzzes the parsers, the numerical functions and the bridge to kimiya with bounds checks and poisoned memory, checks every
+vendored library in `lib/` against `cyrius.lock` and against the tags it came from, and holds the toolchain it downloads to a
+sha256 in the repository. Only the job that publishes a release has a token that writes.
+
+A pointer or a count that a program passes is trusted, unless a function's comment says that it refuses 0. Text from outside
+belongs in `khanij_formula_parse` and `khanij_from_json`, which take any bytes.
 
 ## Disclosure
 

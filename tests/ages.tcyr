@@ -1,0 +1,392 @@
+# ages.tcyr — decay, isochrons, closure temperatures and the time scale: the answers at the limits, and what is refused.
+# The numbers are exact mathematics rounded to a double, by scripts/oracle/mp.py, or follow from the source named there.
+
+include "dist/khanij.cyr"
+
+# Within the error limit of every function, 16 units in the last place.
+fn near(got: f64, want: f64, what: cstring): i64 {
+    var d: f64 = got - want;
+    var limit: f64 = want * 0.0000000000000035;
+    return assert(d <= limit && -d <= limit, what);
+}
+# The very double.
+fn is(got: f64, want: f64, what: cstring): i64 { return assert(got == want, what); }
+# The one NaN of the library, to the bit.
+fn nan(x: f64, what: cstring): i64 {
+    var one: f64 = F64_NAN;
+    return assert_eq(load64(&x), load64(&one), what);
+}
+# Refused: the code for a bad argument, and a NaN.
+fn no(e, x: f64, what: cstring): i64 {
+    assert_eq(e, KHANIJ_ERR_DOMAIN, what);
+    return nan(x, "... with a NaN");
+}
+
+# A NaN whose sign and payload are not the library's.
+fn other_nan(): f64 { return 0xFFF8000000000123; }
+
+# λ, t½ and the fractions that are left.
+fn test_decay(): i64 {
+    test_group("decay");
+    is(khanij_parent_remaining(0.0, 100.0), 1.0, "without decay all of the parent stays");
+    is(khanij_parent_remaining(0.1, 0.0), 1.0, "... and at the start");
+    is(khanij_parent_remaining(0.1, F64_INFINITY), 0.0, "in the end nothing");
+    nan(khanij_parent_remaining(0.0001, -1000.0), "a time before the start");
+    nan(khanij_parent_remaining(-0.0001, 1000.0), "a negative decay constant");
+    nan(khanij_parent_remaining(-0.0001, -1000.0), "... that a negative time does not hide");
+    nan(khanij_parent_remaining(0.0, F64_INFINITY), "no decay for ever");
+    nan(khanij_parent_remaining(F64_INFINITY, 0.0), "decay at once, at the start");
+    nan(khanij_parent_remaining(other_nan(), 0.0), "a NaN of another sign");
+    is(khanij_half_life(0.0), F64_INFINITY, "what does not decay has no end");
+    is(khanij_half_life(-0.0), F64_INFINITY, "... whatever the sign of its 0");
+    is(khanij_half_life(F64_INFINITY), 0.0, "what decays at once");
+    nan(khanij_half_life(-0.0001), "a negative constant");
+    nan(khanij_half_life(other_nan()), "a NaN of another sign");
+    is(khanij_decay_constant(-0.0), F64_INFINITY, "a half-life of 0");
+    nan(khanij_decay_constant(-5700.0), "a negative half-life");
+    is(khanij_c14_fraction_remaining(0.0), 1.0, "carbon of today");
+    is(khanij_c14_fraction_remaining(5700.0), 0.5, "... after one half-life");
+    is(khanij_c14_fraction_remaining(17100.0), 0.125, "... after three");
+    is(khanij_c14_fraction_remaining(F64_INFINITY), 0.0, "... in the end");
+    nan(khanij_c14_fraction_remaining(-5700.0), "carbon of the future");
+    nan(khanij_c14_fraction_remaining(other_nan()), "a NaN of another sign");
+    var e, t = khanij_c14_age(0.25);
+    assert(e == KHANIJ_OK && t == 11400.0, "a quarter is two half-lives");
+    e, t = khanij_c14_age(0.35);
+    near(t, 8633.067085129622, "35 % of modern carbon");
+    return 0;
+}
+
+# Ages from a ratio, up to both ends of the range of a double.
+fn test_ratios(): i64 {
+    test_group("ages from a ratio");
+    for (var s = 0; s <= KHANIJ_LU176_HF176; s = s + 1) {
+        var e, t = khanij_isotope_age(s, 0.0);
+        assert(e == KHANIJ_OK && t == 0.0, "no daughter is no age");
+        e, t = khanij_isotope_age(s, F64_INFINITY); no(e, t, "no parent");
+        e, t = khanij_isotope_age(s, -0.001); no(e, t, "a negative ratio");
+        e, t = khanij_isotope_age(s, other_nan()); no(e, t, "a NaN");
+        e, t = khanij_isotope_age(s, khanij_isotope_branching_fraction(s));
+        near(t, khanij_isotope_half_life_years(s), "half of the parent's daughters are there after a half-life");
+    }
+    var e, t = khanij_isotope_age(KHANIJ_K40_AR40, 1.0);
+    near(t, 4248998737.0118403, "as much argon as potassium");
+    e, t = khanij_isotope_age(KHANIJ_K40_AR40, _khanij_join(1.0, 1023));
+    assert_eq(e, KHANIJ_OK, "a ratio whose product with 5.543 has no double");
+    near(t, 1283321497574.2231, "... has an age");
+    e, t = khanij_isotope_age(KHANIJ_C14, _khanij_join(1.0, 1023));
+    near(t, 5831100.0, "1023 half-lives");
+    e, t = khanij_isotope_age(KHANIJ_SM147_ND143, 0.02);
+    near(t, 3035350597.207191, "neodymium in a rock of 3 Ga");
+    e, t = khanij_isotope_age(-1, 1.0); no(e, t, "system -1");
+    e, t = khanij_isotope_age(7, 1.0); no(e, t, "system 7");
+    e, t = khanij_isotope_age(7, _khanij_join(1.0, 1023)); no(e, t, "... at any ratio");
+    nan(khanij_isotope_decay_constant(-1), "the constant of system -1");
+    nan(khanij_isotope_half_life_years(7), "the half-life of system 7");
+    nan(khanij_isotope_branching_fraction(-1), "the share of system -1");
+    nan(khanij_isotope_branching_fraction(7), "... of system 7");
+    nan(khanij_isotope_branching_fraction(99), "... of system 99");
+    is(khanij_isotope_branching_fraction(KHANIJ_LU176_HF176), 1.0, "... of the last system");
+    var a, b = khanij_isotope_useful_range(7);
+    nan(a, "system 7 is useful from"); nan(b, "... to");
+    a, b = khanij_isotope_useful_range(-1);
+    nan(a, "system -1 is useful from"); nan(b, "... to");
+    return 0;
+}
+
+var level: f64[6] = {1.0, 4.0, 3.0, 0.0, 8.0, 3.0};
+var level_six: f64[12] = {2.0, 0.7060546875, 2.375, 0.7060546875, 3.125, 0.7041015625, 1.75, 0.703125, 2.25,
+    0.7060546875, 0.375, 0.705078125};
+# Two samples measured three times, with the same three daughter ratios.
+var twice: f64[12] = {6.3, 0.748, 6.3, 0.792, 6.3, 0.741, 0.4, 0.748, 0.4, 0.792, 0.4, 0.741};
+var twice_more: f64[12] = {5.7, 0.702, 5.7, 0.757, 5.7, 0.723, 0.1, 0.702, 0.1, 0.757, 0.1, 0.723};
+# Slopes of about ±3e-32, the least that three points on this scale can have.
+var least_rise: f64[6] = {0.0, 0.04091888143689848, 2.3705644148430993, 0.02804827581791136, 0.5216924447220874, 0.0};
+var least_fall: f64[6] = {0.0, 0.0541934471257971, 3.1089388710459724, 0.03638484269368891, 0.6375963746316566, 0.0};
+var same_y: f64[4] = {0.0, 0.7, 1.0, 0.7};
+var one_x: f64[6] = {1.5, 0.7, 1.5, 0.71, 1.5, 0.72};
+var falling: f64[4] = {0.0, 0.7, 1.0, 0.6};
+var rising: f64[4] = {1.0, 0.7, 2.0, 0.8};
+var steep: f64[4] = {1.0, 0.25, 2.0, 2.5};
+var argon: f64[6] = {1000.0, 300.0, 5000.0, 320.0, 20000.0, 395.5};
+var close_x: f64[6] = {1.0, 0.7, 1.00000005, 0.7000000005, 1.0000001, 0.700000001};
+
+const MANY = 4000;
+var many: f64[8000];
+
+# An isochron through the points at `p`: its age and its initial ratio.
+fn isochron(system, p, n, age: f64, initial: f64, what: cstring): i64 {
+    var e, t, b = khanij_isochron_age(system, _khanij_ptr(p), n);
+    assert_eq(e, KHANIJ_OK, what);
+    if (age == 0.0) { is(t, 0.0, "... its age"); } else { near(t, age, "... its age"); }
+    var d: f64 = b - initial;
+    var limit: f64 = _khanij_abs(initial) * 0.0000000000000035;
+    return assert(d <= limit && -d <= limit, "... its initial ratio");
+}
+
+# Points that make no isochron: a code, and a NaN for both numbers.
+fn none(system, p, n, what: cstring): i64 {
+    var e, t, b = khanij_isochron_age(system, _khanij_ptr(p), n);
+    no(e, t, what);
+    return nan(b, "... and no initial ratio");
+}
+
+# Lines that lie level, rise, fall or stand upright, and coordinates that are no ratios.
+fn test_isochrons(): i64 {
+    test_group("isochrons");
+    isochron(KHANIJ_RB87_SR87, &level, 3, 0.0, 2.3333333333333335, "three points with a slope of 0");
+    isochron(KHANIJ_RB87_SR87, &level_six, 6, 0.0, 0.705078125, "six points with a slope of 0");
+    isochron(KHANIJ_RB87_SR87, &same_y, 2, 0.0, 0.7, "two points of one height");
+    isochron(KHANIJ_RB87_SR87, &twice, 6, 0.0, 0.7603333333333333, "two samples with the same analyses");
+    isochron(KHANIJ_RB87_SR87, &twice_more, 6, 0.0, 0.7273333333333333, "... and two others");
+    var least: f64 = 0.0000000000000000000022741565342567886;
+    isochron(KHANIJ_RB87_SR87, &least_rise, 3, least, 0.022989052418269946, "the least rise");
+    none(KHANIJ_RB87_SR87, &least_fall, 3, "the least fall");
+    isochron(KHANIJ_K40_AR40, &argon, 3, 84532809.0560303, 294.921926910299, "a tenth of potassium makes argon");
+    isochron(KHANIJ_RB87_SR87, &close_x, 3, 712162300.7872039, 0.6899999991784349, "ratios 1 in 10 million apart");
+    isochron(KHANIJ_RB87_SR87, &steep, 2, 84358359314.46078, -2.0, "a line that starts below 0");
+    for (var s = 0; s <= KHANIJ_LU176_HF176; s = s + 1) {
+        none(s, &rising, 1, "one point");
+        none(s, &rising, 0, "no point");
+        none(s, &rising, -2, "fewer than none");
+        none(s, &one_x, 3, "points with one x");
+        none(s, &falling, 2, "a falling line");
+    }
+    none(-1, &rising, 2, "system -1");
+    none(7, &rising, 2, "system 7");
+    var p: f64[8];
+    for (var k = 0; k < 4; k = k + 1) {
+        for (var j = 0; j < 4; j = j + 1) { p[j] = rising[j]; }
+        p[k] = other_nan(); none(KHANIJ_RB87_SR87, &p, 2, "a NaN");
+        p[k] = F64_INFINITY; none(KHANIJ_RB87_SR87, &p, 2, "an infinity");
+        p[k] = -0.5; none(KHANIJ_RB87_SR87, &p, 2, "a negative ratio");
+    }
+    var start: f64 = 0.5999999999999999;
+    for (var j = 0; j < 4; j = j + 1) { p[j] = _khanij_join(rising[j], 1020); }
+    isochron(KHANIJ_RB87_SR87, &p, 2, 6821513012.047305, _khanij_join(start, 1020), "ratios near the greatest double");
+    for (var j = 0; j < 4; j = j + 1) { p[j] = _khanij_join(rising[j], 0 - 1000); }
+    isochron(KHANIJ_RB87_SR87, &p, 2, 6821513012.047305, _khanij_join(start, 0 - 1000), "... and near the least");
+    p[0] = _khanij_join(1.0, 1000); p[1] = 0.7; p[2] = _khanij_join(1.0, 1001); p[3] = 0.7;
+    isochron(KHANIJ_RB87_SR87, &p, 2, 0.0, 0.7, "a level line far out");
+    p[0] = _khanij_join(1.0, 0 - 1000); p[1] = _khanij_join(1.0, 1000);
+    p[2] = _khanij_join(1.0, 0 - 999); p[3] = p[1];
+    isochron(KHANIJ_RB87_SR87, &p, 2, 0.0, p[1], "... and one far up");
+    p[0] = 1.0; p[1] = 0.7; p[2] = 2.0; p[3] = 0.8; p[4] = 3.0; p[5] = 0.95;
+    p[6] = _khanij_join(1.0, 133); p[7] = _khanij_join(1.0, 126);
+    isochron(KHANIJ_RB87_SR87, &p, 4, 556981136.7059082, 0.8010416666666667, "one point far beyond the others");
+    p[0] = _khanij_join(1.9999999999999998, 1023); p[1] = p[0];
+    p[2] = _khanij_join(1.0, 0 - 1074); p[3] = p[2]; p[4] = 0.0; p[5] = 1.0; p[6] = 1.0; p[7] = 0.3;
+    isochron(KHANIJ_RB87_SR87, &p, 4, 49609732361.86267, 0.09999999999999999, "the greatest double and the least");
+    var all: f64 = _khanij_join(1.9999999999999998, 17); # all of its 53 bits are 1
+    for (var j = 0; j < MANY; j = j + 1) { many[2 * j] = all; many[2 * j + 1] = 0.5 * all; }
+    many[2 * MANY - 2] = 0.0; many[2 * MANY - 1] = 0.0;
+    isochron(KHANIJ_RB87_SR87, &many, MANY, 29019833102.50246, 0.0, "4000 points at the two ends of a line");
+    return 0;
+}
+
+# A pair that no source gives a temperature for.
+fn unknown(system, mineral: cstring): i64 {
+    var e, t = khanij_closure_temperature(system, mineral);
+    assert_eq(e, KHANIJ_ERR_NOT_FOUND, mineral);
+    return nan(t, "... has no temperature");
+}
+
+# Which pairs have a closure temperature, and which system closes first. tables.tcyr has the values.
+fn test_closure(): i64 {
+    test_group("closure temperatures");
+    unknown(KHANIJ_K40_AR40, "microcline");
+    unknown(KHANIJ_K40_AR40, "sanidine");
+    unknown(KHANIJ_RB87_SR87, "feldspar");
+    unknown(KHANIJ_RB87_SR87, "K-feldspar");
+    unknown(KHANIJ_RB87_SR87, "orthoclase");
+    unknown(KHANIJ_K40_AR40, "garnet");
+    unknown(KHANIJ_C14, "garnet");
+    unknown(7, "garnet");
+    unknown(-1, "zircon");
+    unknown(KHANIJ_U238_PB206, "");
+    var e, nd = khanij_closure_temperature(KHANIJ_SM147_ND143, "garnet");
+    var f, hf = khanij_closure_temperature(KHANIJ_LU176_HF176, "garnet");
+    assert(e == KHANIJ_OK && f == KHANIJ_OK && hf > nd, "hafnium stays in a garnet that neodymium leaves");
+    return 0;
+}
+
+# The closure temperature, °C, by the equation of Dodson 1973 for cooling by 10 °C/Ma, from the activation energy in
+# J/mol, D₀ in cm²/s and the radius in µm. `shape` is 55 for a sphere and 27 for a cylinder.
+fn dodson(energy: f64, d0: f64, radius_um: f64, shape: f64): f64 {
+    var gas: f64 = 8.314462618;
+    var degree_s: f64 = 100000.0 * 31557600.0; # one degree in 100,000 years
+    var c: f64 = shape * gas * d0 * 100000000.0 / (radius_um * radius_um) * degree_s / energy;
+    var t: f64 = 900.0;
+    for (var i = 0; i < 60; i = i + 1) { t = energy / (gas * ganita_f64_ln_cr(c * t * t)); }
+    return t - 273.15;
+}
+
+# low ≤ x ≤ high; a NaN is between no two numbers.
+fn between(x: f64, low: f64, high: f64, what: cstring): i64 { return assert(x >= low && x <= high, what); }
+
+# The table's value, or a NaN.
+fn closes(system, mineral: cstring): f64 {
+    var e, t = khanij_closure_temperature(system, mineral);
+    return t;
+}
+
+# The table and the numbers in its comment follow from the measured diffusion that the comment names.
+fn test_diffusion(): i64 {
+    test_group("closure by Dodson's equation");
+    between(dodson(550000.0, 1100.0, 100.0, 55.0), 993.5, 994.5, "lead in zircon of 100 µm, Cherniak & Watson 2001");
+    assert(closes(KHANIJ_U238_PB206, "zircon") < 994.0, "... for which the table has a lower bound");
+    var t: f64 = dodson(268000.0, 0.06, 500.0, 55.0);
+    between(closes(KHANIJ_K40_AR40, "hornblende") - t, -1.0, 1.0, "argon in hornblende, Reiners & Brandon 2006");
+    t = dodson(197000.0, 0.075, 750.0, 55.0);
+    between(closes(KHANIJ_K40_AR40, "biotite") - t, -1.0, 1.0, "... in biotite, as a sphere of 750 µm");
+    t = dodson(183000.0, 0.0098, 10.0, 55.0);
+    between(closes(KHANIJ_K40_AR40, "orthoclase") - t, -1.0, 1.0, "... in orthoclase");
+    between(dodson(183000.0, 0.0098, 1.0, 55.0), 177.5, 178.5, "... in domains of 1 µm");
+    between(dodson(183000.0, 0.0098, 100.0, 55.0), 276.5, 277.5, "... and of 100 µm");
+    var feldspar: KhanijMineral;
+    assert_eq(khanij_mineral_feldspar(&feldspar), KHANIJ_OK, "the preset feldspar");
+    assert_streq(feldspar.formula, "KAlSi₃O₈", "... is a K-feldspar");
+    var name = feldspar.name;
+    assert(closes(KHANIJ_K40_AR40, name) == closes(KHANIJ_K40_AR40, "orthoclase"), "... that closes as orthoclase");
+    # 63 kcal/mol at 10 kbar, less 14 cm³/mol times the 5 kbar between.
+    t = dodson(263592.0 - 7000.0, 2.3, 100.0, 55.0);
+    between(closes(KHANIJ_K40_AR40, "muscovite") - t, -1.0, 1.0, "... in muscovite at 5 kbar, Harrison et al. 2009");
+    t = dodson(228446.4, 0.000127, 100.0, 27.0);
+    between(t, 499.0, 504.0, "lead in apatite, Cherniak et al. 1991");
+    between(closes(KHANIJ_U238_PB206, "apatite") - t, -5.0, 5.0, "... is the table's");
+    t = dodson(592000.0, 9400.0, 10.0, 55.0);
+    between(closes(KHANIJ_U238_PB206, "monazite"), 900.0, t, "... in monazite, a lower bound, Cherniak et al. 2004");
+    # A titanite 200 µm across, whose core kept an old age at 750 to 800 °C for 20 to 40 Ma, has D < 4e-25 m²/s there
+    # (Garber et al. 2017, in Smye et al. 2018). At another temperature the limit is this D₀'s, with the energy for
+    # strontium.
+    t = dodson(415000.0, 6.145, 100.0, 55.0);
+    between(t, 789.5, 791.0, "lead in natural titanite of 100 µm closes above about this");
+    between(dodson(328444.0, 0.0002343, 100.0, 55.0), 793.5, 795.5, "... or this, with the energy of Cherniak 1993");
+    between(closes(KHANIJ_U238_PB206, "titanite"), 750.0, t, "... the table's lower bound, Moser et al. 2022");
+    between(dodson(328444.0, 1.11, 100.0, 55.0), 602.5, 604.0, "... and by the experiments of Cherniak 1993");
+    between(dodson(415000.0, 2.6915, 100.0, 55.0), 808.0, 809.5, "strontium in titanite, Cherniak 1995");
+    # Bloch et al. 2020: log₁₀ D₀ in m²/s is −10.24 for the fast mechanism, −9.28 for the slow one, −8.85 for hafnium.
+    var small: f64 = dodson(221057.0, 0.0000005754399, 500.0, 55.0);
+    var large: f64 = dodson(221057.0, 0.0000005754399, 1000.0, 55.0);
+    between(small, 677.5, 678.5, "neodymium in garnet, fast, 0.5 mm"); between(large, 724.0, 725.0, "... 1 mm");
+    between(closes(KHANIJ_SM147_ND143, "garnet"), small, large, "... is the table's");
+    between(dodson(265200.0, 0.000005248075, 500.0, 55.0), 780.0, 880.0, "... slow, 0.5 mm, at the surface");
+    between(dodson(265200.0 + 10800.0, 0.000005248075, 1000.0, 55.0), 780.0, 880.0, "... slow, 1 mm, 1 GPa");
+    small = dodson(299344.0, 0.00001412538, 500.0, 55.0);
+    large = dodson(299344.0, 0.00001412538, 1000.0, 55.0);
+    between(small, 879.5, 880.5, "hafnium in garnet, 0.5 mm"); between(large, 929.5, 930.5, "... 1 mm");
+    between(closes(KHANIJ_LU176_HF176, "garnet"), small, large, "... is the table's");
+    return 0;
+}
+
+# Every unit on both sides of its table's ends.
+fn test_units(): i64 {
+    test_group("the units of the time scale");
+    var t: KhanijTimeInterval;
+    t.start_ma = 77.0;
+    assert_eq(khanij_eon_interval(-1, &t), KHANIJ_ERR_NOT_FOUND, "eon -1");
+    assert_eq(khanij_eon_interval(KHANIJ_EONS, &t), KHANIJ_ERR_NOT_FOUND, "one eon too many");
+    assert_eq(khanij_era_interval(-1, &t), KHANIJ_ERR_NOT_FOUND, "era -1");
+    assert_eq(khanij_era_interval(KHANIJ_ERAS, &t), KHANIJ_ERR_NOT_FOUND, "one era too many");
+    assert_eq(khanij_period_interval(-1, &t), KHANIJ_ERR_NOT_FOUND, "period -1");
+    assert_eq(khanij_period_interval(KHANIJ_PERIODS, &t), KHANIJ_ERR_NOT_FOUND, "one period too many");
+    assert_eq(khanij_epoch_interval(-1, &t), KHANIJ_ERR_NOT_FOUND, "epoch -1");
+    assert_eq(khanij_epoch_interval(KHANIJ_EPOCHS, &t), KHANIJ_ERR_NOT_FOUND, "one epoch too many");
+    is(t.start_ma, 77.0, "... and the interval stays as it was");
+    assert_eq(khanij_era_eon(-1), KHANIJ_NONE, "the eon of era -1");
+    assert_eq(khanij_era_eon(KHANIJ_ERAS), KHANIJ_NONE, "... of one era too many");
+    assert_eq(khanij_era_eon(KHANIJ_ERAS - 1), KHANIJ_EON_PHANEROZOIC, "... of the last");
+    assert_eq(khanij_period_era(-1), KHANIJ_NONE, "the era of period -1");
+    assert_eq(khanij_period_era(KHANIJ_PERIODS), KHANIJ_NONE, "... of one period too many");
+    assert_eq(khanij_period_era(KHANIJ_PERIODS - 1), KHANIJ_ERA_CENOZOIC, "... of the last");
+    assert_eq(khanij_epoch_period(-1), KHANIJ_NONE, "the period of epoch -1");
+    assert_eq(khanij_epoch_period(KHANIJ_EPOCHS), KHANIJ_NONE, "... of one epoch too many");
+    assert_eq(khanij_epoch_period(KHANIJ_EPOCHS - 1), KHANIJ_PERIOD_QUATERNARY, "... of the last");
+    assert_eq(strlen(khanij_era_name(KHANIJ_ERAS)), 0, "the name of one era too many");
+    assert_eq(strlen(khanij_period_name(KHANIJ_PERIODS)), 0, "... of one period too many");
+    assert_eq(strlen(khanij_epoch_name(KHANIJ_EPOCHS)), 0, "... of one epoch too many");
+    return 0;
+}
+
+# How long intervals last, and which ages they contain.
+fn test_intervals(): i64 {
+    test_group("intervals of time");
+    var t: KhanijTimeInterval;
+    khanij_period_interval(KHANIJ_PERIOD_JURASSIC, &t);
+    is(khanij_interval_duration(&t), 201.4 - 143.1, "the Jurassic");
+    var whole: f64 = 0.0;
+    for (var k = 0; k < KHANIJ_PERIODS; k = k + 1) {
+        khanij_period_interval(k, &t);
+        whole = whole + khanij_interval_duration(&t);
+    }
+    near(whole, 538.8, "the periods together");
+    khanij_period_interval(KHANIJ_PERIOD_CRETACEOUS, &t);
+    assert_eq(khanij_interval_contains(&t, 66.0), 0, "the Cretaceous is over at 66 Ma");
+    assert_eq(khanij_interval_contains(&t, 143.1), 1, "... and has its own start");
+    khanij_period_interval(KHANIJ_PERIOD_PALEOGENE, &t);
+    assert_eq(khanij_interval_contains(&t, 66.0), 1, "the Paleogene begins at 66 Ma");
+    assert_eq(khanij_interval_contains(&t, F64_INFINITY), 0, "... which an endless age is before");
+    khanij_epoch_interval(KHANIJ_EPOCH_HOLOCENE, &t);
+    assert_eq(khanij_interval_contains(&t, 0.0), 1, "the Holocene has today");
+    assert_eq(khanij_interval_contains(&t, -0.001), KHANIJ_NONE, "tomorrow has no unit");
+    assert_eq(khanij_interval_contains(&t, F64_NAN), KHANIJ_NONE, "a NaN is no age");
+    t.start_ma = 5.0; t.end_ma = 5.0;
+    is(khanij_interval_duration(&t), 0.0, "a moment");
+    assert_eq(khanij_interval_contains(&t, 5.0), 0, "... contains nothing");
+    t.start_ma = F64_INFINITY;
+    is(khanij_interval_duration(&t), F64_INFINITY, "an interval without a start");
+    assert_eq(khanij_interval_contains(&t, 4567.0), 1, "... contains all that is old");
+    t.end_ma = F64_INFINITY; backwards(&t, "one without a start and an end");
+    t.start_ma = 5.0; t.end_ma = 6.0; backwards(&t, "one that ends before it starts");
+    t.end_ma = -1.0; backwards(&t, "one that ends tomorrow");
+    t.end_ma = other_nan(); backwards(&t, "a NaN for the end");
+    t.start_ma = other_nan(); t.end_ma = 0.0; backwards(&t, "a NaN for the start");
+    return 0;
+}
+
+# Ages that are the ends of no interval.
+fn backwards(t: *KhanijTimeInterval, what: cstring): i64 {
+    nan(khanij_interval_duration(t), what);
+    return assert_eq(khanij_interval_contains(t, 5.5), KHANIJ_NONE, "... contains no age and leaves out none");
+}
+
+# Every rank of an age is KHANIJ_NONE, with this code.
+fn nowhere(age: f64, code, what: cstring): i64 {
+    var p: KhanijStratigraphicPosition;
+    assert_eq(khanij_classify_age(age, &p), code, what);
+    assert(p.eon == KHANIJ_NONE && p.era == KHANIJ_NONE, "... no eon and no era");
+    assert(p.period == KHANIJ_NONE && p.epoch == KHANIJ_NONE, "... no period and no epoch");
+    if (age == age) { return is(p.age_ma, age, "... and the age as it was"); }
+    return nan(p.age_ma, "... and a NaN for the age");
+}
+
+# The position of an age that has none.
+fn test_position(): i64 {
+    test_group("ages without a unit");
+    nowhere(-1.0, KHANIJ_ERR_DOMAIN, "tomorrow");
+    nowhere(other_nan(), KHANIJ_ERR_DOMAIN, "a NaN");
+    nowhere(4567.5, KHANIJ_OK, "before the Hadean");
+    nowhere(F64_INFINITY, KHANIJ_OK, "endlessly long ago");
+    var p: KhanijStratigraphicPosition;
+    assert_eq(khanij_classify_age(600.0, &p), KHANIJ_OK, "600 Ma");
+    assert(p.eon == KHANIJ_EON_PROTEROZOIC && p.era == KHANIJ_NONE, "... has an eon here and no era");
+    return 0;
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_decay();
+    test_ratios();
+    test_isochrons();
+    test_closure();
+    test_diffusion();
+    test_units();
+    test_intervals();
+    test_position();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

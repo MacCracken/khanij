@@ -53,17 +53,19 @@ fn test_variants(): i64 {
         var below, none2 = khanij_to_json(t, -1);
         assert(below != KHANIJ_OK && none2 == 0, "... and so is KHANIJ_NONE");
         var unknown, z = khanij_from_json(t, "\"Nonesuch\"", 10);
-        assert_eq(unknown, KHANIJ_ERR_DESERIALIZE, "... and a name it does not have");
+        assert(unknown == KHANIJ_ERR_DESERIALIZE && z == KHANIJ_NONE, "... and a name it does not have");
     }
     assert_eq(enums, 36, "the enums: the 35 of Rust and pravash's flow regime");
     return 0;
 }
 
-# The reader gives `code` for this text, and no value.
+# The reader gives `code` for this text, and no value: a NaN's bits for a Mohs hardness, 0 for a struct.
 fn refused(type, text: cstring, code, what: cstring): i64 {
     var e, v = khanij_from_json(type, text, strlen(text));
     assert_eq(e, code, what);
-    return assert_eq(v, 0, "... with no value");
+    var nothing = 0;
+    if (type == KHANIJ_JSON_MOHS_HARDNESS) { nothing = 0x7FF8000000000000; }
+    return assert_eq(v, nothing, "... with no value");
 }
 
 # Broken texts, missing and doubled fields, wrong types, and values that a constructor would refuse.
@@ -80,9 +82,17 @@ fn test_refusals(): i64 {
     refused(KHANIJ_JSON_MILLER_INDEX, "{\"h\":1.5,\"k\":0,\"l\":0}", bad, "a fraction for an index");
     refused(KHANIJ_JSON_MILLER_INDEX, "{\"h\":2147483648,\"k\":0,\"l\":0}", bad, "an index past 32 bits");
     refused(KHANIJ_JSON_SEDIMENT_SOURCE, "{\"name\":\"a\",\"production_rate\":1.0,\"grain_fractions\":[0.5,0.5]}", bad,
-        "two grain fractions of five");
+      "two grain fractions of five");
     refused(KHANIJ_JSON_GEOLOGIC_GRID, "{\"nx\":2,\"ny\":2,\"cell_size_m\":1.0,\"cells\":[null]}",
-        KHANIJ_ERR_COMPUTATION, "one cell of four");
+      KHANIJ_ERR_COMPUTATION, "one cell of four");
+    var u = "{\"name\":\"a\",\"rock_type\":\"b\",\"age_ma\":1.0}";
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "{\"nx\":1,\"ny\":1,\"cell_size_m\":1.0,\"cells\":[null,null,null,");
+    str_builder_add_cstr(sb, u); str_builder_add_cstr(sb, ","); str_builder_add_cstr(sb, u);
+    str_builder_add_cstr(sb, "]}");
+    refused(KHANIJ_JSON_GEOLOGIC_GRID, str_data(str_builder_build(sb)), KHANIJ_ERR_COMPUTATION, "five cells of one");
+    refused(KHANIJ_JSON_GEOLOGIC_GRID, "{\"nx\":0,\"ny\":5,\"cell_size_m\":1.0,\"cells\":[null]}",
+      KHANIJ_ERR_COMPUTATION, "one cell of none");
     refused(-1, "1", KHANIJ_ERR_DOMAIN, "no such type");
     refused(KHANIJ_JSON_TYPES, "1", KHANIJ_ERR_DOMAIN, "no such type, above");
 
@@ -90,10 +100,10 @@ fn test_refusals(): i64 {
     refused(KHANIJ_JSON_MOHS_HARDNESS, "0.5", KHANIJ_ERR_INVALID_HARDNESS, "a hardness below 1");
     refused(KHANIJ_JSON_MOHS_HARDNESS, "10.5", KHANIJ_ERR_INVALID_HARDNESS, "a hardness above 10");
     refused(KHANIJ_JSON_SOIL_COMPOSITION, "{\"sand\":0.5,\"silt\":0.5,\"clay\":0.5}", KHANIJ_ERR_INVALID_COMPOSITION,
-        "a soil of 150 %");
+      "a soil of 150 %");
     refused(KHANIJ_JSON_ORE_DEPOSIT,
-        "{\"mineral\":\"x\",\"deposit_type\":\"Vein\",\"grade\":1.5,\"depth_m\":1.0,\"tonnage\":1.0}",
-        KHANIJ_ERR_DOMAIN, "a grade above 1");
+      "{\"mineral\":\"x\",\"deposit_type\":\"Vein\",\"grade\":1.5,\"depth_m\":1.0,\"tonnage\":1.0}",
+      KHANIJ_ERR_DOMAIN, "a grade above 1");
 
     test_group("what the reader passes over");
     var text = "{\"note\":[1,{\"a\":2}],\"strike_deg\":10,\"dip_deg\":20.5}";
@@ -101,18 +111,34 @@ fn test_refusals(): i64 {
     assert_eq(e, KHANIJ_OK, "a field that the type does not have, and an integer for a number");
     var s: *KhanijStrikeDip = _khanij_ptr(v);
     assert(s.strike_deg == 10.0 && s.dip_deg == 20.5, "... are read right");
+    text = "{\"strike_deg\":1,\"x\":1,\"dip_deg\":2,\"x\":2,\"y\":1e999}";
+    e, v = khanij_from_json(KHANIJ_JSON_STRIKE_DIP, text, strlen(text));
+    assert_eq(e, KHANIJ_OK, "such a field twice, and one past the greatest double");
+    s = _khanij_ptr(v);
+    if (e == KHANIJ_OK) { assert(s.strike_deg == 1.0 && s.dip_deg == 2.0, "... beside the right ones"); }
+    text = "{\"elements\":{\"H\":1,\"O\":1,\"H\":2}}";
+    e, v = khanij_from_json(KHANIJ_JSON_FORMULA, text, strlen(text));
+    assert_eq(e, KHANIJ_OK, "an element twice");
+    if (e == KHANIJ_OK) { assert_eq(khanij_formula_count(_khanij_ptr(v), "H"), 2, "... has its last count"); }
     return 0;
 }
 
-# Rust writes a number that is not finite as null, and cannot read it back.
+# Rust writes a number that is not finite as null, which neither reads back. khanij does not write it.
 fn test_not_finite(): i64 {
     test_group("numbers that are not finite");
-    var s: KhanijStrikeDip;
-    s.strike_deg = F64_NAN;
-    s.dip_deg = F64_INFINITY;
-    var e, text = khanij_to_json(KHANIJ_JSON_STRIKE_DIP, &s);
-    assert_streq(text, "{\"strike_deg\":null,\"dip_deg\":null}", "are written as null");
-    return refused(KHANIJ_JSON_STRIKE_DIP, text, KHANIJ_ERR_DESERIALIZE, "... and not read");
+    var bad: f64[3];
+    bad[0] = F64_NAN;
+    bad[1] = F64_INFINITY;
+    bad[2] = F64_NEG_INFINITY;
+    for (var i = 0; i < 3; i = i + 1) {
+        var s: KhanijStrikeDip;
+        s.strike_deg = 1.0;
+        s.dip_deg = bad[i];
+        var e, text = khanij_to_json(KHANIJ_JSON_STRIKE_DIP, &s);
+        assert(e == KHANIJ_ERR_DOMAIN && text == 0, "are not written");
+    }
+    refused(KHANIJ_JSON_STRIKE_DIP, "{\"strike_deg\":1.0,\"dip_deg\":1e999}", KHANIJ_ERR_DESERIALIZE, "nor read");
+    return 0;
 }
 
 # Doubles at the edges of the format come back to the bit.

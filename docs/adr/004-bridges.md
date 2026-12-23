@@ -1,12 +1,14 @@
 # 004 — Two optional bridges, and what stands in for the libraries not yet ported
 
 **Status**: Accepted
-**Date**: 2026-12-22
+**Date**: 2026-12-22, amended 2026-12-23
 
 ## Context
 
 Rust 1.1.1 always depended on hisab, and by feature on kimiya, pravash, dravya, ushma and badal. In Cyrius a dependency's bundle becomes part
-of every program that takes the library. kimiya, hisab and pravash have Cyrius releases; dravya, ushma and badal do not.
+of every program that takes the library. When this was decided, kimiya, hisab and pravash had Cyrius releases, and dravya, ushma and badal did
+not. They have since: dravya and ushma 2.0, and badal 2.0.0. Bridges to them add public functions, so they wait for a minor release
+([roadmap](../development/roadmap.md#4-upstream)).
 
 ## Decision
 
@@ -16,16 +18,15 @@ of every program that takes the library. kimiya, hisab and pravash have Cyrius r
   program that wants one includes the library's bundle, khanij's, then the bridge.
 - **Molar masses are in the core**, on the CIAAW's table of 2024 in full. kimiya's weights are rounded to five digits, which would give
   corundum 101.961 g/mol beside the 101.9600768 of khanij's own oxide table.
-- **Stand-ins are marked** `UPSTREAM(Ln)` in the source, to be replaced when the library has a release. L4 and L5 are requests to the
-  libraries, with nothing here to replace:
+- **Stand-ins are marked** `UPSTREAM(Ln)` in the source, to be replaced by the library's own:
 
 | Mark | Stands in for | Where |
 |---|---|---|
 | L1 | erf and erfc: ganita has no correctly rounded ones; copied from pramana 2.0.2 by `scripts/vendor_pramana.py` | `src/special.cyr` |
-| L2 | dravya's `Material` and `StressTensor` | `src/rock_mechanics.cyr` |
+| L2 | dravya's `Material` and `StressTensor`. dravya refuses a tensile strength below the yield strength; a rock's is far below its compressive strength, which khanij has as `yield_strength`, so a bridge must convert | `src/rock_mechanics.cyr` |
 | L3 | badal's `AtmosphericState` | `src/weathering.cyr` |
-| L4 | nothing: pravash's 2-D water preset, which the bridge starts from, has a gravity of −9.81 m/s² where khanij's is 9.80665 | `src/fluids.cyr` |
-| L5 | nothing: kimiya's atomic weights have five digits, chlorine's 35.453 is no longer the CIAAW's 35.45, and its Coulomb constant, in the lattice energy, is CODATA 2018's | `src/chemistry.cyr` |
+| L4 | standard gravity in pravash's 2-D water preset, which has −9.81 m/s². khanij sets 9.80665 itself | `src/fluids.cyr` |
+| L5 | the Coulomb constant of CODATA 2022 in the lattice energy; kimiya's is CODATA 2018's. Also asked of kimiya: atomic weights in full, chlorine's 35.45 of today (it has 35.453), the source of the 122 pm of Sn²⁺, which is not in Shannon (1976), and energies of Na₂CO₃, NaHCO₃ and K₂O that agree with their entropies | `src/chemistry.cyr` |
 
 ## Consequences
 

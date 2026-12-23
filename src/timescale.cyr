@@ -1,17 +1,31 @@
-# timescale.cyr — eons, eras, periods and Cenozoic epochs, with the ages of the ICS International Chronostratigraphic
-# Chart v2026/06. A boundary belongs to the younger unit, whose base it is.
+# timescale.cyr — eons, Phanerozoic eras and periods, and Cenozoic epochs, with the ages of the ICS International
+# Chronostratigraphic Chart v2026/06. A boundary belongs to the younger unit, whose base it is.
 
 # A span of geologic time from start_ma, the older end, to end_ma, in millions of years ago.
 struct KhanijTimeInterval { name: cstring; start_ma: f64; end_ma: f64; }
 
-# How long an interval is, Myr.
+# 1 when two ages are the ends of an interval: it ends today or before, and not before it starts.
 #must_use
-fn khanij_interval_duration(t: *KhanijTimeInterval): f64 { return t.start_ma - t.end_ma; }
+#pure
+fn _khanij_is_interval(start_ma: f64, end_ma: f64): i64 {
+    if (end_ma >= 0.0 && start_ma >= end_ma && _khanij_finite(end_ma) == 1) { return 1; }
+    return 0;
+}
+
+# How long an interval is, Myr. A NaN for ages that are the ends of none: a start after the end, an end in the future,
+# or a NaN.
+#must_use
+fn khanij_interval_duration(t: *KhanijTimeInterval): f64 {
+    if (_khanij_is_interval(t.start_ma, t.end_ma) == 0) { return F64_NAN; }
+    return t.start_ma - t.end_ma;
+}
 
 # 1 when an age in Ma is in (end, start]: a boundary is the base of the younger unit, so 66 Ma is Paleogene. An interval
-# that ends today has 0 too.
+# that ends today has 0 too. KHANIJ_NONE for an age that is negative or a NaN, and for ages that are the ends of no
+# interval: compare it with 1.
 #must_use
 fn khanij_interval_contains(t: *KhanijTimeInterval, age_ma: f64): i64 {
+    if (!(age_ma >= 0.0) || _khanij_is_interval(t.start_ma, t.end_ma) == 0) { return KHANIJ_NONE; }
     if (age_ma <= t.start_ma && (age_ma > t.end_ma || (t.end_ma == 0.0 && age_ma == 0.0))) { return 1; }
     return 0;
 }
@@ -130,22 +144,22 @@ fn _khanij_interval(k, n, ma: *f64, name: cstring, out: *KhanijTimeInterval): i6
     return KHANIJ_OK;
 }
 
-# A unit's name and ages.
+# Fills `out` with an eon's name, start and end; KHANIJ_ERR_NOT_FOUND for a number that is none.
 fn khanij_eon_interval(eon, out: *KhanijTimeInterval): i64 {
     return _khanij_interval(eon, KHANIJ_EONS, &_khanij_eon_ma, khanij_eon_name(eon), out);
 }
 
-# Fills `out` with an era's name, start and end; KHANIJ_ERR_DOMAIN for a number that is none.
+# Fills `out` with an era's name, start and end; KHANIJ_ERR_NOT_FOUND for a number that is none.
 fn khanij_era_interval(era, out: *KhanijTimeInterval): i64 {
     return _khanij_interval(era, KHANIJ_ERAS, &_khanij_era_ma, khanij_era_name(era), out);
 }
 
-# Fills `out` with a period's name, start and end; KHANIJ_ERR_DOMAIN for a number that is none.
+# Fills `out` with a period's name, start and end; KHANIJ_ERR_NOT_FOUND for a number that is none.
 fn khanij_period_interval(period, out: *KhanijTimeInterval): i64 {
     return _khanij_interval(period, KHANIJ_PERIODS, &_khanij_period_ma, khanij_period_name(period), out);
 }
 
-# Fills `out` with an epoch's name, start and end; KHANIJ_ERR_DOMAIN for a number that is none.
+# Fills `out` with an epoch's name, start and end; KHANIJ_ERR_NOT_FOUND for a number that is none.
 fn khanij_epoch_interval(epoch, out: *KhanijTimeInterval): i64 {
     return _khanij_interval(epoch, KHANIJ_EPOCHS, &_khanij_epoch_ma, khanij_epoch_name(epoch), out);
 }
@@ -207,15 +221,18 @@ fn khanij_period_at_age(age_ma: f64): i64 { return _khanij_unit_at(age_ma, KHANI
 #must_use
 fn khanij_epoch_at_age(age_ma: f64): i64 { return _khanij_unit_at(age_ma, KHANIJ_EPOCHS, &_khanij_epoch_ma); }
 
-# An age's unit at every rank, KHANIJ_NONE where it has none.
+# An age's unit at every rank, KHANIJ_NONE where this library lists none: eras and periods before the Cambrian, epochs
+# before the Paleocene, and every rank for an age outside the table.
 struct KhanijStratigraphicPosition { age_ma: f64; eon; era; period; epoch; }
 
-# Fills `out` with an age's units.
+# Fills `out` with an age's units. KHANIJ_ERR_DOMAIN for an age that is negative or a NaN, and then every unit is
+# KHANIJ_NONE; an age before the Hadean has none either, and is no error.
 fn khanij_classify_age(age_ma: f64, out: *KhanijStratigraphicPosition): i64 {
-    out.age_ma = age_ma;
+    out.age_ma = _khanij_number(age_ma);
     out.eon = khanij_eon_at_age(age_ma);
     out.era = khanij_era_at_age(age_ma);
     out.period = khanij_period_at_age(age_ma);
     out.epoch = khanij_epoch_at_age(age_ma);
+    if (!(age_ma >= 0.0)) { return KHANIJ_ERR_DOMAIN; }
     return KHANIJ_OK;
 }

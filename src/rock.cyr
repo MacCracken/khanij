@@ -12,12 +12,20 @@ enum KhanijGeologicalProcess {
     KHANIJ_PROCESS_MELTING = 2;
 }
 
-# A rock: a KhanijRockType, density in g/cm³, porosity as a fraction, and a vec of its minerals' names.
+# A rock: a KhanijRockType, bulk density in g/cm³, porosity as a fraction, and a vec of its minerals' names.
+#
+# A preset holds typical round figures from no single source: a bulk density, a porosity and the main minerals. The
+# density goes with the porosity: it is that of the rock's grains with its pores, dry or full of water, within 0.05
+# g/cm³ where it has one decimal and within 0.025 where it has two. The comment on some gives measured bulk densities,
+# g/cm³: J for dry ones from Johnson (1983), USGS Open-File Report 83-736, table 1; and Manger (1963), USGS Bulletin
+# 1144-E, tables 1 and 3.
 struct KhanijRock { name: cstring; rock_type; density: f64; porosity: f64; primary_minerals; }
 
-# Fills `out`. KHANIJ_ERR_DOMAIN, with `out` left as it was, unless the density is positive and finite and the porosity
-# in 0 to 1.
+# Fills `out`. KHANIJ_ERR_DOMAIN, with `out` left as it was, unless there is a name, the type is a KhanijRockType, the
+# density is positive and finite, the porosity in 0 to 1, and the minerals a vec, which may be empty.
 fn khanij_rock_init(out: *KhanijRock, name: cstring, rock_type, density: f64, porosity: f64, primary_minerals): i64 {
+    if (name == 0 || primary_minerals == 0) { return KHANIJ_ERR_DOMAIN; }
+    if (rock_type < 0 || rock_type > KHANIJ_ROCK_METAMORPHIC) { return KHANIJ_ERR_DOMAIN; }
     if (_khanij_positive(density) == 0 || !(porosity >= 0.0 && porosity <= 1.0)) { return KHANIJ_ERR_DOMAIN; }
     out.name = name;
     out.rock_type = rock_type;
@@ -34,7 +42,7 @@ fn _khanij_rock_set(out: *KhanijRock, name: cstring, rock_type, density: f64, po
     return khanij_rock_init(out, name, rock_type, density, porosity, v);
 }
 
-# Granite, the preset.
+# Granite, the preset. J: 2.58 to 2.69 (5 samples).
 fn khanij_rock_granite(r: *KhanijRock): i64 {
     return _khanij_rock_set(r, "Granite", KHANIJ_ROCK_IGNEOUS, 2.7, 0.01, "Quartz,Feldspar,Mica");
 }
@@ -44,22 +52,22 @@ fn khanij_rock_sandstone(r: *KhanijRock): i64 {
     return _khanij_rock_set(r, "Sandstone", KHANIJ_ROCK_SEDIMENTARY, 2.3, 0.15, "Quartz");
 }
 
-# Marble, the preset.
+# Marble, the preset. J: 2.68 to 2.72 (white, pink and chocolate marble).
 fn khanij_rock_marble(r: *KhanijRock): i64 {
     return _khanij_rock_set(r, "Marble", KHANIJ_ROCK_METAMORPHIC, 2.7, 0.005, "Calcite");
 }
 
-# Basalt, the preset.
+# Basalt, the preset. J: 2.82 and 2.93 (olivine basalt porphyry and basalt), and 2.71 and 2.76 for amygdaloidal ones.
 fn khanij_rock_basalt(r: *KhanijRock): i64 {
     return _khanij_rock_set(r, "Basalt", KHANIJ_ROCK_IGNEOUS, 3.0, 0.01, "Feldspar,Pyroxene");
 }
 
-# Obsidian, the preset.
+# Obsidian, the preset. J: 2.34 to 2.35 (3 samples).
 fn khanij_rock_obsidian(r: *KhanijRock): i64 {
     return _khanij_rock_set(r, "Obsidian", KHANIJ_ROCK_IGNEOUS, 2.35, 0.001, "Volcanic glass");
 }
 
-# Rhyolite, the preset.
+# Rhyolite, the preset. J: 2.43 at a porosity of 0.08, 1.92 at 0.23.
 fn khanij_rock_rhyolite(r: *KhanijRock): i64 {
     return _khanij_rock_set(r, "Rhyolite", KHANIJ_ROCK_IGNEOUS, 2.5, 0.05, "Quartz,Feldspar");
 }
@@ -69,74 +77,112 @@ fn khanij_rock_limestone(r: *KhanijRock): i64 {
     return _khanij_rock_set(r, "Limestone", KHANIJ_ROCK_SEDIMENTARY, 2.5, 0.1, "Calcite");
 }
 
-# Shale, the preset.
+# Shale, the preset, dry. Manger: 2.40 dry and 2.49 saturated at a porosity of 0.092, 2.43 and 2.54 at 0.104; a Silurian
+# shale has 2.54 and 2.59 at 0.052.
 fn khanij_rock_shale(r: *KhanijRock): i64 {
-    return _khanij_rock_set(r, "Shale", KHANIJ_ROCK_SEDIMENTARY, 2.4, 0.05, "Clay minerals,Quartz");
+    return _khanij_rock_set(r, "Shale", KHANIJ_ROCK_SEDIMENTARY, 2.4, 0.1, "Clay minerals,Quartz");
 }
 
-# Conglomerate, the preset.
+# Conglomerate, the preset. Manger: 2.28 dry and 2.41 saturated at a porosity of 0.129, 2.31 and 2.44 at 0.132.
 fn khanij_rock_conglomerate(r: *KhanijRock): i64 {
-    return _khanij_rock_set(r, "Conglomerate", KHANIJ_ROCK_SEDIMENTARY, 2.5, 0.12, "Quartz,Feldspar");
+    return _khanij_rock_set(r, "Conglomerate", KHANIJ_ROCK_SEDIMENTARY, 2.4, 0.12, "Quartz,Feldspar");
 }
 
-# Slate, the preset.
+# Slate, the preset. J: 2.67 to 2.77 (5 samples).
 fn khanij_rock_slate(r: *KhanijRock): i64 {
     return _khanij_rock_set(r, "Slate", KHANIJ_ROCK_METAMORPHIC, 2.75, 0.005, "Quartz,Muscovite");
 }
 
-# Gneiss, the preset.
+# Gneiss, the preset. J: 2.60 to 2.71 (granitoid, augen, biotite and diorite gneiss).
 fn khanij_rock_gneiss(r: *KhanijRock): i64 {
     return _khanij_rock_set(r, "Gneiss", KHANIJ_ROCK_METAMORPHIC, 2.7, 0.005, "Feldspar,Quartz,Mica");
 }
 
-# Quartzite, the preset.
+# Quartzite, the preset. J: 2.65 at a porosity of 0.007, 2.67 at 0.019 and 2.73 at 0.008.
 fn khanij_rock_quartzite(r: *KhanijRock): i64 {
     return _khanij_rock_set(r, "Quartzite", KHANIJ_ROCK_METAMORPHIC, 2.65, 0.005, "Quartz");
 }
 
-# Schist, the preset.
+# Schist, the preset, dry: the medians of 62 schists of mica and quartz are 2.655 and a porosity of 0.0185 (Ponce 2021,
+# USGS data release, doi:10.5066/P9FONTGS). J: 2.65 at 0.055 (mica schist), 2.76 at 0.016 (albite-muscovite schist).
 fn khanij_rock_schist(r: *KhanijRock): i64 {
-    return _khanij_rock_set(r, "Schist", KHANIJ_ROCK_METAMORPHIC, 2.65, 0.01, "Mica,Quartz,Feldspar");
+    return _khanij_rock_set(r, "Schist", KHANIJ_ROCK_METAMORPHIC, 2.65, 0.02, "Mica,Quartz,Feldspar");
 }
 
-# A rock's bulk density, g/cm³: grains × (1 − φ) + fluid × φ.
+# A rock's bulk density, g/cm³: grains × (1 − φ) + fluid × φ. A NaN unless the grains' density is above 0, the porosity
+# φ in 0 to 1 and the fluid's density at least 0, which is the dry rock.
 #must_use
 #pure
 fn khanij_bulk_density(grain_density: f64, porosity: f64, fluid_density: f64): f64 {
-    return grain_density * (1.0 - porosity) + fluid_density * porosity;
+    if (!(grain_density > 0.0) || !(porosity >= 0.0 && porosity <= 1.0) || !(fluid_density >= 0.0)) { return F64_NAN; }
+    return _khanij_number(grain_density * (1.0 - porosity) + fluid_density * porosity);
 }
 
-# A mineral of a mixture: its density, and its share of the solid's volume.
+# A mineral of a mixture: its density, g/cm³, and its share of the solid's volume.
 struct KhanijMineralShare { density: f64; fraction: f64; }
 
-# khanij_bulk_density of a mixture of `n` minerals, one after the other at `minerals`; their shares should sum to 1.
+# khanij_bulk_density of a mixture of `n` minerals, one after the other at `minerals`: Σ density × share for the grains.
+# A NaN without a mineral, for a density that is not above 0, a share below 0, or shares that do not sum to 1 within
+# 0.01 (0.01 itself passes, whatever the rounding of the shares to doubles does).
 #must_use
 fn khanij_bulk_density_from_minerals(minerals: *KhanijMineralShare, n, porosity: f64, fluid_density: f64): f64 {
+    if (n < 1 || !(porosity >= 0.0 && porosity <= 1.0) || !(fluid_density >= 0.0)) { return F64_NAN; }
     var v: *f64 = minerals;
+    var top = 0 - 5000;                         # the greatest exponent of a mineral's term, which the sum leaves out
+    var sum_h: f64 = -1.0;                      # the shares' sum less 1
+    var sum_l: f64 = 0.0;
+    var j = 0;
+    while (j < n) {
+        if (!(v[2 * j] > 0.0) || !(v[2 * j + 1] >= 0.0)) { return F64_NAN; }
+        var th, tl = _khanij_dd_add(sum_h, sum_l, v[2 * j + 1], 0.0);
+        sum_h = th; sum_l = tl;
+        var m, e = _khanij_split(v[2 * j]);
+        var f, k = _khanij_split(v[2 * j + 1]);
+        if (f != 0.0 && e + k > top) { top = e + k; }
+        j = j + 1;
+    }
+    if (!(_khanij_abs(sum_h) <= 0.0100000000000003)) { return F64_NAN; }
     var h: f64 = 0.0;
     var l: f64 = 0.0;
     var i = 0;
     while (i < n) {
-        var ph, pl = _khanij_two_prod(v[2 * i], v[2 * i + 1]);
+        var dm, de = _khanij_split(v[2 * i]);
+        var gm, ge = _khanij_split(v[2 * i + 1]);
+        var rh, rl = _khanij_two_prod(dm, gm);
+        var ph: f64 = _khanij_join(rh, de + ge - top);
+        var pl: f64 = _khanij_join(rl, de + ge - top);
         var sh, sl = _khanij_dd_add(h, l, ph, pl);
         h = sh; l = sl;
         i = i + 1;
     }
-    return khanij_bulk_density(h, porosity, fluid_density);
+    # the two terms at the scale of the greater
+    var gm, ge = _khanij_split(h * (1.0 - porosity));
+    var fm, fe = _khanij_split(fluid_density);
+    var pm, pe = _khanij_split(porosity);
+    var wm, we = _khanij_split(fm * pm);
+    ge = ge + top;
+    we = we + fe + pe;
+    var e = ge;
+    if (gm == 0.0 || (wm != 0.0 && we > ge)) { e = we; }
+    return _khanij_number(_khanij_join(_khanij_join(gm, ge - e) + _khanij_join(wm, we - e), e));
 }
 
 # The porosity 1 − ρ_bulk/ρ_grain, with air in the pores. A NaN when that is outside 0 to 1, or the grain density is not
-# positive.
+# positive. 1 for grains of infinite density around a finite bulk density.
 #must_use
 #pure
 fn khanij_porosity_from_density(bulk_density: f64, grain_density: f64): f64 {
     if (!(grain_density > 0.0) || !(bulk_density >= 0.0 && bulk_density <= grain_density)) { return F64_NAN; }
+    if (_khanij_finite(grain_density) == 0) {               # the limit, unless both are infinite
+        if (_khanij_finite(bulk_density) == 0) { return F64_NAN; }
+        return 1.0;
+    }
     return (grain_density - bulk_density) / grain_density;
 }
 
-# What a process turns a rock type into, or KHANIJ_NONE: weathering an igneous or metamorphic rock gives a sedimentary
-# one, metamorphism of an igneous or sedimentary rock a metamorphic one, melting a sedimentary or metamorphic rock an
-# igneous one.
+# What a process turns a rock type into: weathering an igneous or metamorphic rock gives a sedimentary one, metamorphism
+# of an igneous or sedimentary rock a metamorphic one, melting a sedimentary or metamorphic rock an igneous one.
+# KHANIJ_NONE for the other pairs, and for a type or a process that does not exist.
 #must_use
 #pure
 fn khanij_rock_cycle_next(rock_type, process): i64 {

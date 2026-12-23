@@ -42,7 +42,7 @@ bash scripts/gates.sh                      # everything CI runs; parts: files tr
 ### Cleanliness check
 
 ```sh
-bash scripts/gates.sh files                # lock, generated files, bundles, format, lint, comments, documents
+bash scripts/gates.sh files                # lock, tags, generated files, coverage, bundles, format, lint, comments, documents
 cyrius vet dist/khanij.cyr                 # include dependencies
 ```
 
@@ -57,6 +57,7 @@ python3 -I -B scripts/oracle/truth.py --golden tests/golden_core.cyr
 For the bridge to kimiya, add `--cases cases_chemistry` and name `tests/probe_chemistry.cyr` and `tests/golden_chemistry.cyr`.
 
 - Work is done when all of `bash scripts/gates.sh` passes, not only its first part
+- After a change of the toolchain's pin in `cyrius.cyml`: `bash scripts/toolchain.sh --pin` writes the sum that CI holds the download to
 - Run one `cyrius` build at a time in a checkout: builds share `lib/` and `build/`
 - `cyrius lint` ends with 0 even when it warns, so read its output
 
@@ -88,7 +89,8 @@ For the bridge to kimiya, add `--cases cases_chemistry` and name `tests/probe_ch
 8. Run benchmarks again — prove the wins
 9. If review heavy → return to step 5
 10. Documentation — update CHANGELOG, roadmap, docs
-11. Version check — `VERSION`, `dist/` (`./scripts/version-bump.sh X.Y.Z` sets both) and the zugot recipe all in sync
+11. Version check — `VERSION`, `dist/` (`./scripts/version-bump.sh X.Y.Z` sets both, and the tags in
+    the guides), `CHANGELOG.md` and `state.md` (by hand) and the zugot recipe all in sync
 12. Return to step 1
 
 ### Task Sizing
@@ -110,13 +112,15 @@ For the bridge to kimiya, add `--cases cases_chemistry` and name `tests/probe_ch
 - Own the domain — khanij IS the geology/mineralogy vocabulary
 - Enums are append-only `KHANIJ_*` integers, never renumbered (forward compatibility). A classifier with no class to give gives `KHANIJ_NONE`
 - `#must_use` on all pure functions, and a comment on every function
-- Every type goes to JSON and back (`src/json.cyr`), with a round-trip test (`tests/json_documents.cyr`)
+- Every type of data goes to JSON and back (`src/json.cyr`), with a round-trip test (`tests/json_documents.cyr`)
 - What needs another library is a bridge with its own bundle — consumers pull only what they need
 - Library code never stops the program. What fails gives a `KHANIJ_ERR_*` code, with a NaN for a number; a failed allocation is a code too
-- A question without an answer gets a code, a NaN or `KHANIJ_NONE`, never a plausible number
+- A question without an answer gets a code, a NaN or `KHANIJ_NONE`, never a plausible number, also where Rust documents one
+  ([the rules](docs/adr/001-cyrius-port.md)). Every NaN that leaves a function is `F64_NAN`; every finite input is held to the limit (`--range`)
 - Names: `khanij_*` functions, `Khanij*` structs, `KHANIJ_*` constants, `_khanij_*` for what is private; units in parameter names (`depth_m`)
 - No `src/` file includes another; the order is `[lib] modules` in `cyrius.cyml`
-- For the same bits everywhere, only ganita's `_cr` functions, `f64_fma`, `f64_sqrt` and plain arithmetic
+- For the same bits everywhere, only ganita's correctly rounded functions (`_cr`, `ganita_f64_cbrt`), `f64_fma`, `f64_sqrt`, the exact `f64_fmod`,
+  `f64_floor` and `f64_round`, and plain arithmetic
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has these for people from outside; keep the two in step.
 
@@ -143,6 +147,7 @@ docs/:
   development/roadmap.md — completed, better models, upstream, backlog
   development/state.md — live state, refreshed every release
   adr/NNN-title.md — architectural decision records; 003 is the register of conflicts with Rust
+  audit/YYYY-MM-DD-audit.md — what an audit found, and what became of it
   guides/ — getting-started, bridges, migration-2.0
   examples/ — runnable programs, each with the output it must print
   benchmarks-rust-v-cyrius.md — both timed side by side

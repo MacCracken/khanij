@@ -37,7 +37,7 @@ fn main() {
     println("Sample retains 35% of modern C-14");
     var e, age = khanij_c14_age(0.35);
     if (e != KHANIJ_OK) { return 1; }
-    put("Age with the 5730-year half-life: "); say(age, 0); println(" years BP");
+    put("Decay age with the 5700-year half-life: "); say(age, 0); println(" years");
     var c, conventional = khanij_c14_conventional_age(0.35);
     if (c != KHANIJ_OK) { return 1; }
     put("Conventional radiocarbon age (Libby): "); say(conventional, 0); println(" years BP");

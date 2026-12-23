@@ -3,7 +3,8 @@
 # Lengths in Å, angles in degrees: α between b and c, β between a and c, γ between a and b.
 struct KhanijUnitCell { a: f64; b: f64; c: f64; alpha: f64; beta: f64; gamma: f64; }
 
-# The indices (h k l) of a lattice plane.
+# The indices (h k l) of a lattice plane, each of 32 bits with its sign, −2147483648 to 2147483647, as in the JSON
+# document.
 struct KhanijMillerIndex { h; k; l; }
 
 # A new cell, or 0 when memory ran out.
@@ -52,40 +53,179 @@ fn khanij_unit_cell_calcite(): *KhanijUnitCell { return khanij_unit_cell_rhomboh
 #must_use
 fn khanij_unit_cell_diamond(): *KhanijUnitCell { return khanij_unit_cell_cubic(3.56672); }
 
-# The three cosines as double-doubles in t[0..5], and 1 − cos²α − cos²β − cos²γ + 2 cos α cos β cos γ in t[6..7].
-fn _khanij_cell_metric(cell: *KhanijUnitCell, t: *f64): i64 {
-    var s: f64[4];
-    _khanij_sincosd_dd(cell.alpha, 0.0, &s);
-    t[0] = s[2]; t[1] = s[3];
-    _khanij_sincosd_dd(cell.beta, 0.0, &s);
-    t[2] = s[2]; t[3] = s[3];
-    _khanij_sincosd_dd(cell.gamma, 0.0, &s);
-    t[4] = s[2]; t[5] = s[3];
-    var h: f64 = 1.0;
-    var l: f64 = 0.0;
-    var i = 0;
-    while (i < 3) {
-        var ch: f64 = t[2 * i];
-        var cl: f64 = t[2 * i + 1];
-        var qh, ql = _khanij_dd_mul(ch, cl, ch, cl);
-        var nh, nl = _khanij_dd_sub(h, l, qh, ql);
-        h = nh; l = nl;
-        i = i + 1;
-    }
-    var ph, pl = _khanij_dd_mul(t[0], t[1], t[2], t[3]);
-    var rh, rl = _khanij_dd_mul(ph, pl, 2.0 * t[4], 2.0 * t[5]);
-    var fh, fl = _khanij_dd_add(h, l, rh, rl);
-    t[6] = fh; t[7] = fl;
+# ── what no cell's shape can hide: a double-double with an exponent of its own ──────────────────────────────────────
+#
+# Angles may be as small as doubles go, and their sines' products then fall below the range. So the functions below work
+# on w = (m + r)·2^e, in three slots: m, r and the integer e, with 1 ≤ |m| < 2, or m = 0.
+
+# (h + l)·2^e at `w`.
+fn _khanij_wide(w: *f64, h: f64, l: f64, e): i64 {
+    var m, k = _khanij_split(h);
+    w[0] = m;
+    w[1] = _khanij_join(l, 0 - k);
+    store64(w + 2, e + k);
     return 0;
 }
 
-# The cell's volume, Å³: abc·√(1 − cos²α − cos²β − cos²γ + 2 cos α cos β cos γ). A NaN for angles no cell can have.
+# a·b at `w`, which may be a or b.
+fn _khanij_wide_mul(w: *f64, a: *f64, b: *f64): i64 {
+    var h, l = _khanij_dd_mul(a[0], a[1], b[0], b[1]);
+    return _khanij_wide(w, h, l, load64(a + 2) + load64(b + 2));
+}
+
+# a/b at `w`, which may be a or b.
+fn _khanij_wide_div(w: *f64, a: *f64, b: *f64): i64 {
+    var h, l = _khanij_dd_div(a[0], a[1], b[0], b[1]);
+    return _khanij_wide(w, h, l, load64(a + 2) - load64(b + 2));
+}
+
+# √a at `w`, which may be a.
+fn _khanij_wide_root(w: *f64, a: *f64): i64 {
+    var e = load64(a + 2);
+    var up: f64 = 1.0;
+    if ((e & 1) == 1) { up = 2.0; e = e - 1; }
+    var h, l = _khanij_dd_sqrt(up * a[0], up * a[1]);
+    return _khanij_wide(w, h, l, e / 2);
+}
+
+# 0 at `w`, as the sum that _khanij_wide_add begins with.
+fn _khanij_wide_zero(w: *f64): i64 {
+    w[0] = 0.0;
+    w[1] = 0.0;
+    store64(w + 2, 0);
+    return 0;
+}
+
+# Adds a·b to the sum at `s`.
+fn _khanij_wide_add_product(s: *f64, a: *f64, b: *f64): i64 {
+    var u: f64[3];
+    _khanij_wide_mul(&u, a, b);
+    return _khanij_wide_add(s, u[0], u[1], load64(&u + 16));
+}
+
+# sin of (h + l)/n degrees at `w`, for n = 1 or 2 and |h + l| ≤ 360. Below 2^-100 degrees it is the angle in radians.
+fn _khanij_wide_sind(w: *f64, h: f64, l: f64, n): i64 {
+    var least: f64 = 0x39B0000000000000;        # 2^-100
+    if (_khanij_abs(h) < least) {
+        var m, e = _khanij_split(h);
+        var ph, pl = _khanij_dd_mul(m, _khanij_join(l, 0 - e), _KHANIJ_RAD_HI, _KHANIJ_RAD_LO);
+        return _khanij_wide(w, ph, pl, e - (n - 1));
+    }
+    var part: f64 = 1.0;
+    if (n == 2) { part = 0.5; }
+    var t: f64[4];
+    _khanij_sincosd_dd(part * h, part * l, &t);
+    return _khanij_wide(w, t[0], t[1], 0);
+}
+
+# 1 − cos x° = 2 sin²(x/2)° at `w`, which loses nothing at a small x.
+fn _khanij_wide_versin(w: *f64, x: f64): i64 {
+    _khanij_wide_sind(w, x, 0.0, 2);
+    _khanij_wide_mul(w, w, w);
+    store64(w + 2, load64(w + 2) + 1);
+    return 0;
+}
+
+# cos x° − cos y° = 2 sin((y + x)/2)°·sin((y − x)/2)° at `w`, which loses nothing where x is near y.
+fn _khanij_wide_cos_less(w: *f64, x: f64, y: f64): i64 {
+    var u: f64[3];
+    var sh, sl = _khanij_two_sum(y, x);
+    var dh, dl = _khanij_two_sum(y, -x);
+    _khanij_wide_sind(w, sh, sl, 2);
+    _khanij_wide_sind(&u, dh, dl, 2);
+    _khanij_wide_mul(w, w, &u);
+    store64(w + 2, load64(w + 2) + 1);
+    return 0;
+}
+
+# 1 when a cell can be so: its sides are positive and finite, and each of the four gaps β + γ − α, γ + α − β, α + β − γ
+# and 360° − α − β − γ is above 0, which also keeps each angle inside 0 to 180°. The sums are exact: at a gap of 0, as
+# for 60°, 60° and 120°, the axes lie in a plane. At `gap`, four double-doubles: the first three gaps and α + β + γ,
+# which has digits for the smallest angles where 360° less it has none.
+#must_use
+fn _khanij_cell_gaps(cell: *KhanijUnitCell, gap: *f64): i64 {
+    if (_khanij_positive(cell.a) == 0 || _khanij_positive(cell.b) == 0 || _khanij_positive(cell.c) == 0) { return 0; }
+    if (_khanij_finite(cell.alpha) == 0 || _khanij_finite(cell.beta) == 0 || _khanij_finite(cell.gamma) == 0) {
+        return 0;
+    }
+    var p: f64[3];
+    var work: f64[3];
+    var i = 0;
+    while (i < 4) {
+        p[0] = cell.alpha; p[1] = cell.beta; p[2] = cell.gamma;
+        if (i < 3) { p[i] = -p[i]; }
+        var h, l = _khanij_exact_sum(&p, 3, &work);
+        if (!(h > 0.0)) { return 0; }
+        gap[2 * i] = h;
+        gap[2 * i + 1] = l;
+        i = i + 1;
+    }
+    if (gap[6] > 360.0 || (gap[6] == 360.0 && gap[7] >= 0.0)) { return 0; }
+    return 1;
+}
+
+# 1 when a cell can be so.
+#must_use
+fn _khanij_cell_possible(cell: *KhanijUnitCell): i64 {
+    var gap: f64[8];
+    return _khanij_cell_gaps(cell, &gap);
+}
+
+# 1 when a cell can be so, with √(1 − cos²α − cos²β − cos²γ + 2 cos α cos β cos γ) at `root`. With 2s = α + β + γ the
+# radicand is 4·sin s·sin(s − α)·sin(s − β)·sin(s − γ): the sines of the halves of what _khanij_cell_gaps gives, whose
+# product cancels nothing.
+#must_use
+fn _khanij_cell_root(cell: *KhanijUnitCell, root: *f64): i64 {
+    var gap: f64[8];
+    if (_khanij_cell_gaps(cell, &gap) == 0) { return 0; }
+    var u: f64[3];
+    _khanij_wide(root, 4.0, 0.0, 0);
+    var i = 0;
+    while (i < 4) {
+        _khanij_wide_sind(&u, gap[2 * i], gap[2 * i + 1], 2);
+        _khanij_wide_mul(root, root, &u);
+        i = i + 1;
+    }
+    _khanij_wide_root(root, root);
+    return 1;
+}
+
+# cos α − cos β·cos γ at `w`, from the cosines of β and γ at beta[2..3] and gamma[2..3]. Where β or γ is small, it is
+# cos α − cos y + cos y·(1 − cos x) with x the lesser of the two and y the other, whose terms are as small as it is.
+fn _khanij_cell_lean(cell: *KhanijUnitCell, beta: *f64, gamma: *f64, w: *f64): i64 {
+    var x: f64 = cell.gamma;
+    var y: f64 = cell.beta;
+    var cos_y: *f64 = beta;
+    if (cell.beta < cell.gamma) { x = cell.beta; y = cell.gamma; cos_y = gamma; }
+    var least: f64 = 0x3F50000000000000;        # 2^-10
+    if (x >= least) {
+        var t: f64[4];
+        _khanij_sincosd_dd(cell.alpha, 0.0, &t);
+        var ph, pl = _khanij_dd_mul(beta[2], beta[3], gamma[2], gamma[3]);
+        var dh, dl = _khanij_dd_sub(t[2], t[3], ph, pl);
+        return _khanij_wide(w, dh, dl, 0);
+    }
+    var c: f64[3];
+    var e: f64[3];
+    var turn: f64[3];
+    _khanij_wide(&c, cos_y[2], cos_y[3], 0);
+    _khanij_wide_versin(&e, x);
+    _khanij_wide_cos_less(&turn, cell.alpha, y);
+    _khanij_wide_zero(w);
+    _khanij_wide_add(w, turn[0], turn[1], load64(&turn + 16));
+    return _khanij_wide_add_product(w, &c, &e);
+}
+
+# The cell's volume, Å³: abc·√(1 − cos²α − cos²β − cos²γ + 2 cos α cos β cos γ). A NaN for sides that are not positive
+# and finite, and for angles that no cell has: flat cells are none.
 #must_use
 fn khanij_unit_cell_volume(cell: *KhanijUnitCell): f64 {
-    var t: f64[8];
-    _khanij_cell_metric(cell, &t);
-    var h, l = _khanij_dd_sqrt(t[6], t[7]);
-    return cell.a * cell.b * cell.c * h;
+    var root: f64[3];
+    if (_khanij_cell_root(cell, &root) == 0) { return F64_NAN; }
+    var p: f64[4];
+    p[0] = cell.a; p[1] = cell.b; p[2] = cell.c; p[3] = root[0];
+    var m, e = _khanij_ratio_split(&p, 4, &p, 0);
+    return _khanij_join(m, e + load64(&root + 16));
 }
 
 const _KHANIJ_CELL_TOL = 0.000001;
@@ -108,38 +248,45 @@ fn _khanij_apart(x: f64, y: f64): i64 {
     return 0;
 }
 
+# 1 when every angle is ≈ 90°.
 #must_use
 fn _khanij_cell_right(cell: *KhanijUnitCell): i64 {
     return _khanij_near(cell.alpha, 90.0) & _khanij_near(cell.beta, 90.0) & _khanij_near(cell.gamma, 90.0);
 }
 
-# a ≈ b ≈ c and every angle ≈ 90°.
+# 1 for a ≈ b ≈ c and every angle ≈ 90°, otherwise 0. KHANIJ_NONE for sides or angles that no cell has: compare the
+# answer with 1, for −1 is true as well.
 #must_use
 fn khanij_unit_cell_is_cubic(cell: *KhanijUnitCell): i64 {
+    if (_khanij_cell_possible(cell) == 0) { return KHANIJ_NONE; }
     return _khanij_near(cell.a, cell.b) & _khanij_near(cell.b, cell.c) & _khanij_cell_right(cell);
 }
 
-# a ≈ b, α ≈ β ≈ 90° and γ ≈ 120°.
+# 1 for a ≈ b, α ≈ β ≈ 90° and γ ≈ 120°, otherwise 0. KHANIJ_NONE for what is no cell: compare the answer with 1.
 #must_use
 fn khanij_unit_cell_is_hexagonal(cell: *KhanijUnitCell): i64 {
+    if (_khanij_cell_possible(cell) == 0) { return KHANIJ_NONE; }
     return _khanij_near(cell.a, cell.b) & _khanij_near(cell.alpha, 90.0) & _khanij_near(cell.beta, 90.0)
     & _khanij_near(cell.gamma, 120.0);
 }
 
-# a ≈ b ≠ c and every angle ≈ 90°.
+# 1 for a ≈ b ≠ c and every angle ≈ 90°, otherwise 0. KHANIJ_NONE for what is no cell: compare the answer with 1.
 #must_use
 fn khanij_unit_cell_is_tetragonal(cell: *KhanijUnitCell): i64 {
+    if (_khanij_cell_possible(cell) == 0) { return KHANIJ_NONE; }
     return _khanij_near(cell.a, cell.b) & _khanij_apart(cell.a, cell.c) & _khanij_cell_right(cell);
 }
 
-# a, b and c all different and every angle ≈ 90°.
+# 1 for three different sides and every angle ≈ 90°, otherwise 0. KHANIJ_NONE for what is no cell: compare the answer
+# with 1.
 #must_use
 fn khanij_unit_cell_is_orthorhombic(cell: *KhanijUnitCell): i64 {
+    if (_khanij_cell_possible(cell) == 0) { return KHANIJ_NONE; }
     return _khanij_apart(cell.a, cell.b) & _khanij_apart(cell.b, cell.c) & _khanij_apart(cell.a, cell.c)
     & _khanij_cell_right(cell);
 }
 
-# The indices (h k l) on the heap.
+# The indices (h k l) on the heap, or 0 when memory ran out.
 #must_use
 fn khanij_miller_index_new(h, k, l): *KhanijMillerIndex {
     var p: *KhanijMillerIndex = _khanij_slots(3);
@@ -148,59 +295,125 @@ fn khanij_miller_index_new(h, k, l): *KhanijMillerIndex {
     return p;
 }
 
-# Appends "(h k l)" to a string builder.
+# Appends "(h k l)" to a string builder, through the allocator that it grows by. KHANIJ_ERR_OUT_OF_MEMORY, with nothing
+# appended, when it cannot grow.
 fn khanij_miller_index_write(m: *KhanijMillerIndex, sb): i64 {
-    str_builder_add_cstr(sb, "(");
-    str_builder_add_int(sb, m.h);
-    str_builder_add_cstr(sb, " ");
-    str_builder_add_int(sb, m.k);
-    str_builder_add_cstr(sb, " ");
-    str_builder_add_int(sb, m.l);
-    str_builder_add_cstr(sb, ")");
+    var text[72];                               # three numbers of at most 20 bytes, and 5
+    var n = 0;
+    store8(&text, 40);
+    n = 1 + fmt_int_buf(m.h, &text + 1);
+    store8(&text + n, 32);
+    n = n + 1 + fmt_int_buf(m.k, &text + n + 1);
+    store8(&text + n, 32);
+    n = n + 1 + fmt_int_buf(m.l, &text + n + 1);
+    store8(&text + n, 41);
+    store8(&text + n + 1, 0);
+    var by = load64(sb + 88);                   # the builder's own allocator, or none
+    if (by == 0) { by = default_alloc(); }
+    if (str_builder_add_cstr_a(by, sb, &text) < 0) { return KHANIJ_ERR_OUT_OF_MEMORY; }
     return KHANIJ_OK;
 }
 
-# The spacing of the (h k l) planes, Å, from the general (triclinic) reciprocal metric, so for every system:
+# p/x at `w`, for an integer p.
+fn _khanij_wide_part(w: *f64, p, x: f64): i64 {
+    var m, e = _khanij_split(x);
+    var h, l = _khanij_dd_div(f64_from(p), 0.0, m, 0.0);
+    return _khanij_wide(w, h, l, 0 - e);
+}
+
+# q/y − p/x = (q·x − p·y)/(x·y) at `w`, for integers p and q. Both products are exact for an index of 32 bits.
+fn _khanij_wide_part_less(w: *f64, q, y: f64, p, x: f64): i64 {
+    var a, j = _khanij_split(x);
+    var b, k = _khanij_split(y);
+    var ph, pl = _khanij_two_prod(f64_from(q), a);
+    var qh, ql = _khanij_two_prod(f64_from(p), b);
+    var u: f64[3];
+    var dh, dl = _khanij_two_prod(a, b);
+    _khanij_wide(&u, dh, dl, j + k);
+    _khanij_wide_zero(w);
+    _khanij_wide_add(w, ph, pl, j);
+    _khanij_wide_add(w, -qh, -ql, k);
+    return _khanij_wide_div(w, w, &u);
+}
+
+# The spacing of the (h k l) planes, Å, for every system:
 #   1/d² = [h² sin²α/a² + k² sin²β/b² + l² sin²γ/c² + 2hk(cos α cos β − cos γ)/(ab) + 2kl(cos β cos γ − cos α)/(bc)
 #           + 2hl(cos γ cos α − cos β)/(ac)] / (1 − cos²α − cos²β − cos²γ + 2 cos α cos β cos γ)
-# +∞ for (0 0 0), which is no plane; a NaN for angles no cell can have.
+# (the reciprocal metric of a triclinic cell). +∞ for (0 0 0), which is no plane; a NaN for a cell that
+# khanij_unit_cell_volume refuses.
+#
+# This sum cancels where axes are near each other, so it is taken as the square of the planes' normal N, whose
+# components along the axes' directions uᵢ are the gᵢ = h/a, k/b and l/c. With θ, the smallest angle, between uᵢ and
+# uⱼ, φᵢ and φⱼ the angles from uⱼ and uᵢ to the third axis u, whose component is g, N in the frame of uᵢ and uⱼ is
+#   gᵢ,   (gⱼ − gᵢ + gᵢE)/sin θ,   [(gᵢ − gⱼ)(cos φᵢ − cos φⱼ) + E(2g − gᵢ − gⱼ − gE + gᵢ(1 − cos φᵢ) + gⱼ(1 − cos φⱼ))]
+#                                  / (sin θ·√(1 − cos²α − …))
+# with E = 1 − cos θ, where each difference is taken without loss.
 #must_use
 fn khanij_d_spacing(cell: *KhanijUnitCell, hkl: *KhanijMillerIndex): f64 {
+    var root: f64[3];
+    if (_khanij_cell_root(cell, &root) == 0) { return F64_NAN; }
     if (hkl.h == 0 && hkl.k == 0 && hkl.l == 0) { return F64_INFINITY; }
-    var t: f64[8];
-    _khanij_cell_metric(cell, &t);
-    var q: f64[6];              # h/a, k/b, l/c
-    var ih: f64 = f64_from(hkl.h);
-    var ik: f64 = f64_from(hkl.k);
-    var il: f64 = f64_from(hkl.l);
-    var ah, al = _khanij_dd_div(ih, 0.0, cell.a, 0.0);
-    var bh, bl = _khanij_dd_div(ik, 0.0, cell.b, 0.0);
-    var ch, cl = _khanij_dd_div(il, 0.0, cell.c, 0.0);
-    q[0] = ah; q[1] = al; q[2] = bh; q[3] = bl; q[4] = ch; q[5] = cl;
-    var sh: f64 = 0.0;
-    var sl: f64 = 0.0;
-    var i = 0;
-    while (i < 3) {
-        var j = (i + 1) % 3;
-        var k = (i + 2) % 3;
-        # (q_i sin θ_i)², with sin² = 1 − cos²
-        var c2h, c2l = _khanij_dd_mul(t[2 * i], t[2 * i + 1], t[2 * i], t[2 * i + 1]);
-        var s2h, s2l = _khanij_dd_sub(1.0, 0.0, c2h, c2l);
-        var q2h, q2l = _khanij_dd_mul(q[2 * i], q[2 * i + 1], q[2 * i], q[2 * i + 1]);
-        var uh, ul = _khanij_dd_mul(q2h, q2l, s2h, s2l);
-        var vh, vl = _khanij_dd_add(sh, sl, uh, ul);
-        # 2 q_i q_j (cos θ_i cos θ_j − cos θ_k)
-        var pch, pcl = _khanij_dd_mul(t[2 * i], t[2 * i + 1], t[2 * j], t[2 * j + 1]);
-        var dh, dl = _khanij_dd_sub(pch, pcl, t[2 * k], t[2 * k + 1]);
-        var qqh, qql = _khanij_dd_mul(2.0 * q[2 * i], 2.0 * q[2 * i + 1], q[2 * j], q[2 * j + 1]);
-        var wh, wl = _khanij_dd_mul(qqh, qql, dh, dl);
-        var xh, xl = _khanij_dd_add(vh, vl, wh, wl);
-        sh = xh; sl = xl;
-        i = i + 1;
-    }
-    var rh, rl = _khanij_dd_div(t[6], t[7], sh, sl);
-    var h, l = _khanij_dd_sqrt(rh, rl);
-    return h;
+    var side: f64[3];
+    var angle: f64[3];
+    var n: i64[3];
+    side[0] = cell.a; side[1] = cell.b; side[2] = cell.c;
+    angle[0] = cell.alpha; angle[1] = cell.beta; angle[2] = cell.gamma;
+    n[0] = hkl.h; n[1] = hkl.k; n[2] = hkl.l;
+    var k = 0;                                  # the axis across from the smallest angle
+    if (angle[1] < angle[k]) { k = 1; }
+    if (angle[2] < angle[k]) { k = 2; }
+    var i = (k + 1) % 3;
+    var j = (k + 2) % 3;
+    var gi: f64[3];
+    var gj: f64[3];
+    var g: f64[3];
+    var ij: f64[3];                             # gⱼ − gᵢ, g − gᵢ and g − gⱼ
+    var ik: f64[3];
+    var jk: f64[3];
+    _khanij_wide_part(&gi, n[i], side[i]);
+    _khanij_wide_part(&gj, n[j], side[j]);
+    _khanij_wide_part(&g, n[k], side[k]);
+    g[0] = -g[0]; g[1] = -g[1];                 # −g, also for the index −2^63
+    _khanij_wide_part_less(&ij, n[j], side[j], n[i], side[i]);
+    _khanij_wide_part_less(&ik, n[k], side[k], n[i], side[i]);
+    _khanij_wide_part_less(&jk, n[k], side[k], n[j], side[j]);
+    var e: f64[3];
+    var fi: f64[3];
+    var fj: f64[3];
+    var turn: f64[3];
+    var sine: f64[3];
+    _khanij_wide_versin(&e, angle[k]);
+    _khanij_wide_versin(&fi, angle[i]);
+    _khanij_wide_versin(&fj, angle[j]);
+    _khanij_wide_cos_less(&turn, angle[j], angle[i]);
+    _khanij_wide_sind(&sine, angle[k], 0.0, 1);
+    var y: f64[3];                              # the second component
+    _khanij_wide_zero(&y);
+    _khanij_wide_add(&y, ij[0], ij[1], load64(&ij + 16));
+    _khanij_wide_add_product(&y, &gi, &e);
+    _khanij_wide_div(&y, &y, &sine);
+    var w: f64[3];                              # the third
+    _khanij_wide_zero(&w);
+    _khanij_wide_add(&w, ik[0], ik[1], load64(&ik + 16));
+    _khanij_wide_add(&w, jk[0], jk[1], load64(&jk + 16));
+    _khanij_wide_add_product(&w, &gi, &fi);
+    _khanij_wide_add_product(&w, &gj, &fj);
+    _khanij_wide_add_product(&w, &g, &e);
+    var z: f64[3];
+    _khanij_wide_zero(&z);
+    _khanij_wide_add_product(&z, &ij, &turn);
+    _khanij_wide_add_product(&z, &w, &e);
+    _khanij_wide_div(&z, &z, &sine);
+    _khanij_wide_div(&z, &z, &root);
+    var d: f64[3];                              # |N|², then 1/|N|
+    _khanij_wide_zero(&d);
+    _khanij_wide_add_product(&d, &gi, &gi);
+    _khanij_wide_add_product(&d, &y, &y);
+    _khanij_wide_add_product(&d, &z, &z);
+    _khanij_wide(&w, 1.0, 0.0, 0);
+    _khanij_wide_div(&d, &w, &d);
+    _khanij_wide_root(&d, &d);
+    return _khanij_join(d[0], load64(&d + 16));
 }
 
 # The first-order Bragg angle θ in degrees: λ = 2d sin θ. KHANIJ_ERR_DOMAIN when λ > 2d (no diffraction), or when d or λ
@@ -208,14 +421,25 @@ fn khanij_d_spacing(cell: *KhanijUnitCell, hkl: *KhanijMillerIndex): f64 {
 #must_use
 fn khanij_bragg_angle(d_spacing: f64, wavelength: f64): (i64, f64) {
     if (_khanij_positive(d_spacing) == 0 || _khanij_positive(wavelength) == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
-    var s: f64 = 0.5 * wavelength / d_spacing;
+    var p: f64[3];
+    var q: f64[1];
+    p[0] = 0.5; p[1] = wavelength; p[2] = _KHANIJ_DEG_HI;
+    q[0] = d_spacing;
+    var m, e = _khanij_ratio_split(&p, 3 - 1, &q, 1);
+    var s: f64 = _khanij_join(m, e);
     if (s > 1.0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    var least: f64 = 0x0170000000000000;        # 2^-1000: the angle is its sine, which may be below the range
+    if (s < least) { return (KHANIJ_OK, _khanij_ratio(&p, 3, &q, 1)); }
     var t: f64 = _khanij_degrees(ganita_f64_asin_cr(s));
     return (KHANIJ_OK, t);
 }
 
-# The wavelength λ = 2d sin θ, Å, for a first-order angle θ in degrees.
+# The wavelength λ = 2d sin θ, Å, for a first-order angle θ in degrees. A NaN for a d that is not positive and finite,
+# or an angle outside 0 to 90°.
 #must_use
 fn khanij_bragg_wavelength(d_spacing: f64, angle_deg: f64): f64 {
-    return 2.0 * d_spacing * _khanij_sind(angle_deg);
+    if (_khanij_positive(d_spacing) == 0 || !(angle_deg >= 0.0 && angle_deg <= 90.0)) { return F64_NAN; }
+    var s, e = _khanij_sind_split(angle_deg);
+    var d, k = _khanij_split(d_spacing);
+    return _khanij_join(2.0 * d * s, e + k) + 0.0;
 }

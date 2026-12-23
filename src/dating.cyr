@@ -3,29 +3,32 @@
 # ⁴⁰K, yr⁻¹ (Steiger & Jäger 1977): the total constant, and the branch to ⁴⁰Ar (λₑ + λₑ′).
 const KHANIJ_K40_LAMBDA_TOTAL = 0.0000000005543;
 const KHANIJ_K40_LAMBDA_EC_AR = 0.0000000000581;
-# ¹⁴C: the Libby mean life, 5568 yr / ln 2 rounded by convention (Stuiver & Polach 1977), and the physical half-life.
+# ¹⁴C: the Libby mean life, 5568 yr / ln 2 rounded by convention (Stuiver & Polach 1977), and the physical half-life,
+# 5700 ± 30 yr (ENSDF; NUBASE2020, Kondev et al. 2021). 5730 yr is the "Cambridge" value of 1962 (Godwin).
 const KHANIJ_C14_LIBBY_MEAN_LIFE = 8033.0;
-const KHANIJ_C14_HALF_LIFE = 5730.0;
-const _KHANIJ_C14_LAMBDA = 0.0001209680943385594;       # ln 2 / 5730
+const KHANIJ_C14_HALF_LIFE = 5700.0;
+const _KHANIJ_C14_LAMBDA = 0.00012160476851928865;      # ln 2 / 5700
 
 enum KhanijIsotopeSystem {
     KHANIJ_U238_PB206 = 0;      # t½ = 4.468 Ga
     KHANIJ_U235_PB207 = 1;      # t½ = 0.7038 Ga
     KHANIJ_K40_AR40 = 2;        # t½ = 1.2505 Ga; 10.48 % of decays give ⁴⁰Ar
     KHANIJ_RB87_SR87 = 3;       # t½ = 49.61 Ga (Villa et al. 2015, IUPAC–IUGS)
-    KHANIJ_C14 = 4;             # t½ = 5730 yr
-    KHANIJ_SM147_ND143 = 5;     # t½ = 106.0 Ga
+    KHANIJ_C14 = 4;             # t½ = 5700 yr (NUBASE2020)
+    KHANIJ_SM147_ND143 = 5;     # t½ = 106.25 Ga (Villa et al. 2020, IUPAC–IUGS)
     KHANIJ_LU176_HF176 = 6;     # t½ = 37.1 Ga
 }
 
-# The fraction of the parent left after `time_years`: e^(−λt).
+# The fraction of the parent left after `time_years`: e^(−λt). A NaN for a negative λ or time, and for 0 times ∞.
 #must_use
 fn khanij_parent_remaining(decay_constant: f64, time_years: f64): f64 {
+    if (!(decay_constant >= 0.0) || !(time_years >= 0.0)) { return F64_NAN; }
+    if (_khanij_nan(decay_constant * time_years) == 1) { return F64_NAN; }
     return _khanij_exp_prod(-decay_constant, time_years);
 }
 
-# The age ln(1 + D*/P)/λ in years. KHANIJ_ERR_DOMAIN for a λ that is not positive and finite, or a ratio that is
-# negative or not finite. For a branched decay use khanij_isotope_age.
+# The age ln(1 + D*/P)/λ in years. KHANIJ_ERR_DOMAIN for a λ that is not positive and finite, a negative ratio, or an
+# infinite one: where no parent is left there is no age, only a least one. For a branched decay use khanij_isotope_age.
 #must_use
 fn khanij_age_from_ratio(decay_constant: f64, daughter_parent_ratio: f64): (i64, f64) {
     if (_khanij_positive(decay_constant) == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
@@ -36,15 +39,18 @@ fn khanij_age_from_ratio(decay_constant: f64, daughter_parent_ratio: f64): (i64,
     return (KHANIJ_OK, t);
 }
 
-# t½ = ln 2 / λ.
+# t½ = ln 2 / λ: ∞ for a λ of 0, a NaN for a negative one.
 #must_use
 #pure
-fn khanij_half_life(decay_constant: f64): f64 { return KHANIJ_LN2 / decay_constant; }
+fn khanij_half_life(decay_constant: f64): f64 {
+    if (!(decay_constant >= 0.0)) { return F64_NAN; }
+    return KHANIJ_LN2 / (decay_constant + 0.0);         # −0 + 0 is 0
+}
 
-# λ = ln 2 / t½.
+# λ = ln 2 / t½: ∞ for a t½ of 0, a NaN for a negative one.
 #must_use
 #pure
-fn khanij_decay_constant(half_life_years: f64): f64 { return KHANIJ_LN2 / half_life_years; }
+fn khanij_decay_constant(half_life_years: f64): f64 { return khanij_half_life(half_life_years); }
 
 # λ of a system, yr⁻¹; a NaN for a value that is no system.
 #must_use
@@ -56,13 +62,13 @@ fn khanij_isotope_decay_constant(system): f64 {
         KHANIJ_K40_AR40 => { return KHANIJ_K40_LAMBDA_TOTAL; }
         KHANIJ_RB87_SR87 => { return 0.000000000013972; }
         KHANIJ_C14 => { return _KHANIJ_C14_LAMBDA; }
-        KHANIJ_SM147_ND143 => { return 0.00000000000654; }
+        KHANIJ_SM147_ND143 => { return 0.000000000006524; }
         KHANIJ_LU176_HF176 => { return 0.00000000001867; }
         _ => { return F64_NAN; }
     }
 }
 
-# t½ of a system, years.
+# t½ of a system, years; a NaN for a value that is no system.
 #must_use
 #pure
 fn khanij_isotope_half_life_years(system): f64 {
@@ -70,7 +76,9 @@ fn khanij_isotope_half_life_years(system): f64 {
     return khanij_half_life(khanij_isotope_decay_constant(system));
 }
 
-# The ages a system is useful for, years, roughly.
+# The youngest and the oldest age a system is useful for, years: rules of thumb, and NaNs for a value that is no system.
+# ¹⁴C as the US National Park Service gives it. Sm–Nd and Lu–Hf from 10 Ma are for garnet (Sm–Nd garnet ages of 13 Ma:
+# Farrell et al. 2024, doi 10.1130/G51882.1); isochrons of whole rocks, whose ratios differ little, need far older ones.
 #must_use
 #pure
 fn khanij_isotope_useful_range(system): (f64, f64) {
@@ -80,34 +88,51 @@ fn khanij_isotope_useful_range(system): (f64, f64) {
         KHANIJ_U238_PB206 => { return (1000000.0, 4600000000.0); }
         KHANIJ_U235_PB207 => { return (1000000.0, 4600000000.0); }
         KHANIJ_RB87_SR87 => { return (10000000.0, 4600000000.0); }
-        KHANIJ_SM147_ND143 => { return (100000000.0, 4600000000.0); }
-        KHANIJ_LU176_HF176 => { return (100000000.0, 4600000000.0); }
+        KHANIJ_SM147_ND143 => { return (10000000.0, 4600000000.0); }
+        KHANIJ_LU176_HF176 => { return (10000000.0, 4600000000.0); }
         _ => { return (F64_NAN, F64_NAN); }
     }
 }
 
-# The fraction of the parent's decays that make the measured daughter, λ_d/λ: 0.581/5.543 for K–Ar, 1 for the others.
+# The fraction of the parent's decays that make the measured daughter, λ_d/λ: 0.581/5.543 for K–Ar, 1 for the others. A
+# NaN for a value that is no system.
 #must_use
 #pure
 fn khanij_isotope_branching_fraction(system): f64 {
+    if (system < 0 || system > KHANIJ_LU176_HF176) { return F64_NAN; }
     if (system == KHANIJ_K40_AR40) { return 0.581 / 5.543; }
     return 1.0;
 }
 
-# The age in years from the radiogenic daughter / remaining parent ratio: ln(1 + (λ/λ_d)·D*/P)/λ.
+# The age ln(1 + (λ/λ_d)·m·2^e)/λ, years, of a daughter / parent ratio m·2^e: a NaN for one that is negative or not
+# finite, and for a value that is no system.
+#must_use
+fn _khanij_ratio_age(system, m: f64, e): f64 {
+    var l: f64 = khanij_isotope_decay_constant(system);
+    if (_khanij_nan(l) == 1 || !(m >= 0.0) || _khanij_finite(m) == 0) { return F64_NAN; }
+    var far = 0;                                # the r in 1 + r, or the 1, is too small to show
+    if (m > 0.0 && (e > 900 || e < 0 - 900)) { far = 1; }
+    var r: f64 = m;
+    if (far == 0) { r = _khanij_join(m, e); }
+    if (system == KHANIJ_K40_AR40) { r = r * 5.543 / 0.581; }
+    var u: f64 = r;                             # ln(1 + r), but for the far e < 0 without its 2^e
+    if (far == 0) { u = ganita_f64_log1p_cr(r); }
+    elif (e > 0) { u = _khanij_ln_split(r, e); }
+    var t: f64 = u / l;
+    if (system == KHANIJ_C14) { t = KHANIJ_C14_HALF_LIFE * (u / KHANIJ_LN2); }
+    if (far == 0 || e > 0) { return t; }
+    var tm, te = _khanij_split(t);
+    return _khanij_join(tm, te + e);
+}
+
+# The age in years from the radiogenic daughter / remaining parent ratio: ln(1 + (λ/λ_d)·D*/P)/λ. KHANIJ_ERR_DOMAIN for
+# a negative ratio, for an infinite one, which leaves only a least age, and for a value that is no system.
 #must_use
 fn khanij_isotope_age(system, daughter_parent_ratio: f64): (i64, f64) {
-    if (system == KHANIJ_C14) {
-        if (!(daughter_parent_ratio >= 0.0) || _khanij_finite(daughter_parent_ratio) == 0) {
-            return (KHANIJ_ERR_DOMAIN, F64_NAN);
-        }
-        var y: f64 = KHANIJ_C14_HALF_LIFE * (ganita_f64_log1p_cr(daughter_parent_ratio) / KHANIJ_LN2);
-        return (KHANIJ_OK, y);
-    }
-    var r: f64 = daughter_parent_ratio;
-    if (system == KHANIJ_K40_AR40) { r = r * 5.543 / 0.581; }
-    var e, t = khanij_age_from_ratio(khanij_isotope_decay_constant(system), r);
-    return (e, t);
+    var m, e = _khanij_split(daughter_parent_ratio);
+    var t: f64 = _khanij_ratio_age(system, m, e);
+    if (_khanij_nan(t) == 1) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    return (KHANIJ_OK, t);
 }
 
 # 1 when a fraction of modern carbon is in (0, 1].
@@ -118,7 +143,7 @@ fn _khanij_c14_fraction(f: f64): i64 {
     return 0;
 }
 
-# The ¹⁴C decay age, years: −5730·log₂ F, from the physical half-life. It is neither a conventional radiocarbon age nor
+# The ¹⁴C decay age, years: −5700·log₂ F, from the physical half-life. It is neither a conventional radiocarbon age nor
 # a calibrated calendar age. KHANIJ_ERR_DOMAIN when F is not in (0, 1].
 #must_use
 fn khanij_c14_age(fraction_modern: f64): (i64, f64) {
@@ -128,6 +153,7 @@ fn khanij_c14_age(fraction_modern: f64): (i64, f64) {
 }
 
 # The conventional radiocarbon age, years BP: −8033·ln F (Stuiver & Polach 1977). It must be calibrated to be a date.
+# KHANIJ_ERR_DOMAIN when F is not in (0, 1].
 #must_use
 fn khanij_c14_conventional_age(fraction_modern: f64): (i64, f64) {
     if (_khanij_c14_fraction(fraction_modern) == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
@@ -135,9 +161,10 @@ fn khanij_c14_conventional_age(fraction_modern: f64): (i64, f64) {
     return (KHANIJ_OK, t);
 }
 
-# The fraction of modern ¹⁴C left at an age: 2^(−t/5730).
+# The fraction of modern ¹⁴C left at an age: 2^(−t/5700). A NaN for a negative age.
 #must_use
 fn khanij_c14_fraction_remaining(age_years: f64): f64 {
+    if (!(age_years >= 0.0)) { return F64_NAN; }
     var h, l = _khanij_dd_div(-age_years, 0.0, KHANIJ_C14_HALF_LIFE, 0.0);
     var r: f64 = ganita_f64_pow_cr(2.0, h);
     if (_khanij_positive(r) == 0) { return r; }
@@ -147,82 +174,201 @@ fn khanij_c14_fraction_remaining(age_years: f64): f64 {
 # A point of an isochron: parent/stable and daughter/stable ratios (for Rb–Sr, ⁸⁷Rb/⁸⁶Sr and ⁸⁷Sr/⁸⁶Sr).
 struct KhanijIsochronPoint { x: f64; y: f64; }
 
+# The sums of an isochron cancel, so nothing in them is rounded: each is an integer in digits of 26 bits, the lowest
+# first, one to an i64. A double has 3 digits, and the lowest of them is one of 79.
+const _KHANIJ_DIGITS_ONE = 83;                  # in a sum of doubles, with room for 2^52 of them
+const _KHANIJ_DIGITS_TWO = 164;                 # in a sum of products of two
+const _KHANIJ_DIGITS_THREE = 247;               # of three
+
+# A finite x ≥ 0 as (d₀ + d₁·2^26 + d₂·2^52)·2^(26·(k + low) − 1074), exactly. Gives k, which is 0 for an x of 0.
+fn _khanij_digits(x: f64, low, d: *i64): i64 {
+    var w = load64(&x);
+    var m = w & 0xFFFFFFFFFFFFF;
+    var e = (w >> 52) & 0x7FF;
+    if (e > 0) { m = m | (1 << 52); e = e - 1; }
+    var r = e % 26;
+    d[0] = (m << r) & 0x3FFFFFF;
+    d[1] = (m >> (26 - r)) & 0x3FFFFFF;
+    d[2] = m >> (52 - r);
+    if (m == 0) { return 0; }
+    return e / 26 - low;
+}
+
+# n digits of 0.
+fn _khanij_no_digits(sum: *i64, n): i64 {
+    var i = 0;
+    while (i < n) { sum[i] = 0; i = i + 1; }
+    return 0;
+}
+
+# Adds sign·a·b to a sum, for a and b of na and nb digits.
+fn _khanij_add_product(sum: *i64, sign, a: *i64, na, b: *i64, nb): i64 {
+    var i = 0;
+    while (i < na) {
+        var f = sign * a[i];
+        var j = 0;
+        while (f != 0 && j < nb) {
+            sum[i + j] = sum[i + j] + f * b[j];
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Carries, so that each of the n digits is in 0 to 2^26 − 1. Gives what is left over: −1 for a sum below 0, otherwise 0.
+fn _khanij_carry(sum: *i64, n): i64 {
+    var c = 0;
+    var i = 0;
+    while (i < n) {
+        c = c + sum[i];
+        sum[i] = c & 0x3FFFFFF;
+        c = c >>> 26;                           # rounds down, whatever the sign
+        i = i + 1;
+    }
+    return c;
+}
+
+# a·b − c·d as (h + l)·2^(26·k), rounded only here and to 104 bits or more. a and b have n digits together, as c and d.
+#must_use
+fn _khanij_minor(a: *i64, na, b: *i64, c: *i64, nc, d: *i64, n): (f64, f64, i64) {
+    var sum: i64[_KHANIJ_DIGITS_THREE];
+    _khanij_no_digits(&sum, n);
+    _khanij_add_product(&sum, 1, a, na, b, n - na);
+    _khanij_add_product(&sum, -1, c, nc, d, n - nc);
+    var unit: f64 = 1.0;
+    if (_khanij_carry(&sum, n) != 0) {
+        var j = 0;
+        while (j < n) { sum[j] = 0 - sum[j]; j = j + 1; }
+        _khanij_carry(&sum, n);
+        unit = -1.0;
+    }
+    var k = n - 1;
+    while (k > 0 && sum[k] == 0) { k = k - 1; }
+    var h: f64 = 0.0;
+    var l: f64 = 0.0;
+    var i = k;
+    while (i >= 0 && i > k - 5) {
+        var sh, sl = _khanij_dd_add(h, l, unit * f64_from(sum[i]), 0.0);
+        h = sh; l = sl;
+        unit = unit / 67108864.0;
+        i = i - 1;
+    }
+    return (h, l, k);
+}
+
 # The isochron through `n` points, stored one after the other at `points`: (code, age in years, initial ratio).
 # An ordinary least-squares line; its slope is (λ_d/λ)(e^(λt) − 1). It takes no uncertainties, as an error-weighted
-# (York) regression would. KHANIJ_ERR_DOMAIN with fewer than two points, a coordinate that is not finite, x values that
-# are all the same, or a negative slope.
+# (York) regression would. KHANIJ_ERR_DOMAIN with fewer than two points, a coordinate that is negative or not finite,
+# x values that are all the same, a negative slope, or a value that is no system. The slope is that of the doubles
+# given, without a rounding, so a line that lies level has age 0, and one that falls by a last bit has none.
 #must_use
 fn khanij_isochron_age(system, points: *KhanijIsochronPoint, n): (i64, f64, f64) {
     if (n < 2 || system < 0 || system > KHANIJ_LU176_HF176) { return (KHANIJ_ERR_DOMAIN, F64_NAN, F64_NAN); }
-    var v: *f64 = points;
-    var xh: f64 = 0.0;
-    var xl: f64 = 0.0;
-    var yh: f64 = 0.0;
-    var yl: f64 = 0.0;
+    var p: *f64 = points;
+    var u: i64[3];
+    var v: i64[3];
+    var low: i64[2];                            # the places of the lowest digits of the x and of the y
+    var high: i64[2];
+    low[0] = 99; low[1] = 99; high[0] = 0; high[1] = 0;
     var i = 0;
-    var spread = 0;
-    while (i < n) {
-        var px: f64 = v[2 * i];
-        var py: f64 = v[2 * i + 1];
-        if (_khanij_finite(px) == 0 || _khanij_finite(py) == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN, F64_NAN); }
-        if (px != v[0]) { spread = 1; }
-        var ah, al = _khanij_dd_add(xh, xl, px, 0.0);
-        xh = ah; xl = al;
-        var bh, bl = _khanij_dd_add(yh, yl, py, 0.0);
-        yh = bh; yl = bl;
+    while (i < 2 * n) {
+        if (!(p[i] >= 0.0) || _khanij_finite(p[i]) == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN, F64_NAN); }
+        var k = _khanij_digits(p[i], 0, &u);
+        if (p[i] > 0.0 && k < low[i & 1]) { low[i & 1] = k; }
+        if (k > high[i & 1]) { high[i & 1] = k; }
         i = i + 1;
     }
-    if (spread == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN, F64_NAN); }
-    var nf: f64 = f64_from(n);
-    var mxh, mxl = _khanij_dd_div(xh, xl, nf, 0.0);
-    var myh, myl = _khanij_dd_div(yh, yl, nf, 0.0);
-    var sxxh: f64 = 0.0;
-    var sxxl: f64 = 0.0;
-    var sxyh: f64 = 0.0;
-    var sxyl: f64 = 0.0;
+    if (low[0] > high[0]) { low[0] = high[0]; } # no number but 0
+    if (low[1] > high[1]) { low[1] = high[1]; }
+    var nx = high[0] - low[0] + 5;              # the digits of each sum: of its terms 3 or 6, and 2 for n of them
+    var ny = high[1] - low[1] + 5;
+    var nxx = 2 * nx - 2;
+    var nxy = nx + ny - 2;
+    var x: i64[_KHANIJ_DIGITS_ONE];
+    var y: i64[_KHANIJ_DIGITS_ONE];
+    var xx: i64[_KHANIJ_DIGITS_TWO];
+    var xy: i64[_KHANIJ_DIGITS_TWO];
+    _khanij_no_digits(&x, nx); _khanij_no_digits(&y, ny);
+    _khanij_no_digits(&xx, nxx); _khanij_no_digits(&xy, nxy);
+    var count: i64[2];                          # 1, and then n
+    count[0] = 1;
     i = 0;
     while (i < n) {
-        var dxh, dxl = _khanij_dd_sub(v[2 * i], 0.0, mxh, mxl);
-        var dyh, dyl = _khanij_dd_sub(v[2 * i + 1], 0.0, myh, myl);
-        var ph, pl = _khanij_dd_mul(dxh, dxl, dxh, dxl);
-        var qh, ql = _khanij_dd_add(sxxh, sxxl, ph, pl);
-        sxxh = qh; sxxl = ql;
-        var rh, rl = _khanij_dd_mul(dxh, dxl, dyh, dyl);
-        var sh, sl = _khanij_dd_add(sxyh, sxyl, rh, rl);
-        sxyh = sh; sxyl = sl;
+        var a = _khanij_digits(p[2 * i], low[0], &u);
+        var b = _khanij_digits(p[2 * i + 1], low[1], &v);
+        _khanij_add_product(&x + 8 * a, 1, &count, 1, &u, 3);
+        _khanij_add_product(&y + 8 * b, 1, &count, 1, &v, 3);
+        _khanij_add_product(&xx + 16 * a, 1, &u, 3, &u, 3);
+        _khanij_add_product(&xy + 8 * (a + b), 1, &u, 3, &v, 3);
+        if ((i & 255) == 255 || i == n - 1) {   # a digit takes 3·2^52 from a point
+            _khanij_carry(&x, nx); _khanij_carry(&y, ny);
+            _khanij_carry(&xx, nxx); _khanij_carry(&xy, nxy);
+        }
         i = i + 1;
     }
-    var kh, kl = _khanij_dd_div(sxyh, sxyl, sxxh, sxxl);
-    if (!(kh >= 0.0) || _khanij_finite(kh) == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN, F64_NAN); }
-    var gh, gl = _khanij_dd_mul(kh, kl, mxh, mxl);
-    var ih, il = _khanij_dd_sub(myh, myl, gh, gl);
-    var e, t = khanij_isotope_age(system, kh);
-    return (e, t, ih);
+    # the slope is (n·Σxy − Σx·Σy)/(n·Σx² − (Σx)²), and the intercept (Σy·Σx² − Σx·Σxy)/(n·Σx² − (Σx)²)
+    count[0] = n & 0x3FFFFFF;
+    count[1] = n >> 26;
+    var rh, rl, re = _khanij_minor(&count, 2, &xy, &x, nx, &y, nx + ny);
+    var dh, dl, de = _khanij_minor(&count, 2, &xx, &x, nx, &x, 2 * nx);
+    var ch, cl, ce = _khanij_minor(&y, ny, &xx, &x, nx, &xy, 2 * nx + ny - 2);
+    if (dh == 0.0 || rh < 0.0) { return (KHANIJ_ERR_DOMAIN, F64_NAN, F64_NAN); }
+    var kh, kl = _khanij_dd_div(rh, rl, dh, dl);
+    var ih, il = _khanij_dd_div(ch, cl, dh, dl);
+    var km, ke = _khanij_split(kh);
+    var im, ie = _khanij_split(ih);
+    var t: f64 = _khanij_ratio_age(system, km, ke + 26 * (re - de + low[1] - low[0]));
+    return (KHANIJ_OK, t, _khanij_join(im, ie + 26 * (ce - de + low[1]) - 1074));
 }
 
-# The closure temperature of a mineral in a system, °C, roughly: below it the daughter no longer diffuses out.
+# The closure temperature of a mineral in a system, °C: below it the daughter no longer diffuses out.
 # KHANIJ_ERR_NOT_FOUND for a pair the table does not have. ASCII case is ignored.
+#
+# There is no one value for a mineral: it moves by 100 °C or more with the size of the grain and the rate of cooling
+# (Dodson 1973), and recrystallization and fluids can reset an age far below it. The table is for cooling by about
+# 10 °C/Ma, except for Rb–Sr, whose sources state no rate. A size is the radius of a grain, or of a domain in it,
+# unless it says otherwise:
+#   U–Pb     zircon and monazite 900, both lower bounds. Zircons of typical size close above 900 (Cherniak & Watson
+#            2001), and with their diffusion Dodson's equation gives 994 for 100 µm; monazite of 10 µm closes above 900
+#            (Cherniak et al. 2004). Titanite 750, a lower bound too, for 100 µm: the lead in natural crystals points
+#            to more than 750 (Moser et al. 2022). Cores of crystals 200 µm across kept old ages at 750 to 800 for 20
+#            to 40 Ma, which by Dodson's equation means closure above about 790 (Garber et al. 2017, in Smye et al.
+#            2018). In nature lead is about as slow as strontium (Smye et al. 2018), which gives 809 (Cherniak 1995).
+#            The experiments of Cherniak 1993 give 603, but newer ones, still preliminary, find lead at least 10 times
+#            slower (Konrad-Schmolke et al. 2025). Apatite 500, cylinders of 100 µm (Dodson's equation with the
+#            diffusion of Cherniak et al. 1991)
+#   K–Ar     hornblende 553 and biotite 348, 500 µm, and K-feldspar 223, domains of 10 µm: Reiners & Brandon 2006,
+#            table 1. The 223 is for orthoclase, and "feldspar" (KAlSi₃O₈, as in khanij_mineral_feldspar) and
+#            "K-feldspar" get it too; with the table's diffusion, Dodson's equation gives 178 for domains of 1 µm and
+#            277 for 100 µm. Muscovite 405, 100 µm at 5 kbar, and 425 at 10 kbar (Harrison et al. 2009)
+#   Rb–Sr    biotite 300, the high end of the 280 to 300 in the abstract of Dodson 1973, for Alpine biotites of about
+#            0.5 mm. Published estimates are 350 to 450 for biotite and 500 to 600 for muscovite, whose low end is the
+#            500 here, for "typical" grain sizes and cooling rates without numbers (Jäger et al. 1967 and others, as
+#            quoted by Tollefson & Larson 2026). The rock's other minerals move it too (Jenkin et al. 2001)
+#   garnet   Dodson's equation for 0.5 to 1 mm with the diffusion of Bloch et al. 2020, at low pressure. Sm–Nd 700, by
+#            the fast one of their two mechanisms (678 to 725); the slow one, which alone is left above about 1 GPa,
+#            gives 780 to 880. Lu–Hf 900, for hafnium (880 to 930). Slowly cooled garnets 1 to 5 mm long closed for
+#            Sm–Nd at about 600 (Mezger et al. 1992)
 #must_use
 fn khanij_closure_temperature(system, mineral: cstring): (i64, f64) {
     var t: f64 = F64_NAN;
-    var kspar = _khanij_is_one_of(mineral, "feldspar,k-feldspar,orthoclase,microcline,sanidine");
     if (system == KHANIJ_K40_AR40) {
-        if (_khanij_ieq(mineral, "hornblende") == 1) { t = 530.0; }
-        elif (_khanij_ieq(mineral, "muscovite") == 1) { t = 350.0; }
-        elif (_khanij_ieq(mineral, "biotite") == 1) { t = 310.0; }
-        elif (kspar == 1) { t = 150.0; }
+        if (_khanij_ieq(mineral, "hornblende") == 1) { t = 553.0; }
+        elif (_khanij_ieq(mineral, "muscovite") == 1) { t = 405.0; }
+        elif (_khanij_ieq(mineral, "biotite") == 1) { t = 348.0; }
+        elif (_khanij_is_one_of(mineral, "feldspar,k-feldspar,orthoclase") == 1) { t = 223.0; }
     } elif (system == KHANIJ_U238_PB206 || system == KHANIJ_U235_PB207) {
-        if (_khanij_ieq(mineral, "zircon") == 1) { t = 900.0; }
-        elif (_khanij_ieq(mineral, "monazite") == 1) { t = 700.0; }
-        elif (_khanij_is_one_of(mineral, "titanite,sphene") == 1) { t = 600.0; }
-        elif (_khanij_ieq(mineral, "apatite") == 1) { t = 450.0; }
+        if (_khanij_is_one_of(mineral, "zircon,monazite") == 1) { t = 900.0; }
+        elif (_khanij_is_one_of(mineral, "titanite,sphene") == 1) { t = 750.0; }
+        elif (_khanij_ieq(mineral, "apatite") == 1) { t = 500.0; }
     } elif (system == KHANIJ_RB87_SR87) {
         if (_khanij_ieq(mineral, "muscovite") == 1) { t = 500.0; }
-        elif (_khanij_ieq(mineral, "biotite") == 1) { t = 310.0; }
-        elif (kspar == 1) { t = 200.0; }
-    } elif (system == KHANIJ_SM147_ND143 || system == KHANIJ_LU176_HF176) {
-        if (_khanij_ieq(mineral, "garnet") == 1) { t = 700.0; }
+        elif (_khanij_ieq(mineral, "biotite") == 1) { t = 300.0; }
+    } elif (_khanij_ieq(mineral, "garnet") == 1) {
+        if (system == KHANIJ_SM147_ND143) { t = 700.0; }
+        elif (system == KHANIJ_LU176_HF176) { t = 900.0; }
     }
-    if (_khanij_nan(t) == 1) { return (KHANIJ_ERR_NOT_FOUND, t); }
+    if (_khanij_nan(t) == 1) { return (KHANIJ_ERR_NOT_FOUND, F64_NAN); }
     return (KHANIJ_OK, t);
 }

@@ -1,0 +1,540 @@
+# mechanics.tcyr — rocks and their mechanics: what is refused, by code, NaN or KHANIJ_NONE, with `out` left as it was,
+# the limits, the names of weathered materials, and what a refused allocation gives. scripts/oracle/cases.py holds the
+# numbers.
+
+include "dist/khanij.cyr"
+
+# Refused: the code for a bad argument, and the library's one NaN.
+fn no(e, x: f64, what: cstring): i64 {
+    assert_eq(e, KHANIJ_ERR_DOMAIN, what);
+    return nan(x, "... with a NaN");
+}
+# The library's one NaN, F64_NAN to the bit, from a function that has no code.
+fn nan(x: f64, what: cstring): i64 { return assert(f64_same(x, F64_NAN) == 1, what); }
+# 1 for two doubles of the same bits.
+fn f64_same(x: f64, y: f64): i64 {
+    var p: f64[1];
+    var q: f64[1];
+    p[0] = x; q[0] = y;
+    if (load64(&p) == load64(&q)) { return 1; }
+    return 0;
+}
+# An answer, to the bit.
+fn is(x: f64, want: f64, what: cstring): i64 { return assert(f64_same(x, want) == 1, what); }
+
+# A material of the three numbers that waves need. What they do not read is set to a value that no material has.
+fn solid(m: *KhanijMaterial, e: f64, nu: f64, density: f64): i64 {
+    m.name = "x"; m.youngs_modulus = e; m.poisson_ratio = nu; m.density = density;
+    m.yield_strength = -1.0; m.ultimate_tensile_strength = -1.0; m.thermal_expansion = F64_NAN;
+    return 0;
+}
+
+# A material that breaks where a depth or a time needs its strength and density.
+fn brittle(m: *KhanijMaterial, density: f64, yield_strength: f64): i64 {
+    solid(m, F64_NAN, 2.0, density);
+    m.yield_strength = yield_strength;
+    return 0;
+}
+
+# A name, a type and minerals that a rock must have.
+fn test_rock(): i64 {
+    test_group("a rock");
+    var r: KhanijRock;
+    var list = vec_new();
+    khanij_rock_granite(&r);
+    assert_eq(khanij_rock_init(&r, "x", -1, 2.7, 0.1, list), KHANIJ_ERR_DOMAIN, "a type of −1");
+    assert_eq(khanij_rock_init(&r, "x", 3, 2.7, 0.1, list), KHANIJ_ERR_DOMAIN, "a type past the last");
+    assert_eq(khanij_rock_init(&r, "x", 99, 2.7, 0.1, list), KHANIJ_ERR_DOMAIN, "a type of 99");
+    assert_eq(khanij_rock_init(&r, 0, KHANIJ_ROCK_IGNEOUS, 2.7, 0.1, list), KHANIJ_ERR_DOMAIN, "no name");
+    assert_eq(khanij_rock_init(&r, "x", KHANIJ_ROCK_IGNEOUS, 2.7, 0.1, 0), KHANIJ_ERR_DOMAIN, "no list of minerals");
+    assert_eq(khanij_rock_init(&r, "x", KHANIJ_ROCK_IGNEOUS, F64_NAN, 0.1, list), KHANIJ_ERR_DOMAIN, "a NaN density");
+    assert_eq(khanij_rock_init(&r, "x", KHANIJ_ROCK_IGNEOUS, F64_INFINITY, 0.1, list), KHANIJ_ERR_DOMAIN, "∞");
+    assert_eq(khanij_rock_init(&r, "x", KHANIJ_ROCK_IGNEOUS, 2.7, F64_NAN, list), KHANIJ_ERR_DOMAIN, "a NaN porosity");
+    assert_eq(khanij_rock_init(&r, "x", KHANIJ_ROCK_IGNEOUS, 2.7, -0.1, list), KHANIJ_ERR_DOMAIN, "one below 0");
+    assert(streq(r.name, "Granite") == 1 && r.density == 2.7 && vec_len(r.primary_minerals) == 3,
+      "the rock is as it was");
+    assert_eq(khanij_rock_init(&r, "x", KHANIJ_ROCK_METAMORPHIC, 2.7, 0.0, list), KHANIJ_OK, "an empty list is one");
+    assert(r.rock_type == KHANIJ_ROCK_METAMORPHIC && vec_len(r.primary_minerals) == 0, "... and is kept");
+    assert_eq(khanij_rock_cycle_next(-1, KHANIJ_PROCESS_WEATHERING), KHANIJ_NONE, "no rock has no next");
+    assert_eq(khanij_rock_cycle_next(3, KHANIJ_PROCESS_WEATHERING), KHANIJ_NONE, "... nor one past the last");
+    assert_eq(khanij_rock_cycle_next(KHANIJ_ROCK_IGNEOUS, 9), KHANIJ_NONE, "... nor has no process");
+    return 0;
+}
+
+# Densities of rocks, and of mixtures of minerals.
+fn test_density(): i64 {
+    test_group("densities");
+    nan(khanij_bulk_density(2.65, 1.1, 1.0), "more pores than rock");
+    nan(khanij_bulk_density(2.65, -0.1, 1.0), "less than none");
+    nan(khanij_bulk_density(-2.65, 0.1, 1.0), "grains of negative density");
+    nan(khanij_bulk_density(2.65, 0.1, -1.0), "a fluid of negative density");
+    nan(khanij_bulk_density(F64_INFINITY, 1.0, 1.0), "∞ × 0");
+    is(khanij_bulk_density(2.65, 0.0, 1.0), 2.65, "no pores");
+    is(khanij_bulk_density(2.65, 1.0, 1.0), 1.0, "nothing else");
+    is(khanij_porosity_from_density(2.0, F64_INFINITY), 1.0, "infinitely dense grains");
+    nan(khanij_porosity_from_density(F64_INFINITY, F64_INFINITY), "∞/∞");
+    var g: *KhanijMineralShare = &mixture;
+    nan(khanij_bulk_density_from_minerals(g, 0, 0.1, 1.0), "no minerals");
+    nan(khanij_bulk_density_from_minerals(g, -3, 0.1, 1.0), "less than none");
+    is(khanij_bulk_density_from_minerals(g, 2, 0.0, 1.0), 2.625, "two of them");
+    nan(khanij_bulk_density_from_minerals(g, 1, 0.1, 1.0), "half a rock");
+    nan(khanij_bulk_density_from_minerals(g, 2, 1.1, 1.0), "more pores than rock");
+    nan(khanij_bulk_density_from_minerals(g, 2, 0.1, -1.0), "a fluid of negative density");
+    mixture[1] = -0.5; mixture[3] = 1.5;
+    nan(khanij_bulk_density_from_minerals(g, 2, 0.1, 1.0), "a negative share");
+    mixture[1] = 0.5; mixture[3] = 0.5; mixture[0] = -2.65;
+    nan(khanij_bulk_density_from_minerals(g, 2, 0.1, 1.0), "a negative density");
+    mixture[0] = F64_NAN; mixture[1] = 0.0; mixture[3] = 1.0;
+    nan(khanij_bulk_density_from_minerals(g, 2, 0.1, 1.0), "a NaN that has no share");
+    # shares that sum to 1.005 take the solid past the greatest double, and the pores bring the rock back below it
+    mixture[0] = huge; mixture[1] = 0.5; mixture[2] = huge; mixture[3] = 0.505;
+    is(khanij_bulk_density_from_minerals(g, 2, 0.5, 0.0), 0x7FE002DD1DD74CFD, "a density near the greatest double");
+    return 0;
+}
+var mixture: f64[4] = {2.65, 0.5, 2.6, 0.5};
+var huge: f64 = 0x7FEFDCF158ADBB99;                             # 1.79e308
+
+# Waves in a solid that cannot exist, one after the other, and the limits.
+fn test_waves(): i64 {
+    test_group("waves");
+    var m: KhanijMaterial;
+    var k = 0;
+    while (k < 12) {
+        solid(&m, impossible[3 * k], impossible[3 * k + 1], impossible[3 * k + 2]);
+        nan(khanij_p_wave_velocity(&m), "no P-wave");
+        nan(khanij_s_wave_velocity(&m), "no S-wave");
+        if (impossible[3 * k + 1] == 0.25) {
+            is(khanij_vp_vs_ratio(&m), 1.7320508075688772, "a ratio, which has ν alone");
+        } else {
+            nan(khanij_vp_vs_ratio(&m), "no ratio of them");
+        }
+        nan(khanij_p_wave_at_temperature(&m, 100.0, 20.0), "no P-wave at 100 °C");
+        nan(khanij_s_wave_at_temperature(&m, 100.0, 20.0), "no S-wave there");
+        refused(&m, 15.0, 25.0, 10.0, 2, "no profile");
+        k = k + 1;
+    }
+    solid(&m, 50000000000.0, 0.5, 2700.0);
+    is(khanij_p_wave_velocity(&m), F64_INFINITY, "nothing compresses it");
+    is(khanij_vp_vs_ratio(&m), F64_INFINITY, "... nor in the ratio");
+    solid(&m, 0.0, 0.25, 2700.0);
+    is(khanij_p_wave_velocity(&m), 0.0, "without stiffness, without waves");
+    m.poisson_ratio = 0.5;
+    nan(khanij_p_wave_velocity(&m), "... but a liquid's P-wave is not known by them");
+    m.poisson_ratio = 0.25;
+    is(khanij_s_wave_velocity(&m), 0.0, "... of either kind");
+
+    test_group("Poisson's ratio");
+    var e = 0;
+    var x: f64 = 0.0;
+    e, x = khanij_poisson_from_velocities(5100.0, 5000.0); no(e, x, "a ratio of −11.9");
+    e, x = khanij_poisson_from_velocities(5770.0, 5000.0); no(e, x, "one of −1.007");
+    e, x = khanij_poisson_from_velocities(5000.0, 0.0); no(e, x, "a fluid");
+    e, x = khanij_poisson_from_velocities(-5000.0, 3000.0); no(e, x, "a negative Vp");
+    e, x = khanij_poisson_from_velocities(5000.0, -3000.0); no(e, x, "a negative Vs");
+    e, x = khanij_poisson_from_velocities(F64_NAN, 3000.0); no(e, x, "a NaN");
+    e, x = khanij_poisson_from_velocities(F64_INFINITY, F64_INFINITY); no(e, x, "∞/∞");
+    e, x = khanij_poisson_from_velocities(598606402.0, 518408351.0);
+    assert_eq(e, KHANIJ_OK, "4.5e-17 above −1");
+    is(x, -1.0, "... which rounds to it");
+    e, x = khanij_poisson_from_velocities(5000.0, 0.0000000000000000000000000000000001);
+    assert_eq(e, KHANIJ_OK, "a trace of an S-wave");
+    is(x, 0.5, "... is the limit");
+    e, x = khanij_poisson_from_velocities(F64_INFINITY, 3000.0);
+    assert_eq(e, KHANIJ_OK, "an infinite Vp");
+    is(x, 0.5, "... too");
+    return 0;
+}
+# E, ν and ρ of solids that cannot exist.
+var impossible: f64[36] = {
+    -50000000000.0, 0.25, 2700.0,       50000000000.0, 0.25, -2700.0,       -50000000000.0, 0.25, -2700.0,
+    50000000000.0, 0.25, 0.0,           50000000000.0, 0.51, 2700.0,        50000000000.0, 1.5, 2700.0,
+    50000000000.0, -1.0, 2700.0,        -50000000000.0, -1.5, 2700.0,       50000000000.0, -1.5, -2700.0,
+    0x7FF8000000000000, 0.25, 2700.0,   50000000000.0, 0x7FF8000000000000, 2700.0,
+    50000000000.0, 0.25, 0x7FF8000000000000 };
+
+# No profile, and KHANIJ_ERR_DOMAIN.
+fn refused(m: *KhanijMaterial, surface: f64, gradient: f64, depth: f64, steps, what: cstring): i64 {
+    var e, points, n = khanij_velocity_depth_profile(m, surface, gradient, depth, steps);
+    return assert(e == KHANIJ_ERR_DOMAIN && points == 0 && n == 0, what);
+}
+
+# Temperatures that do not exist, and the profile's ends.
+fn test_heat_and_depth(): i64 {
+    test_group("velocities by temperature and depth");
+    var m: KhanijMaterial;
+    solid(&m, 50000000000.0, 0.25, 2700.0);
+    nan(khanij_p_wave_at_temperature(&m, -273.2, 20.0), "below absolute zero");
+    nan(khanij_s_wave_at_temperature(&m, 20.0, -273.2), "... the reference");
+    nan(khanij_p_wave_at_temperature(&m, -300.0, -300.0), "... both, which do not cancel");
+    nan(khanij_s_wave_at_temperature(&m, F64_NAN, 20.0), "a NaN");
+    nan(khanij_p_wave_at_temperature(&m, F64_INFINITY, F64_INFINITY), "∞ − ∞");
+    assert(khanij_p_wave_at_temperature(&m, -273.15, 20.0) > khanij_p_wave_velocity(&m), "absolute zero itself");
+    is(khanij_p_wave_at_temperature(&m, 9000.0, 20.0), khanij_p_wave_velocity(&m) / 2.0, "the least: half");
+    refused(&m, F64_NAN, 25.0, 10.0, 2, "a NaN on the surface");
+    refused(&m, 15.0, F64_NAN, 0.0, 2, "a NaN gradient over no depth");
+    refused(&m, 15.0, 25.0, F64_NAN, 2, "a NaN depth");
+    refused(&m, 15.0, 25.0, -10.0, 2, "a depth above the ground");
+    refused(&m, 15.0, 25.0, F64_INFINITY, 2, "an endless one");
+    refused(&m, F64_INFINITY, 25.0, 10.0, 2, "an endless heat");
+    refused(&m, -273.2, 25.0, 10.0, 2, "a surface below absolute zero");
+    refused(&m, 15.0, -30.0, 10.0, 2, "a depth below it");
+    refused(&m, 15.0, -far, far, 2, "one that is −∞");
+    refused(&m, 15.0, 25.0, 10.0, -1, "a negative number of steps");
+    var e, points, n = khanij_velocity_depth_profile(&m, -273.15, 0.0, 10.0, 0);
+    assert(e == KHANIJ_OK && n == 1, "no steps are the surface alone, at absolute zero too");
+    var f, more, count = khanij_velocity_depth_profile(&m, 15.0, 25.0, 10.0, KHANIJ_MAX_PROFILE_STEPS + 5);
+    assert(f == KHANIJ_OK && count == KHANIJ_MAX_PROFILE_STEPS + 1, "the most points");
+    var last: *KhanijVelocityPoint = _khanij_ptr(more + 24 * KHANIJ_MAX_PROFILE_STEPS);
+    is(last.depth_km, 10.0, "... the last at the full depth");
+    return 0;
+}
+var far: f64 = 0x7E37E43C8800759C;                              # 1e300
+
+# A stress state.
+fn state(s: *KhanijStress, xx: f64, yy: f64, zz: f64, xy: f64, yz: f64, zx: f64): i64 {
+    s.xx = xx; s.yy = yy; s.zz = zz; s.xy = xy; s.yz = yz; s.zx = zx;
+    return 0;
+}
+
+# The Mohr–Coulomb envelope and what stands on it.
+fn test_failure(): i64 {
+    test_group("Mohr–Coulomb");
+    var s: KhanijStress;
+    var p: f64[3];
+    var a: f64 = 0.0;
+    var b: f64 = 0.0;
+    var k = 0;
+    state(&s, -100.0, -50.0, -20.0, 0.0, 0.0, 0.0);
+    while (k < 6) {                             # cohesions and angles that no rock has
+        var c: f64 = loose[2 * k];
+        var f: f64 = loose[2 * k + 1];
+        nan(khanij_mohr_coulomb_strength(c, f, 10.0), "no strength");
+        nan(khanij_mohr_coulomb_safety_factor(&s, c, f), "no factor of safety");
+        assert_eq(khanij_mohr_coulomb_failure(&s, c, f), KHANIJ_NONE, "neither failure nor none");
+        a, b = khanij_mohr_coulomb_to_drucker_prager(f, c);
+        nan(a, "no α");
+        nan(b, "no k");
+        assert_eq(khanij_classify_failure_mode(10.0, 10.0, c, f, 100.0), KHANIJ_NONE, "no mode of failure");
+        nan(khanij_infinite_slope_safety_factor(c, f, 20000.0, 5.0, 0.3), "no slope");
+        k = k + 1;
+    }
+    nan(khanij_mohr_coulomb_strength(1.0, 0.5, F64_NAN), "a NaN of stress");
+    state(&s, 1.0, 2.0, 3.0, 0.0, F64_NAN, 0.0);
+    p[0] = 7.0; p[1] = 7.0; p[2] = 7.0;
+    assert_eq(khanij_principal_stresses(&s, &p), KHANIJ_ERR_DOMAIN, "a NaN of shear");
+    nan(p[0], "... has no greatest");
+    nan(p[1], "... no middle");
+    nan(p[2], "... and no least stress");
+    nan(khanij_mohr_coulomb_safety_factor(&s, 1.0, 0.5), "... nor a factor");
+    assert_eq(khanij_mohr_coulomb_failure(&s, 1.0, 0.5), KHANIJ_NONE, "... nor an answer");
+    state(&s, F64_INFINITY, 2.0, 3.0, 0.0, 0.0, 0.0);
+    assert_eq(khanij_principal_stresses(&s, &p), KHANIJ_ERR_DOMAIN, "an infinite stress");
+    assert_eq(khanij_mohr_coulomb_failure(&s, 1.0, 0.5), KHANIJ_NONE, "... has no answer either");
+    state(&s, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    nan(khanij_mohr_coulomb_safety_factor(&s, 0.0, 0.5), "no stress and no strength");
+    assert_eq(khanij_mohr_coulomb_failure(&s, 0.0, 0.5), KHANIJ_NONE, "... which is no answer");
+    is(khanij_mohr_coulomb_safety_factor(&s, 1.0, 0.5), F64_INFINITY, "strength and no stress");
+    assert_eq(khanij_mohr_coulomb_failure(&s, 1.0, 0.5), 0, "... holds");
+    # two small stresses less than an ulp apart, of which the greater decides
+    var bit: f64 = f64_parse("4.228148106810985e-05");
+    state(&s, -0.018418095584458383, -0.018418095584458467, -21111567.844213646, 0.0, bit, 0.0);
+    var past = khanij_mohr_coulomb_failure(&s, 293151.3693447394, 1.515267268594952);
+    assert_eq(past, 1, "a state 2^-82 past the envelope fails");
+    # principal stresses of 27, 9 and −27, so that only the cohesion resists
+    state(&s, -5.0, 1.0, 13.0, 20.0, 16.0, -4.0);
+    is(khanij_mohr_coulomb_safety_factor(&s, 27.0, 0.5), 0.8775825618903728, "cos φ, for c at the Mohr circle's top");
+    assert_eq(khanij_mohr_coulomb_failure(&s, 27.0, 0.5), 1, "... fails");
+    assert_eq(khanij_mohr_coulomb_failure(&s, 27.0, 0.0), 0, "a state on the envelope holds");
+    assert_eq(khanij_mohr_coulomb_failure(&s, 26.999999999999996, 0.0), 1, "... and fails with a double less");
+    s.xx = -5.000000000000001;
+    assert_eq(khanij_mohr_coulomb_failure(&s, 27.0, 0.0), 1, "... or with a double more of a stress");
+    s.xx = -4.999999999999999;
+    assert_eq(khanij_mohr_coulomb_failure(&s, 27.0, 0.0), 0, "... and holds with a double less of it");
+    s.xx = -5.0;
+    var trace: f64 = 0x16687E92154EF7AC;                        # 1e-200, whose square is below the range
+    assert_eq(khanij_mohr_coulomb_failure(&s, 27.0, trace), 1, "... or for a cosine that is not quite 1");
+    # the envelope's apex: 1e6·tan 0.3 and 1e6·tan 0.35, which these doubles lie below and above
+    state(&s, 1000000.0, 1000000.0, 1000000.0, 0.0, 0.0, 0.0);
+    is(khanij_mohr_coulomb_safety_factor(&s, 309336.2496096232, 0.3), 0.0, "tension past the apex");
+    assert_eq(khanij_mohr_coulomb_failure(&s, 309336.2496096232, 0.3), 1, "... fails");
+    is(khanij_mohr_coulomb_safety_factor(&s, 365028.49483042455, 0.35), F64_INFINITY, "tension short of it");
+    assert_eq(khanij_mohr_coulomb_failure(&s, 365028.49483042455, 0.35), 0, "... holds");
+    # nearly hydrostatic: a pressure of 1e6 with a shear of 1e-10, which is the radius of the circle
+    state(&s, -1000000.0, -1000000.0, -1000000.0, 0.0000000001, 0.0, 0.0);
+    is(khanij_mohr_coulomb_safety_factor(&s, 0.0000000001, 0.0), 1.0, "a trace of shear, and as much cohesion");
+    assert_eq(khanij_mohr_coulomb_failure(&s, 0.0000000001, 0.0), 0, "... on the envelope");
+    # one stress and no cohesion: sin φ, which is 1 − 1.9e-33 at the last angle there is
+    state(&s, -100000000.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    is(khanij_mohr_coulomb_safety_factor(&s, 0.0, 1.5707963267948966), 1.0, "a factor that rounds to 1");
+    assert_eq(khanij_mohr_coulomb_failure(&s, 0.0, 1.5707963267948966), 1, "... and is below it");
+    assert_eq(khanij_mohr_coulomb_failure(&s, 50000000.0, 0.0), 0, "a cohesion of half the stress");
+    s.xy = 0.0000000000000000000000000000001;
+    assert_eq(khanij_mohr_coulomb_failure(&s, 50000000.0, 0.0), 1, "... is not enough with a trace of shear");
+    # the shear adds 1e-70 of a pascal to the radius, and the friction 5e-23 to what the cohesion bears
+    assert_eq(khanij_mohr_coulomb_failure(&s, 50000000.0, 0.000000000000000000000000000001), 0,
+      "a trace of friction outweighs it");
+    # a shear beside a trace of tension, 2^-1074: the circle has the shear for its radius
+    var shear: f64 = 0x7E37E43C8800759C;                        # 1e300
+    var least: f64 = 0.0;
+    store64(&least, 1);
+    state(&s, 0.0, 0.0, least, shear, 0.0, 0.0);
+    is(khanij_mohr_coulomb_safety_factor(&s, shear / 2.0, 0.0), 0.5, "a shear 2^2070 times the other stress");
+    # a friction of 3.8e-42: the second and third stress are the double nearest the border, just above it, or one less
+    var y: f64 = 0x38FE37040195B515;                            # 3.636986879654192e-34
+    var slight: f64 = 0x37555F3EE8C47D46;                       # 3.8334241261778805e-42
+    state(&s, 94875671.46086842, y, y, 0.0, 0.0, 0.0);
+    assert_eq(khanij_mohr_coulomb_failure(&s, 47437835.73043421, slight), 0, "a trace of tension across it");
+    y = 0x38FE37040195B514;
+    state(&s, 94875671.46086842, y, y, 0.0, 0.0, 0.0);
+    assert_eq(khanij_mohr_coulomb_failure(&s, 47437835.73043421, slight), 1, "... is all that holds it");
+    # σ₁ − σ₃ against 2c − x, for an x = x₀·2^e below every double, and for one that the arrays have no room for
+    var x: f64[3];
+    x[0] = 1.0; x[1] = 0.0;
+    state(&s, 5.0, 1.0, -5.0, 0.0, 0.0, 0.0);
+    store64(&x + 16, 0 - 2000);
+    assert_eq(_khanij_width_side(&s, 5.0, &x), 1, "2^-2000 above 2c − x");
+    x[0] = -1.0;
+    assert_eq(_khanij_width_side(&s, 5.0, &x), 0 - 1, "... and below it");
+    x[1] = 0x0170000000000000;                                  # 2^-1000
+    store64(&x + 16, 0 - 1500);
+    assert_eq(_khanij_width_side(&s, 5.0, &x), 0 - 1, "a far smaller x₁ does not take the room of x₀");
+    x[1] = 0.0;
+    store64(&x + 16, 0 - 4000);
+    assert_eq(_khanij_width_side(&s, 5.0, &x), 0, "2^-4000 counts as 0");
+    assert_eq(_khanij_width_side(&s, 4.999999999999999, &x), 1, "... beside a difference");
+
+    test_group("the mode of failure");
+    assert_eq(khanij_classify_failure_mode(0.0, 10.0, 1.0, 0.0, 2.0), KHANIJ_FAILURE_BRITTLE, "brittle at a tie");
+    assert_eq(khanij_classify_failure_mode(0.0, 1.0, 1.0, 0.0, 2.0), KHANIJ_FAILURE_STABLE, "below both");
+    assert_eq(khanij_classify_failure_mode(0.0, 10.0, 6.0, 0.0, 2.0), KHANIJ_FAILURE_DUCTILE, "ductile below it");
+    assert_eq(khanij_classify_failure_mode(-9.0, 0.5, 1.0, 0.5, 2.0), KHANIJ_FAILURE_BRITTLE, "a tension");
+    assert_eq(khanij_classify_failure_mode(1.0, F64_NAN, 1.0, 0.5, 2.0), KHANIJ_NONE, "a NaN");
+    assert_eq(khanij_classify_failure_mode(1.0, -1.0, 1.0, 0.5, 2.0), KHANIJ_NONE, "a negative difference");
+    assert_eq(khanij_classify_failure_mode(1.0, 1.0, 1.0, 0.5, -2.0), KHANIJ_NONE, "a negative yield strength");
+    assert_eq(khanij_classify_failure_mode(1.0, 1.0, 1.0, 0.5, F64_NAN), KHANIJ_NONE, "a NaN of it");
+    assert_eq(khanij_classify_failure_mode(F64_INFINITY, 1.0, 1.0, 0.0, 2.0), KHANIJ_NONE, "∞·0");
+    assert_eq(khanij_classify_failure_mode(-F64_INFINITY, 1.0, F64_INFINITY, 0.5, 2.0), KHANIJ_NONE, "∞ − ∞");
+    assert_eq(khanij_classify_failure_mode(F64_INFINITY, 1.0, 1.0, 0.5, 2.0), KHANIJ_FAILURE_STABLE, "∞ holds");
+    assert_eq(khanij_classify_failure_mode(F64_INFINITY, 3.0, 1.0, 0.5, 2.0), KHANIJ_FAILURE_DUCTILE, "... or yields");
+    assert_eq(khanij_classify_failure_mode(-F64_INFINITY, 1.0, 1.0, 0.5, 2.0), KHANIJ_FAILURE_BRITTLE, "−∞ breaks");
+    return 0;
+}
+# Cohesions and friction angles that no rock has.
+var loose: f64[12] = { -1.0, 0.5, 0x7FF8000000000000, 0.5, 1.0, -0.1, 1.0, 1.5707963267948968, 1.0, 30.0,
+    1.0, 0x7FF8000000000000 };
+
+# Depths and slopes.
+fn test_ground(): i64 {
+    test_group("the brittle-ductile depth");
+    var m: KhanijMaterial;
+    brittle(&m, 2700.0, 200000000.0);
+    nan(khanij_brittle_ductile_depth(&m, 1000000.0, -0.3, 9.81), "a negative angle");
+    nan(khanij_brittle_ductile_depth(&m, 1000000.0, 1.6, 9.81), "one past a right angle");
+    nan(khanij_brittle_ductile_depth(&m, -1.0, 0.5, 9.81), "a negative cohesion");
+    nan(khanij_brittle_ductile_depth(&m, 1000000.0, 0.5, -9.81), "a negative gravity");
+    nan(khanij_brittle_ductile_depth(&m, 1000000.0, 0.5, F64_NAN), "a NaN");
+    is(khanij_brittle_ductile_depth(&m, 1000000.0, 0.0, 9.81), F64_INFINITY, "no friction, no growth");
+    is(khanij_brittle_ductile_depth(&m, 1000000.0, 0.5, 0.0), F64_INFINITY, "nor without weight");
+    is(khanij_brittle_ductile_depth(&m, 300000000.0, 0.5, 9.81), 0.0, "ductile from the surface on");
+    brittle(&m, 2700.0, 30000000.0);                # a cohesion a double beside σ_y(1 − sin φ)/(2 cos φ)
+    is(khanij_brittle_ductile_depth(&m, 14268143.925493836, 0.05, 0.0), F64_INFINITY, "brittle for ever, just so");
+    is(khanij_brittle_ductile_depth(&m, 9412565.120357234, 0.45, 0.0), 0.0, "ductile, just so");
+    brittle(&m, -2700.0, 200000000.0);
+    nan(khanij_brittle_ductile_depth(&m, 1000000.0, 0.5, 9.81), "a negative density");
+    nan(khanij_brittle_ductile_depth(&m, 1000000.0, 0.5, -9.81), "... which a negative gravity does not mend");
+    brittle(&m, 2700.0, -1.0);
+    nan(khanij_brittle_ductile_depth(&m, 1000000.0, 0.5, 9.81), "a negative yield strength");
+
+    test_group("an infinite slope");
+    nan(khanij_infinite_slope_safety_factor(1000.0, 0.5, -20000.0, 5.0, 0.3), "a negative weight");
+    nan(khanij_infinite_slope_safety_factor(1000.0, 0.5, 20000.0, -5.0, 0.3), "a negative depth");
+    nan(khanij_infinite_slope_safety_factor(1000.0, 0.5, -20000.0, -5.0, 0.3), "... both, which do not cancel");
+    nan(khanij_infinite_slope_safety_factor(1000.0, 0.5, 20000.0, 5.0, -0.3), "a negative slope");
+    nan(khanij_infinite_slope_safety_factor(1000.0, 0.5, 20000.0, 5.0, 1.7), "an overhang");
+    nan(khanij_infinite_slope_safety_factor(1000.0, 0.5, 20000.0, F64_NAN, 0.0), "a NaN on level ground");
+    nan(khanij_infinite_slope_safety_factor(0.0, 0.0, 20000.0, 5.0, 0.0), "level ground with nothing to hold it");
+    is(khanij_infinite_slope_safety_factor(0.0, 0.5, 20000.0, 5.0, 0.0), F64_INFINITY, "level ground");
+    is(khanij_infinite_slope_safety_factor(1000.0, 0.0, 20000.0, 5.0, 0.0), F64_INFINITY, "... with cohesion alone");
+    nan(khanij_infinite_slope_safety_factor(1000.0, 0.0, F64_INFINITY, 5.0, 0.0), "... unless the weight is infinite");
+    nan(khanij_infinite_slope_safety_factor(1000.0, 0.0, 20000.0, F64_INFINITY, 0.0), "... or the depth");
+    # tan 0.5/tan 0.3 = 1.7660474339273666
+    var top: f64 = khanij_infinite_slope_safety_factor(0.0, 0.5, 20000.0, 0.0, 0.3);
+    assert(top > 1.766047433927365 && top < 1.766047433927368, "friction alone, at the top");
+    is(khanij_infinite_slope_safety_factor(1000.0, 0.5, 20000.0, 0.0, 0.3), F64_INFINITY, "cohesion there");
+    is(khanij_infinite_slope_safety_factor(1000.0, 0.5, 20000.0, -0.0, 0.3), F64_INFINITY, "... at a depth of -0");
+    is(khanij_infinite_slope_safety_factor(1000.0, 0.5, -0.0, 5.0, 0.3), F64_INFINITY, "... under a weight of -0");
+    return 0;
+}
+
+# A material that is not touched.
+fn kept(e, w: *KhanijMaterial, what: cstring): i64 {
+    assert_eq(e, KHANIJ_ERR_DOMAIN, what);
+    return assert(streq(w.name, "Shale") == 1 && w.density == 2400.0 && w.poisson_ratio == 0.25,
+      "... leaves `out` as it was");
+}
+
+# The name of granite weathered by a fraction.
+fn named(fraction: f64, want: cstring): i64 {
+    var m: KhanijMaterial;
+    var w: KhanijMaterial;
+    khanij_material_granite(&m);
+    assert_eq(khanij_weathered_material(&m, fraction, &w), KHANIJ_OK, want);
+    return assert_streq(w.name, want, "... is its name");
+}
+
+# Weathered materials, and the time until one yields.
+fn test_weathering(): i64 {
+    test_group("weathered rock");
+    var m: KhanijMaterial;
+    var w: KhanijMaterial;
+    khanij_material_shale(&w);
+    khanij_material_granite(&m);
+    kept(khanij_weathered_material(&m, 1.5, &w), &w, "more weathered than all of it");
+    kept(khanij_weathered_material(&m, -0.5, &w), &w, "less than fresh");
+    kept(khanij_weathered_material(&m, F64_NAN, &w), &w, "a NaN");
+    m.name = 0;
+    kept(khanij_weathered_material(&m, 0.5, &w), &w, "no name");
+    khanij_material_granite(&m); m.youngs_modulus = -1.0;
+    kept(khanij_weathered_material(&m, 0.5, &w), &w, "a negative stiffness");
+    khanij_material_granite(&m); m.poisson_ratio = 0.6;
+    kept(khanij_weathered_material(&m, 0.5, &w), &w, "a Poisson's ratio above 0.5");
+    m.poisson_ratio = -0.9;
+    kept(khanij_weathered_material(&m, 1.0, &w), &w, "one that would fall below −1");
+    khanij_material_granite(&m); m.density = 0.0;
+    kept(khanij_weathered_material(&m, 0.5, &w), &w, "no density");
+    khanij_material_granite(&m); m.yield_strength = -1.0;
+    kept(khanij_weathered_material(&m, 0.5, &w), &w, "a negative strength");
+    khanij_material_granite(&m); m.ultimate_tensile_strength = F64_NAN;
+    kept(khanij_weathered_material(&m, 0.5, &w), &w, "a NaN of tension");
+    khanij_material_granite(&m); m.thermal_expansion = F64_NAN;
+    kept(khanij_weathered_material(&m, 0.5, &w), &w, "a NaN of expansion");
+    m.thermal_expansion = -0.000001; m.poisson_ratio = 0.495;
+    assert_eq(khanij_weathered_material(&m, 0.5, &w), KHANIJ_OK, "a rock that shrinks as it warms");
+    is(w.poisson_ratio, 0.495, "... whose own Poisson's ratio is above 0.49");
+    named(0.0, "Granite (weathered 0%)");
+    named(1.0, "Granite (weathered 100%)");
+    named(0.556, "Granite (weathered 56%)");
+    named(0.29, "Granite (weathered 29%)");
+    named(0.375, "Granite (weathered 38%)");                    # a true half goes to the even number
+    named(0.125, "Granite (weathered 12%)");
+    named(0.005, "Granite (weathered 1%)");                     # these doubles lie beside one, on the side they go to
+    named(0.015, "Granite (weathered 1%)");
+    named(0.33499999999999996, "Granite (weathered 33%)");
+    named(0.11499999999999999, "Granite (weathered 11%)");
+    named(0.8250000000000001, "Granite (weathered 83%)");
+    khanij_material_granite(&m);
+    khanij_weathered_material(&m, 0.5, &w);
+    khanij_weathered_material(&w, 1.0, &w);
+    assert_streq(w.name, "Granite (weathered 50%) (weathered 100%)", "twice, onto itself");
+
+    test_group("the time to failure");
+    var e = 0;
+    var x: f64 = 0.0;
+    brittle(&m, 1000.0, 1000000.0);
+    e, x = khanij_time_to_weathering_failure(&m, 5.0, 10.0, 0.001);
+    assert_eq(e, KHANIJ_OK, "a load of a twentieth of the strength");
+    is(x, 1000.0, "... when all is weathered");
+    e, x = khanij_time_to_weathering_failure(&m, 4.0, 10.0, 0.001); no(e, x, "less never fails");
+    e, x = khanij_time_to_weathering_failure(&m, 0.0, 10.0, 0.001); no(e, x, "nor does no load");
+    var hard: KhanijMaterial;
+    khanij_material_granite(&hard);
+    e, x = khanij_time_to_weathering_failure(&hard, 1.0, 9.81, 0.001); no(e, x, "nor does granite under 1 m");
+    e, x = khanij_time_to_weathering_failure(&m, 100.0, 10.0, 0.001);
+    assert_eq(e, KHANIJ_OK, "a load of the strength");
+    is(x, 0.0, "... at once");
+    e, x = khanij_time_to_weathering_failure(&m, 5.0, 10.0, -0.001); no(e, x, "a rock that heals");
+    e, x = khanij_time_to_weathering_failure(&m, -5.0, 10.0, 0.001); no(e, x, "a negative depth");
+    e, x = khanij_time_to_weathering_failure(&m, -5.0, -10.0, 0.001); no(e, x, "... nor with a negative gravity");
+    e, x = khanij_time_to_weathering_failure(&m, F64_NAN, 10.0, 0.001); no(e, x, "a NaN");
+    brittle(&m, 1000.0, 0.0);
+    e, x = khanij_time_to_weathering_failure(&m, 5.0, 10.0, 0.001);
+    assert_eq(e, KHANIJ_OK, "no strength");
+    is(x, 0.0, "... yields at once");
+    e, x = khanij_time_to_weathering_failure(&m, F64_NAN, 10.0, 0.001); no(e, x, "... but not under a NaN");
+    brittle(&m, 1000.0, -1.0);
+    e, x = khanij_time_to_weathering_failure(&m, 5.0, 10.0, 0.001); no(e, x, "a negative strength");
+    brittle(&m, -1000.0, 1000000.0);
+    e, x = khanij_time_to_weathering_failure(&m, 5.0, 10.0, 0.001); no(e, x, "a negative density");
+    return 0;
+}
+
+var asked = 0;          # the allocations since `refused_at` was set
+var refused_at = 0;     # the one that is refused, with all after it
+
+# An allocator that refuses.
+fn give(state, size): i64 {
+    asked = asked + 1;
+    if (asked >= refused_at) { return 0; }
+    return alloc(size);
+}
+# The same for a block that grows.
+fn give_again(state, old, old_size, size): i64 {
+    var p = give(state, size);
+    if (p != 0 && old != 0) { memcpy(p, old, old_size); }
+    return p;
+}
+# Frees nothing.
+fn give_back(state, p): i64 { return 0; }
+# Forgets nothing.
+fn give_none(state): i64 { return 0; }
+
+# Each allocation refused in turn: the code, and nothing else. The name is longer than what a builder has at first.
+fn test_memory(): i64 {
+    test_group("refused allocations");
+    var al = allocator_new(&give, &give_again, &give_back, &give_none, 0);
+    var m: KhanijMaterial;
+    var w: KhanijMaterial;
+    var r: KhanijRock;
+    khanij_material_granite(&m);
+    m.name = "a granite with a name of a good deal more than sixty-four bytes, all of which its weathered name has";
+    var wrong = 0;
+    refused_at = 1;
+    while (refused_at < 20) {
+        khanij_material_shale(&w);
+        asked = 0;
+        alloc_push(al);
+        var e = khanij_weathered_material(&m, 0.5, &w);
+        alloc_pop();
+        if (asked < refused_at) { break; }
+        if (e != KHANIJ_ERR_OUT_OF_MEMORY || streq(w.name, "Shale") != 1 || w.density != 2400.0) { wrong = wrong + 1; }
+        refused_at = refused_at + 1;
+    }
+    assert(refused_at > 1 && refused_at < 20 && wrong == 0, "a weathered material");
+    refused_at = 1;
+    asked = 0;
+    alloc_push(al);
+    var f, points, n = khanij_velocity_depth_profile(&m, 15.0, 25.0, 10.0, 2);
+    alloc_pop();
+    assert(asked == 1 && f == KHANIJ_ERR_OUT_OF_MEMORY && points == 0 && n == 0, "a profile");
+    refused_at = 1;
+    wrong = 0;
+    khanij_rock_marble(&r);
+    while (refused_at < 20) {
+        asked = 0;
+        alloc_push(al);
+        var g = khanij_rock_granite(&r);
+        alloc_pop();
+        if (asked < refused_at) { break; }
+        if (g != KHANIJ_ERR_OUT_OF_MEMORY || streq(r.name, "Marble") != 1 || r.porosity != 0.005) { wrong = wrong + 1; }
+        refused_at = refused_at + 1;
+    }
+    return assert(refused_at > 1 && refused_at < 20 && wrong == 0, "a preset rock");
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_rock();
+    test_density();
+    test_waves();
+    test_heat_and_depth();
+    test_failure();
+    test_ground();
+    test_weathering();
+    test_memory();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

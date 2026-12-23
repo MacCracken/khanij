@@ -12,7 +12,7 @@ arithmetic, and gives the same bits on every target.
 ```toml
 [deps.khanij]
 git = "https://github.com/MacCracken/khanij.git"
-tag = "2.0.0"
+tag = "2.0.1"
 modules = ["dist/khanij.cyr"]
 ```
 
@@ -20,7 +20,7 @@ modules = ["dist/khanij.cyr"]
 # half the carbon-14 is left
 var e, age = khanij_c14_age(0.5);
 if (e != KHANIJ_OK) { return 1; }
-fmt_float(age, 0);                            # 5730.0
+fmt_float(age, 0);                            # 5700.0
 println(" years");
 
 # potassium–argon, with the branching ratio
@@ -44,13 +44,15 @@ if (khanij_rock_cycle_next(KHANIJ_ROCK_IGNEOUS, KHANIJ_PROCESS_WEATHERING) != KH
 
 ## What it promises
 
-- **One error limit.** For every numerical function the error is at most 16 times what the rounding of its inputs and its result allows. The
-  figure was fixed before anything was measured and is never raised; the worst seen is 2.9
-  ([ADR 002](docs/adr/002-truth-and-bits.md)).
+- **One error limit.** For every numerical function the error is at most 16 times what the rounding of its inputs and its result allows, for
+  every finite input and not only for ordinary ones. The figure was fixed before anything was measured and is never raised; the worst seen is
+  3.6 ([ADR 002](docs/adr/002-truth-and-bits.md)).
 - **The same bits** on x86_64 Linux, aarch64 Linux and x86_64 Windows.
-- **No plausible nonsense.** A question without an answer gets an error code or a NaN, never a number.
-- **Sources.** Each table and formula names its own in `src/`. Where the Rust crate differed from them, the
-  [register](docs/adr/003-divergences.md) shows both values.
+- **No plausible nonsense.** A question without an answer gets an error code, a NaN or `KHANIJ_NONE`, never a number. `KHANIJ_NONE` is −1, which a
+  bare `if` takes for a yes: compare a yes-or-no answer with 1.
+- **Sources.** Each formula names its own in `src/`, and each constant that is one source's. The presets of rocks and materials, and the Vickers
+  values of the Mohs minerals but fluorite's, are typical round figures and say so. Where the Rust crate or khanij 2.0.0 differed from the
+  sources, the [register](docs/adr/003-divergences.md) shows the values side by side.
 
 What it does not promise: that a simplified model is right about a particular rock. Such models say so in their comments, and the
 [roadmap](docs/development/roadmap.md) lists better ones.
@@ -77,4 +79,4 @@ bash scripts/gates.sh        # everything CI runs: accuracy, three targets, fuzz
 
 ## License
 
-GPL-3.0-only. See [LICENSE](LICENSE).
+khanij is free software under the GNU General Public License, version 3 only (GPL-3.0-only). [LICENSE](LICENSE) has its text.

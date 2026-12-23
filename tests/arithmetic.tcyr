@@ -1,0 +1,161 @@
+# arithmetic.tcyr — the arithmetic under every module (src/mathx.cyr) by itself: double-doubles at the ends of the
+# range, numbers as m·2^e, logarithms, angles in degrees, and the one NaN. The expected values are MPFR's, of 3000 bits.
+
+include "dist/khanij.cyr"
+
+# 1 when x and y have the same 64 bits.
+fn same(x: f64, y: f64): i64 { return load64(&x) == load64(&y); }
+
+# 1 when x is y or a double beside it.
+fn close(x: f64, y: f64): i64 {
+    var d = load64(&x) - load64(&y);
+    return d >= 0 - 1 && d <= 1;
+}
+
+# Splitting and joining, products and roots past the range.
+fn scaled() {
+    test_group("numbers as m·2^e");
+    var least: f64 = f64_parse("5e-324");       # 2^-1074
+    var most: f64 = 0x7FEFFFFFFFFFFFFF;
+    var m, e = _khanij_split(least);
+    assert(m == 1.0 && e == 0 - 1074, "the least double");
+    m, e = _khanij_split(-most);
+    assert(m < -1.0 && m > -2.0 && e == 1023, "the greatest, negative");
+    m, e = _khanij_split(0.0);
+    assert(m == 0.0 && e == 0, "0");
+    m, e = _khanij_split(F64_INFINITY);
+    assert(m == F64_INFINITY && e == 0, "an infinity");
+    assert(same(_khanij_join(1.5, 0 - 1074), 2.0 * least) == 1, "1.5·2^-1074 rounds to even, once");
+    assert(same(_khanij_join(1.25, 0 - 1074), least) == 1, "1.25·2^-1074 rounds down");
+    assert(_khanij_join(1.0, 5000) == F64_INFINITY && _khanij_join(-1.0, 0 - 5000) == 0.0, "past both ends");
+    var p: f64[2];
+    var q: f64[2];
+    p[0] = f64_parse("1e200"); p[1] = p[0];
+    q[0] = f64_parse("1e150"); q[1] = f64_parse("3e180");
+    var third: f64 = f64_parse("3.3333333333333333e69");
+    assert(close(_khanij_ratio(&p, 2, &q, 2), third) == 1, "a product past the greatest double");
+    p[0] = f64_parse("1e-200"); p[1] = p[0];
+    q[0] = f64_parse("1e-150"); q[1] = f64_parse("3e-180");
+    assert(close(_khanij_ratio(&p, 2, &q, 2), f64_parse("3.333333333333333e-71")) == 1, "a product below the least");
+    assert(close(_khanij_root(1.3, 0 - 1999), f64_parse("1.5048423678965437e-301")) == 1, "a root of an odd power");
+    var v: f64[3];
+    v[0] = f64_parse("3e300"); v[1] = -1.0; v[2] = 0.0;
+    var k = _khanij_level(&v, 3, 1);
+    assert(v[0] >= 1.0 && v[0] < 2.0 && v[2] == 0.0 && k > 990, "a common power of two");
+    v[1] = F64_INFINITY;
+    assert_eq(_khanij_level(&v, 3, 1), 0, "none with an infinity among them");
+}
+
+# Exponentials, powers, logarithms and sums past the range.
+fn far() {
+    test_group("exponentials and sums past the range");
+    var m, e = _khanij_exp_split(-2000.5, 0.0);
+    assert(close(_khanij_join(m, e + 2886), 0.9256705325786592) == 1, "e^-2000.5");
+    m, e = _khanij_exp_split(f64_parse("1e19"), 0.0);
+    assert(m == F64_INFINITY, "e^(1e19)");
+    m, e = _khanij_exp_split(f64_parse("-1e19"), 0.0);
+    assert(m == 0.0, "e^(-1e19)");
+    m, e = _khanij_pow_split(f64_parse("1e-300"), 2.5);
+    assert(close(_khanij_join(m, e + 2492), 1.4680782166203172) == 1, "1e-300 to the power 2.5");
+    assert(close(_khanij_ln_split(1.5, 0 - 3000), -2079.036076571728) == 1, "ln of 1.5·2^-3000");
+    var s: f64[3];
+    s[0] = 0.0; s[1] = 0.0; s[2] = 0.0;
+    var at: *i64 = &s;
+    _khanij_wide_add(&s, 1.0, 0.0, 0 - 3000);
+    _khanij_wide_add(&s, 1.0, 0.0, 3000);
+    _khanij_wide_add(&s, 0.0, 0.0, 9000);
+    _khanij_wide_add(&s, 1.5, 0.0, 3000);
+    assert(s[0] == 2.5 && s[1] == 0.0 && at[2] == 3000, "a sum of numbers 6000 powers of two apart");
+    _khanij_wide_add(&s, -2.5, 0.0, 3000);
+    _khanij_wide_add(&s, 1.0, 0.0, 0 - 3000);
+    assert(s[0] == 1.0 && at[2] == 0 - 3000, "... that cancels and starts again");
+}
+
+# The low parts of logarithms: next to 1, where they are −d²/2, and far from it, where Newton's step needs its square.
+fn logarithms() {
+    test_group("logarithms as double-doubles");
+    var h, l = _khanij_ln_dd(0x3FEFFFFFFFFFFFFF);
+    var d: f64 = 0xBCA0000000000000;            # -2^-53
+    assert(h == d && same(l, 0xB940000000000000) == 1, "ln (1 - 2^-53) is -2^-53 - 2^-107");
+    h, l = _khanij_ln_dd(1.0);
+    assert(h == 0.0 && l == 0.0, "ln 1 is 0");
+    h, l = _khanij_ln_dd(f64_parse("5.28e269"));
+    var off: f64 = l / f64_parse("2.1216403614536173e-14") - 1.0;
+    assert(h == 621.0593161131164 && off < 0.00000000000001 && off > -0.00000000000001, "ln 5.28e269");
+}
+
+# The double-doubles where a step is not finite.
+fn ends() {
+    test_group("double-doubles at the ends of the range");
+    var most: f64 = 0x7FEFFFFFFFFFFFFF;
+    var h, l = _khanij_dd_div(most, 0.0, 3.0, 0.0);
+    assert(same(h, f64_parse("5.992310449541053e307")) == 1, "the greatest double over 3");
+    h, l = _khanij_dd_div(most, 0.0, 1.0, 0.0);
+    assert(h == most && l == 0.0, "... and over 1");
+    h, l = _khanij_dd_add(most, 0.0, most, 0.0);
+    assert(h == F64_INFINITY && l == 0.0, "a sum past the range");
+    var small: f64 = f64_parse("-2.9937604643020797e292");      # −3·2^970, whose sum with the greatest is a tie
+    var rest: f64 = f64_parse("-9.9792015476736e291");
+    var under: f64 = f64_parse("1.7976931348623155e308");
+    h, l = _khanij_two_sum(small, most);
+    assert(h == under && l == rest, "a sum beside the greatest double keeps its error");
+    h, l = _khanij_two_sum(most, small);
+    assert(h == under && l == rest, "... in either order");
+    h, l = _khanij_dd_add(small, 0.0, most, 0.0);
+    assert(h == under && l == rest, "... and as a double-double");
+    h, l = _khanij_dd_add(most, 0.0, small, 0.0);
+    assert(h == under && l == rest, "... in either order");
+    h, l = _khanij_dd_mul(most, 0.0, -2.0, 0.0);
+    assert(h == -F64_INFINITY && l == 0.0, "a product past it");
+    h, l = _khanij_dd_mul(F64_INFINITY, 0.0, 2.0, 0.0);
+    assert(h == F64_INFINITY && l == 0.0, "an infinity times 2");
+    h, l = _khanij_dd_div(1.0, 0.0, F64_INFINITY, 0.0);
+    assert(h == 0.0 && l == 0.0, "1 over an infinity");
+}
+
+# Angles: whole degrees, and those that only an exact reduction gets right.
+fn angles() {
+    test_group("angles in degrees");
+    var t: f64[4];
+    var x: f64 = f64_parse("1e20");
+    assert(same(_khanij_sind(x), -0.984807753012208) == 1, "sin 1e20° is -sin 80°");
+    assert(same(_khanij_sind(-x), 0.984807753012208) == 1, "... and odd");
+    assert(same(_khanij_sind(f64_parse("1e21")), -0.984807753012208) == 1, "sin 1e21°");
+    assert(_khanij_sind(f64_parse("1e300")) == 0.0, "1e300 is a multiple of 360");
+    assert(same(_khanij_sind(-725.5), -0.095845752520224) == 1, "sin of -725.5°");
+    _khanij_sincosd_dd(-725.5, 0.0, &t);
+    assert(same(t[2], 0.9953961983671789) == 1, "... and its cosine");
+    _khanij_sincosd_dd(60.0, 0.0, &t);
+    assert(t[2] == 0.5 && t[3] == 0.0, "cos 60° is 1/2");
+    _khanij_sincosd_dd(90.0, 0.0, &t);
+    assert(t[2] == 0.0 && t[0] == 1.0, "cos 90° is 0");
+    assert(_khanij_tand(90.0) == F64_INFINITY && _khanij_tand(-90.0) == -F64_INFINITY, "tan ±90°");
+    _khanij_sincosd_dd(F64_INFINITY, 0.0, &t);
+    assert(t[0] != t[0] && t[2] != t[2], "an infinite angle has none");
+}
+
+# The NaN that leaves the library.
+fn nans() {
+    test_group("one NaN");
+    var zero: f64 = 0.0;
+    var other: f64 = 0xFFF8000000000123;
+    assert(same(_khanij_number(zero / zero), F64_NAN) == 1, "the processor's becomes F64_NAN");
+    assert(same(_khanij_number(other), F64_NAN) == 1, "a caller's too");
+    assert(same(_khanij_number(-0.0), -0.0) == 1 && _khanij_number(-F64_INFINITY) == -F64_INFINITY, "numbers stay");
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    scaled();
+    far();
+    logarithms();
+    ends();
+    angles();
+    nans();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

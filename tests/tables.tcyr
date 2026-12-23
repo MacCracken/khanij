@@ -46,7 +46,7 @@ fn test_minerals(): i64 {
     assert_eq(khanij_mineral_talc(&v), KHANIJ_OK, "talc");
     document(KHANIJ_JSON_MINERAL, &v,
       "{\"name\":\"Talc\",\"formula\":\"Mg₃Si₄O₁₀(OH)₂\",\"hardness\":1.0,\"density\":2.75,"
-      + "\"crystal_system\":\"Monoclinic\",\"luster\":\"Pearly\",\"color\":\"white/green\"}");
+      + "\"crystal_system\":\"Triclinic\",\"luster\":\"Pearly\",\"color\":\"white/green\"}");
     assert_eq(khanij_mineral_olivine(&v), KHANIJ_OK, "olivine");
     document(KHANIJ_JSON_MINERAL, &v,
       "{\"name\":\"Olivine\",\"formula\":\"(Mg,Fe)₂SiO₄\",\"hardness\":6.5,\"density\":3.3,"
@@ -57,7 +57,7 @@ fn test_minerals(): i64 {
       + "\"crystal_system\":\"Cubic\",\"luster\":\"Metallic\",\"color\":\"brass-yellow\"}");
     assert_eq(khanij_mineral_magnetite(&v), KHANIJ_OK, "magnetite");
     document(KHANIJ_JSON_MINERAL, &v,
-      "{\"name\":\"Magnetite\",\"formula\":\"Fe₃O₄\",\"hardness\":5.5,\"density\":5.17,"
+      "{\"name\":\"Magnetite\",\"formula\":\"Fe₃O₄\",\"hardness\":5.5,\"density\":5.18,"
       + "\"crystal_system\":\"Cubic\",\"luster\":\"Metallic\",\"color\":\"black\"}");
     assert_eq(khanij_mineral_halite(&v), KHANIJ_OK, "halite");
     document(KHANIJ_JSON_MINERAL, &v,
@@ -124,11 +124,11 @@ fn test_rocks(): i64 {
       + "\"primary_minerals\":[\"Calcite\"]}");
     assert_eq(khanij_rock_shale(&v), KHANIJ_OK, "shale");
     document(KHANIJ_JSON_ROCK, &v,
-      "{\"name\":\"Shale\",\"rock_type\":\"Sedimentary\",\"density\":2.4,\"porosity\":0.05,"
+      "{\"name\":\"Shale\",\"rock_type\":\"Sedimentary\",\"density\":2.4,\"porosity\":0.1,"
       + "\"primary_minerals\":[\"Clay minerals\",\"Quartz\"]}");
     assert_eq(khanij_rock_conglomerate(&v), KHANIJ_OK, "conglomerate");
     document(KHANIJ_JSON_ROCK, &v,
-      "{\"name\":\"Conglomerate\",\"rock_type\":\"Sedimentary\",\"density\":2.5,\"porosity\":0.12,"
+      "{\"name\":\"Conglomerate\",\"rock_type\":\"Sedimentary\",\"density\":2.4,\"porosity\":0.12,"
       + "\"primary_minerals\":[\"Quartz\",\"Feldspar\"]}");
     assert_eq(khanij_rock_slate(&v), KHANIJ_OK, "slate");
     document(KHANIJ_JSON_ROCK, &v,
@@ -144,7 +144,7 @@ fn test_rocks(): i64 {
       + "\"primary_minerals\":[\"Quartz\"]}");
     assert_eq(khanij_rock_schist(&v), KHANIJ_OK, "schist");
     document(KHANIJ_JSON_ROCK, &v,
-      "{\"name\":\"Schist\",\"rock_type\":\"Metamorphic\",\"density\":2.65,\"porosity\":0.01,"
+      "{\"name\":\"Schist\",\"rock_type\":\"Metamorphic\",\"density\":2.65,\"porosity\":0.02,"
       + "\"primary_minerals\":[\"Mica\",\"Quartz\",\"Feldspar\"]}");
     return 0;
 }
@@ -156,42 +156,42 @@ fn test_materials(): i64 {
     assert_eq(khanij_material_granite(&v), KHANIJ_OK, "granite");
     document(KHANIJ_JSON_MATERIAL, &v,
       "{\"name\":\"Granite\",\"youngs_modulus\":50000000000.0,\"poisson_ratio\":0.25,"
-      + "\"yield_strength\":150000000.0,\"ultimate_tensile_strength\":170000000.0,\"density\":2700.0,"
+      + "\"yield_strength\":150000000.0,\"ultimate_tensile_strength\":12000000.0,\"density\":2700.0,"
       + "\"thermal_expansion\":8e-6}");
     assert_eq(khanij_material_basalt(&v), KHANIJ_OK, "basalt");
     document(KHANIJ_JSON_MATERIAL, &v,
       "{\"name\":\"Basalt\",\"youngs_modulus\":70000000000.0,\"poisson_ratio\":0.27,"
-      + "\"yield_strength\":200000000.0,\"ultimate_tensile_strength\":250000000.0,\"density\":3000.0,"
+      + "\"yield_strength\":200000000.0,\"ultimate_tensile_strength\":14000000.0,\"density\":3000.0,"
       + "\"thermal_expansion\":6e-6}");
     assert_eq(khanij_material_limestone(&v), KHANIJ_OK, "limestone");
     document(KHANIJ_JSON_MATERIAL, &v,
       "{\"name\":\"Limestone\",\"youngs_modulus\":30000000000.0,\"poisson_ratio\":0.3,"
-      + "\"yield_strength\":60000000.0,\"ultimate_tensile_strength\":80000000.0,\"density\":2500.0,"
+      + "\"yield_strength\":60000000.0,\"ultimate_tensile_strength\":5000000.0,\"density\":2500.0,"
       + "\"thermal_expansion\":8e-6}");
     assert_eq(khanij_material_sandstone(&v), KHANIJ_OK, "sandstone");
     document(KHANIJ_JSON_MATERIAL, &v,
       "{\"name\":\"Sandstone\",\"youngs_modulus\":15000000000.0,\"poisson_ratio\":0.2,"
-      + "\"yield_strength\":40000000.0,\"ultimate_tensile_strength\":50000000.0,\"density\":2300.0,"
+      + "\"yield_strength\":40000000.0,\"ultimate_tensile_strength\":6000000.0,\"density\":2300.0,"
       + "\"thermal_expansion\":0.000011}");
     assert_eq(khanij_material_marble(&v), KHANIJ_OK, "marble");
     document(KHANIJ_JSON_MATERIAL, &v,
       "{\"name\":\"Marble\",\"youngs_modulus\":55000000000.0,\"poisson_ratio\":0.25,"
-      + "\"yield_strength\":80000000.0,\"ultimate_tensile_strength\":100000000.0,\"density\":2700.0,"
+      + "\"yield_strength\":80000000.0,\"ultimate_tensile_strength\":10000000.0,\"density\":2700.0,"
       + "\"thermal_expansion\":7e-6}");
     assert_eq(khanij_material_shale(&v), KHANIJ_OK, "shale");
     document(KHANIJ_JSON_MATERIAL, &v,
       "{\"name\":\"Shale\",\"youngs_modulus\":10000000000.0,\"poisson_ratio\":0.25,"
-      + "\"yield_strength\":30000000.0,\"ultimate_tensile_strength\":40000000.0,\"density\":2400.0,"
+      + "\"yield_strength\":30000000.0,\"ultimate_tensile_strength\":5000000.0,\"density\":2400.0,"
       + "\"thermal_expansion\":0.00001}");
     assert_eq(khanij_material_quartzite(&v), KHANIJ_OK, "quartzite");
     document(KHANIJ_JSON_MATERIAL, &v,
       "{\"name\":\"Quartzite\",\"youngs_modulus\":80000000000.0,\"poisson_ratio\":0.15,"
-      + "\"yield_strength\":250000000.0,\"ultimate_tensile_strength\":300000000.0,\"density\":2650.0,"
+      + "\"yield_strength\":250000000.0,\"ultimate_tensile_strength\":15000000.0,\"density\":2650.0,"
       + "\"thermal_expansion\":0.000012}");
     assert_eq(khanij_material_gneiss(&v), KHANIJ_OK, "gneiss");
     document(KHANIJ_JSON_MATERIAL, &v,
       "{\"name\":\"Gneiss\",\"youngs_modulus\":60000000000.0,\"poisson_ratio\":0.25,"
-      + "\"yield_strength\":160000000.0,\"ultimate_tensile_strength\":200000000.0,\"density\":2700.0,"
+      + "\"yield_strength\":160000000.0,\"ultimate_tensile_strength\":10000000.0,\"density\":2700.0,"
       + "\"thermal_expansion\":7e-6}");
     return 0;
 }
@@ -202,15 +202,15 @@ fn test_fluids_and_reactions(): i64 {
     var f: KhanijFluid;
     khanij_fluid_groundwater(&f);
     document(KHANIJ_JSON_FLUID, &f,
-      "{\"density\":1000.0,\"viscosity\":0.001,\"surface_tension\":0.072,\"speed_of_sound\":1480.0}");
+      "{\"density\":998.2,\"viscosity\":0.0010016,\"surface_tension\":0.07274,\"speed_of_sound\":1482.0}");
     khanij_fluid_lava(&f);
     document(KHANIJ_JSON_FLUID, &f,
-      "{\"density\":2700.0,\"viscosity\":100.0,\"surface_tension\":0.4,\"speed_of_sound\":2000.0}");
+      "{\"density\":2700.0,\"viscosity\":100.0,\"surface_tension\":0.4,\"speed_of_sound\":2600.0}");
     var r: KhanijWeatheringReaction;
     assert_eq(khanij_weathering_reaction_at(0, &r), KHANIJ_OK, "reaction 0");
     document(KHANIJ_JSON_WEATHERING_REACTION, &r,
-      "{\"parent\":\"Feldspar\",\"parent_formula\":\"SiO2(s)\",\"solid_products\":[\"Kaolinite (clay)\","
-      + "\"Quartz\"],\"dissolved_ions\":[\"K⁺\",\"HCO₃⁻\"],\"weathering_type\":\"Hydrolysis\","
+      "{\"parent\":\"Feldspar\",\"parent_formula\":\"KAlSi3O8(s)\",\"solid_products\":[\"Kaolinite (clay)\"],"
+      + "\"dissolved_ions\":[\"K⁺\",\"HCO₃⁻\",\"H₄SiO₄\"],\"weathering_type\":\"Hydrolysis\","
       + "\"activation_energy_j\":38000.0}");
     assert_eq(khanij_weathering_reaction_at(1, &r), KHANIJ_OK, "reaction 1");
     document(KHANIJ_JSON_WEATHERING_REACTION, &r,
@@ -219,13 +219,13 @@ fn test_fluids_and_reactions(): i64 {
       + "\"activation_energy_j\":23500.0}");
     assert_eq(khanij_weathering_reaction_at(2, &r), KHANIJ_OK, "reaction 2");
     document(KHANIJ_JSON_WEATHERING_REACTION, &r,
-      "{\"parent\":\"Pyrite\",\"parent_formula\":\"Fe2O3(s)\","
+      "{\"parent\":\"Pyrite\",\"parent_formula\":\"FeS2(s)\","
       + "\"solid_products\":[\"Limonite (iron oxide)\"],\"dissolved_ions\":[\"Fe²⁺\",\"SO₄²⁻\",\"H⁺\"],"
       + "\"weathering_type\":\"Oxidation\",\"activation_energy_j\":56900.0}");
     assert_eq(khanij_weathering_reaction_at(3, &r), KHANIJ_OK, "reaction 3");
     document(KHANIJ_JSON_WEATHERING_REACTION, &r,
-      "{\"parent\":\"Olivine\",\"parent_formula\":\"MgO(s)\",\"solid_products\":[\"Serpentine\","
-      + "\"Silica\"],\"dissolved_ions\":[\"Mg²⁺\",\"HCO₃⁻\"],\"weathering_type\":\"Hydrolysis\","
+      "{\"parent\":\"Olivine\",\"parent_formula\":\"Mg2SiO4(s)\",\"solid_products\":[\"Goethite\","
+      + "\"Smectite\"],\"dissolved_ions\":[\"Mg²⁺\",\"HCO₃⁻\",\"H₄SiO₄\"],\"weathering_type\":\"Hydrolysis\","
       + "\"activation_energy_j\":79000.0}");
     assert_eq(khanij_weathering_reaction_at(4, &r), KHANIJ_OK, "reaction 4");
     document(KHANIJ_JSON_WEATHERING_REACTION, &r,
@@ -234,7 +234,7 @@ fn test_fluids_and_reactions(): i64 {
       + "\"activation_energy_j\":7400.0}");
     assert_eq(khanij_weathering_reaction_at(5, &r), KHANIJ_OK, "reaction 5");
     document(KHANIJ_JSON_WEATHERING_REACTION, &r,
-      "{\"parent\":\"Gypsum\",\"parent_formula\":\"CaCO3(s)\",\"solid_products\":[],"
+      "{\"parent\":\"Gypsum\",\"parent_formula\":\"CaSO4·2H2O(s)\",\"solid_products\":[],"
       + "\"dissolved_ions\":[\"Ca²⁺\",\"SO₄²⁻\"],\"weathering_type\":\"Dissolution\","
       + "\"activation_energy_j\":0.0}");
     assert_eq(khanij_weathering_reaction_at(6, &r), KHANIJ_ERR_NOT_FOUND, "there are no more");
@@ -332,42 +332,35 @@ fn test_dating(): i64 {
     a, c = khanij_isotope_useful_range(3); same(a, 10000000.0, "useful from, system 3");
     same(c, 4600000000.0, "... to");
     a, c = khanij_isotope_useful_range(4); same(a, 100.0, "useful from, system 4"); same(c, 50000.0, "... to");
-    a, c = khanij_isotope_useful_range(5); same(a, 100000000.0, "useful from, system 5");
+    a, c = khanij_isotope_useful_range(5); same(a, 10000000.0, "useful from, system 5");
     same(c, 4600000000.0, "... to");
-    a, c = khanij_isotope_useful_range(6); same(a, 100000000.0, "useful from, system 6");
+    a, c = khanij_isotope_useful_range(6); same(a, 10000000.0, "useful from, system 6");
     same(c, 4600000000.0, "... to");
     closure(0, "ZIRCON", 900.0);
-    closure(0, "monazite", 700.0);
-    closure(0, "titanite", 600.0);
-    closure(0, "sphene", 600.0);
-    closure(0, "apatite", 450.0);
+    closure(0, "monazite", 900.0);
+    closure(0, "titanite", 750.0);
+    closure(0, "sphene", 750.0);
+    closure(0, "apatite", 500.0);
     closure(1, "ZIRCON", 900.0);
-    closure(1, "monazite", 700.0);
-    closure(1, "titanite", 600.0);
-    closure(1, "sphene", 600.0);
-    closure(1, "apatite", 450.0);
-    closure(2, "hornblende", 530.0);
-    closure(2, "Muscovite", 350.0);
-    closure(2, "biotite", 310.0);
-    closure(2, "feldspar", 150.0);
-    closure(2, "K-Feldspar", 150.0);
-    closure(2, "orthoclase", 150.0);
-    closure(2, "microcline", 150.0);
-    closure(2, "sanidine", 150.0);
+    closure(1, "monazite", 900.0);
+    closure(1, "titanite", 750.0);
+    closure(1, "sphene", 750.0);
+    closure(1, "apatite", 500.0);
+    closure(2, "hornblende", 553.0);
+    closure(2, "Muscovite", 405.0);
+    closure(2, "biotite", 348.0);
+    closure(2, "feldspar", 223.0);
+    closure(2, "K-Feldspar", 223.0);
+    closure(2, "orthoclase", 223.0);
     closure(3, "Muscovite", 500.0);
-    closure(3, "biotite", 310.0);
-    closure(3, "feldspar", 200.0);
-    closure(3, "K-Feldspar", 200.0);
-    closure(3, "orthoclase", 200.0);
-    closure(3, "microcline", 200.0);
-    closure(3, "sanidine", 200.0);
+    closure(3, "biotite", 300.0);
     closure(5, "garnet", 700.0);
-    closure(6, "garnet", 700.0);
+    closure(6, "garnet", 900.0);
     for (var s = 0; s < 7; s = s + 1) {
         var e, t = khanij_closure_temperature(s, "quartz");
         assert_eq(e, KHANIJ_ERR_NOT_FOUND, "quartz closes for no system");
     }
-    var pairs = 27;
+    var pairs = 20;
     assert_eq(closure_pairs, pairs, "the pairs that have one");
     return 0;
 }
@@ -399,16 +392,17 @@ fn test_soils(): i64 {
     assert_eq(khanij_soil_order_fertility(9), 0, "fertility 9");
     assert_eq(khanij_soil_order_fertility(10), 0, "fertility 10");
     assert_eq(khanij_soil_order_fertility(11), 2, "fertility 11");
-    same(khanij_available_water_capacity(0), 60.0, "available water 0");
-    same(khanij_available_water_capacity(1), 80.0, "available water 1");
+    # not Rust's: USDA-NRCS, National Engineering Handbook 652, Table 2-1 (ADR 003)
+    same(khanij_available_water_capacity(0), 20.0, "available water 0");
+    same(khanij_available_water_capacity(1), 70.0, "available water 1");
     same(khanij_available_water_capacity(2), 120.0, "available water 2");
     same(khanij_available_water_capacity(3), 170.0, "available water 3");
     same(khanij_available_water_capacity(4), 200.0, "available water 4");
-    same(khanij_available_water_capacity(5), 180.0, "available water 5");
-    same(khanij_available_water_capacity(6), 140.0, "available water 6");
-    same(khanij_available_water_capacity(7), 170.0, "available water 7");
-    same(khanij_available_water_capacity(8), 190.0, "available water 8");
-    same(khanij_available_water_capacity(9), 130.0, "available water 9");
+    same(khanij_available_water_capacity(5), 170.0, "available water 5");
+    same(khanij_available_water_capacity(6), 150.0, "available water 6");
+    same(khanij_available_water_capacity(7), 200.0, "available water 7");
+    same(khanij_available_water_capacity(8), 200.0, "available water 8");
+    same(khanij_available_water_capacity(9), 160.0, "available water 9");
     same(khanij_available_water_capacity(10), 160.0, "available water 10");
     same(khanij_available_water_capacity(11), 150.0, "available water 11");
     return 0;
@@ -426,7 +420,7 @@ fn test_others(): i64 {
     a, c = khanij_vei_ejecta_volume_m3(5); same(a, 1000000000.0, "VEI 5 from"); same(c, 10000000000.0, "... to");
     a, c = khanij_vei_ejecta_volume_m3(6); same(a, 10000000000.0, "VEI 6 from"); same(c, 100000000000.0, "... to");
     a, c = khanij_vei_ejecta_volume_m3(7); same(a, 100000000000.0, "VEI 7 from"); same(c, 1000000000000.0, "... to");
-    a, c = khanij_vei_ejecta_volume_m3(8); same(a, 1000000000000.0, "VEI 8 from"); same(c, 10000000000000.0, "... to");
+    a, c = khanij_vei_ejecta_volume_m3(8); same(a, 1000000000000.0, "VEI 8 from"); same(c, F64_INFINITY, "... to");
     assert_streq(khanij_vei_description(0), "non-explosive, effusive", "VEI 0");
     assert_streq(khanij_vei_description(1), "gentle", "VEI 1");
     assert_streq(khanij_vei_description(2), "explosive", "VEI 2");

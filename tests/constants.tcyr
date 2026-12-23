@@ -50,13 +50,13 @@ fn test_decay(): i64 {
     is(khanij_isotope_decay_constant(KHANIJ_U235_PB207), 0.00000000098485, "U-235 (Steiger & Jaeger 1977)");
     is(khanij_isotope_decay_constant(KHANIJ_K40_AR40), 0.0000000005543, "K-40 (Steiger & Jaeger 1977)");
     is(khanij_isotope_decay_constant(KHANIJ_RB87_SR87), 0.000000000013972, "Rb-87 (Villa et al. 2015)");
-    is(khanij_isotope_half_life_years(KHANIJ_C14), 5730.0, "C-14's half-life (Godwin 1962)");
-    near(khanij_isotope_decay_constant(KHANIJ_C14), 0.0001209680943385594, "... and its constant, ln 2/5730");
-    is(khanij_isotope_decay_constant(KHANIJ_SM147_ND143), 0.00000000000654, "Sm-147 (Lugmair & Marti 1978)");
+    is(khanij_isotope_half_life_years(KHANIJ_C14), 5700.0, "C-14's half-life (Kondev et al. 2021, NUBASE2020)");
+    near(khanij_isotope_decay_constant(KHANIJ_C14), 0.00012160476851928865, "... and its constant, ln 2/5700");
+    is(khanij_isotope_decay_constant(KHANIJ_SM147_ND143), 0.000000000006524, "Sm-147 (Villa et al. 2020)");
     is(khanij_isotope_decay_constant(KHANIJ_LU176_HF176), 0.00000000001867, "Lu-176 (Soederlund et al. 2004)");
     near(khanij_isotope_branching_fraction(KHANIJ_K40_AR40), 0.0581 / 0.5543, "the share of K-40 that becomes Ar-40");
     var e, t = khanij_c14_age(0.5);
-    near(t, 5730.0, "half of the C-14 is one half-life");
+    near(t, 5700.0, "half of the C-14 is one half-life");
     var f, l = khanij_c14_conventional_age(0.5);
     near(l, 8033.0 * 0.6931471805599453, "the conventional age keeps Libby's 8033 a (Stuiver & Polach 1977)");
     return 0;
@@ -90,6 +90,47 @@ fn test_tables(): i64 {
     return 0;
 }
 
+# A preset's density is that of its grains with its pores, dry to full of water: within 0.05 g/cm³ where it has one
+# decimal, and within 0.025 where it has two.
+fn rock(e, r: *KhanijRock, grains: f64, half: f64): i64 {
+    assert_eq(e, KHANIJ_OK, r.name);
+    var dry: f64 = khanij_bulk_density(grains, r.porosity, 0.0);
+    var full: f64 = khanij_bulk_density(grains, r.porosity, 1.0);
+    return assert(r.density >= dry - half && r.density <= full + half, "... whose density goes with its porosity");
+}
+
+# The density and the porosity of each rock against the measured density of its grains, g/cm³.
+fn test_rocks(): i64 {
+    test_group("rocks: density and porosity, from the density of the grains");
+    var r: KhanijRock;
+    # Johnson (1983), USGS Open-File Report 83-736, table 1
+    rock(khanij_rock_granite(&r), &r, 2.69, 0.05);
+    rock(khanij_rock_obsidian(&r), &r, 2.36, 0.025);
+    rock(khanij_rock_rhyolite(&r), &r, 2.64, 0.05);
+    rock(khanij_rock_conglomerate(&r), &r, 2.67, 0.05);
+    rock(khanij_rock_gneiss(&r), &r, 2.75, 0.05);
+    # quartz and calcite
+    rock(khanij_rock_sandstone(&r), &r, 2.65, 0.05);
+    rock(khanij_rock_quartzite(&r), &r, 2.65, 0.025);
+    rock(khanij_rock_limestone(&r), &r, 2.71, 0.05);
+    rock(khanij_rock_marble(&r), &r, 2.71, 0.05);
+    # Morris & Johnson (1967), USGS Water-Supply Paper 1839-D, table 2: the mean of 94 basalts
+    rock(khanij_rock_basalt(&r), &r, 3.07, 0.05);
+    # Manger (1963), USGS Bulletin 1144-E, table 3, from the dry density and the porosity: the median of 44 rows of
+    # shale, and the Martinsburg slate
+    rock(khanij_rock_shale(&r), &r, 2.68, 0.05);
+    rock(khanij_rock_slate(&r), &r, 2.77, 0.025);
+    # Ponce (2021), USGS data release, doi:10.5066/P9FONTGS: the median of 62 schists of mica and quartz
+    rock(khanij_rock_schist(&r), &r, 2.72, 0.025);
+
+    test_group("shale, dry (Manger 1963, table 3)");
+    khanij_rock_shale(&r);
+    assert(r.porosity >= 0.092 && r.porosity <= 0.106, "between 9.2 % at 2.40 g/cm³ and 10.6 % at 2.37");
+    var m: KhanijMaterial;
+    khanij_material_shale(&m);
+    return near(m.density, 1000.0 * r.density, "the material is the same rock");
+}
+
 # Runs the groups and gives the number of failures.
 fn main() {
     alloc_init();
@@ -97,6 +138,7 @@ fn main() {
     test_masses();
     test_decay();
     test_tables();
+    test_rocks();
     return assert_summary();
 }
 

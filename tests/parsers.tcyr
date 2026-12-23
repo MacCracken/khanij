@@ -1,0 +1,921 @@
+# parsers.tcyr — what the formula reader, the hardness tables and the JSON of every type take and refuse, and what they
+# do when an allocation is refused.
+
+include "dist/khanij.cyr"
+include "tests/json_documents.cyr"
+
+# ── formulas ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# A formula that is taken, with this many atoms.
+fn takes(text: cstring, atoms): i64 {
+    var f: KhanijFormula;
+    assert_eq(khanij_formula_parse(text, &f), KHANIJ_OK, text);
+    return assert_eq(khanij_formula_total_atoms(&f), atoms, "... with its atoms");
+}
+
+# A text that is refused, with the formula left as it was.
+fn refuses(text: cstring): i64 {
+    var f: KhanijFormula;
+    khanij_formula_parse("SiO2", &f);
+    assert_eq(khanij_formula_parse(text, &f), KHANIJ_ERR_INVALID_MINERAL, text);
+    assert(khanij_formula_total_atoms(&f) == 3 && khanij_formula_count(&f, "Si") == 1, "... and nothing is left");
+    return 0;
+}
+
+# Separators, points, spaces, commas and empty parts.
+fn test_formulas(): i64 {
+    test_group("what a formula may be");
+    takes("CaSO4·2H2O", 12); takes("CaSO4•2H2O", 12); takes("CaSO4∙2H2O", 12); takes("CaSO4⋅2H2O", 12);
+    takes("CaSO4*2H2O", 12); takes("CaSO4.H2O", 9); takes("Na2CO3.H2O", 9); takes("CaSO₄·₂H₂O", 12);
+    takes("C₉H₈O₄", 21); takes("2H2O", 6); takes("2(H2O)", 6); takes("KAl2[AlSi3O10](OH)2", 21);
+    takes("Ca CO3", 5); takes("Fe2 O3", 5); takes("2 H2O", 6); takes("\x0bSiO2\x0b", 3); takes("\t SiO2\r\n", 3);
+    takes("CaSO4 · 2H2O", 12); takes("CaSO4 ·\x0b2H2O", 12);
+    takes("(Mg,Fe)2SiO4", 9); takes("(Mg, Fe)2SiO4", 9); takes("( Mg , Fe )2 SiO4", 9); takes("(Li2,Mg)Cl2", 5);
+    takes("(((((((((((((((( H ))))))))))))))))2", 2);
+    takes("H4294967295", 4294967295); takes("H4294967295O4294967295", 8589934590);
+
+    test_group("a full stop before a digit, a decimal point or a hydrate's");
+    refuses("CaSO4.2H2O"); refuses("NaCl.2H2O"); refuses("CaSO4·.5H2O"); refuses(".5H2O"); refuses("Fe.95S");
+    refuses("Mg.9Fe.1SiO3"); refuses("Ca.5Na.5Al1"); refuses("Fe0.95S"); refuses("H2O.₂"); refuses("CaSO4 .2H2O");
+
+    test_group("a space before a count");
+    refuses("Fe 2O3"); refuses("H 2 O"); refuses("(OH) 2"); refuses("CaSO4 2H2O"); refuses("Si\x0b2");
+    refuses("Si\x0a2"); refuses("SiO2\xc2\xa0"); refuses("SiO2\xe2\x80\x8b");
+
+    test_group("commas without alternatives, and parts and groups without atoms");
+    refuses("SiO2,Al2O3"); refuses(",,SiO2,,"); refuses(","); refuses("((,Mg))2"); refuses("(Mg,)"); refuses("(,Mg)");
+    refuses("(Mg,,Fe)"); refuses("(Mg,())"); refuses("CaSO4·"); refuses("·SiO2"); refuses("CaSO4··2H2O");
+    refuses("SiO2."); refuses("·"); refuses("   "); refuses("()"); refuses("Mg()2"); refuses("2");
+    refuses("CaSO4·2"); refuses("[]");
+
+    test_group("counts and depths past the limits");
+    refuses("(H4294967295)4294967295"); refuses("H4294967295*H"); refuses("H2147483648H2147483648");
+    refuses("4294967295H2"); refuses("H99999999999999999999999999"); refuses("0H2O"); refuses("(OH)0"); refuses("H00");
+    refuses("((((((((((((((((( H )))))))))))))))))2");
+
+    test_group("brackets, charges and texts that are none");
+    refuses("(H]"); refuses("[H)"); refuses("H]"); refuses("H]O"); refuses("(H))O"); refuses("SO4-"); refuses("Xx");
+    refuses("Na₊"); refuses("SO₄₂₋"); refuses("CaSO₄2H₂O"); refuses("SO₄2"); refuses("C1₂");
+    refuses("h2o"); refuses("H\xe2\x82"); refuses("\xc2"); refuses("Hé");
+    var closed: cstring = ")(Xx";
+    var starred: cstring = "*Xx";
+    refuses(closed + 1); refuses(starred + 1);  # the byte before a text is none of it
+    var f: KhanijFormula;
+    assert_eq(khanij_formula_parse(0, &f), KHANIJ_ERR_INVALID_MINERAL, "no text");
+    khanij_formula_parse("SiO2", &f);
+    assert(khanij_formula_count(&f, 0) == 0 && khanij_formula_count(&f, "Xx") == 0, "no element");
+    khanij_formula_parse("(Mg,Fe)2SiO4", &f);
+    assert_eq(khanij_formula_count(&f, "Xx"), 0, "... in a solid solution");
+    var before = alloc_used();
+    khanij_formula_parse("Ca₅(PO₄)₃(F,Cl,OH)·2H₂O", &f);
+    return assert_eq(alloc_used(), before, "nothing is allocated for a formula");
+}
+
+# The counts of a formula are 119 words, and no more are cleared.
+fn test_counts(): i64 {
+    test_group("the counts of a formula");
+    var words: i64[121];
+    for (var i = 0; i < 121; i = i + 1) { words[i] = 77; }
+    _khanij_atoms_clear(&words + 8);
+    var left = 0;
+    for (var i = 1; i < 120; i = i + 1) { if (words[i] != 0) { left = left + 1; } }
+    assert_eq(left, 0, "all are cleared");
+    return assert(words[0] == 77 && words[120] == 77, "... and nothing beside them");
+}
+
+# The weight of a formula with alternatives, or with a count that is none.
+fn test_weights(): i64 {
+    test_group("weights that do not exist");
+    var f: KhanijFormula;
+    var e = 0;
+    var x: f64 = 0.0;
+    khanij_formula_parse("(Mg,Fe)2SiO4", &f);
+    assert(khanij_formula_count(&f, "Mg") == 2 && khanij_formula_count(&f, "Fe") == 2, "every alternative is counted");
+    e, x = khanij_formula_molecular_weight(&f); no(e, x, "olivine between forsterite and fayalite");
+    khanij_formula_parse("(Mg,Fe)3Si2O5(OH)4", &f);
+    e, x = khanij_formula_molecular_weight(&f); no(e, x, "serpentine, whose last group has no alternatives");
+    khanij_formula_parse("Mg2SiO4", &f);
+    e, x = khanij_formula_molecular_weight(&f);
+    assert(e == KHANIJ_OK && x == 140.691, "forsterite, 2 × 24.305 + 28.085 + 4 × 15.999");
+    khanij_formula_parse("CaSO4·2H2O", &f);
+    e, x = khanij_formula_molecular_weight(&f);
+    assert_eq(e, KHANIJ_OK, "a hydrate is no mixture");
+    var counts: *i64 = &f;
+    counts[1] = -4;
+    e, x = khanij_formula_molecular_weight(&f); no(e, x, "a negative count");
+    assert_eq(khanij_formula_total_atoms(&f), KHANIJ_NONE, "... has no sum");
+    counts[1] = 0x7FFFFFFFFFFFFFFF;
+    assert_eq(khanij_formula_total_atoms(&f), KHANIJ_NONE, "a sum past 64 bits");
+    khanij_formula_parse("H2O", &f);
+    counts[8] = -1;
+    assert_eq(khanij_formula_total_atoms(&f), KHANIJ_NONE, "a negative count of the last element");
+    counts[1] = 0; counts[8] = 0;
+    e, x = khanij_formula_molecular_weight(&f); no(e, x, "no atoms");
+    khanij_formula_parse("Tc2O7", &f);
+    e, x = khanij_formula_molecular_weight(&f);
+    assert(e == KHANIJ_ERR_NOT_FOUND && x != x, "technetium has no standard weight");
+
+    test_group("the presets' weights");
+    var m: KhanijMineral;
+    khanij_mineral_olivine(&m); e, x = khanij_mineral_molecular_weight(&m); no(e, x, "olivine");
+    khanij_mineral_apatite(&m); e, x = khanij_mineral_molecular_weight(&m); no(e, x, "apatite");
+    khanij_mineral_topaz(&m); e, x = khanij_mineral_molecular_weight(&m); no(e, x, "topaz");
+    khanij_mineral_diamond(&m); e, x = khanij_mineral_molecular_weight(&m);
+    assert(e == KHANIJ_OK && x == 12.011, "diamond");
+    m.formula = "CaSO4.2H2O"; e, x = khanij_mineral_molecular_weight(&m);
+    assert(e == KHANIJ_ERR_INVALID_MINERAL && x != x, "a formula that is refused");
+    return 0;
+}
+
+# The code for a bad argument, and a NaN.
+fn no(e, x: f64, what: cstring): i64 {
+    assert_eq(e, KHANIJ_ERR_DOMAIN, what);
+    return assert(x != x, "... with a NaN");
+}
+
+# The elements of the IUPAC Commission on Isotopic Abundances and Atomic Weights (ciaaw.org, 2024), with their standard
+# atomic weights: the abridged value where the standard one is an interval, 0.0 where there is none.
+var elements =
+"H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb "
+    + "Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt "
+    + "Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc "
+    + "Lv Ts Og ";
+var weights: f64[118] = {
+    1.0080, 4.002602, 6.94, 9.0121831, 10.81, 12.011, 14.007, 15.999, 18.998403162, 20.1797, 22.98976928, 24.305,
+    26.9815384, 28.085, 30.973761998, 32.06, 35.45, 39.95, 39.0983, 40.078, 44.955907, 47.867, 50.9415, 51.9961,
+    54.938043, 55.845, 58.933194, 58.6934, 63.546, 65.38, 69.723, 72.630, 74.921595, 78.971, 79.904, 83.798, 85.4678,
+    87.62, 88.905838, 91.222, 92.90637, 95.95, 0.0, 101.07, 102.90549, 106.42, 107.8682, 112.414, 114.818, 118.710,
+    121.760, 127.60, 126.90447, 131.293, 132.90545196, 137.327, 138.90547, 140.116, 140.90766, 144.242, 0.0, 150.36,
+    151.964, 157.249, 158.925354, 162.500, 164.930329, 167.259, 168.934219, 173.045, 174.96669, 178.486, 180.94788,
+    183.84, 186.207, 190.23, 192.217, 195.084, 196.966570, 200.592, 204.38, 207.2, 208.98040, 0.0, 0.0, 0.0, 0.0, 0.0,
+    0.0, 232.0377, 231.03588, 238.02891, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+};
+
+# Every symbol's place, and every weight.
+fn test_elements(): i64 {
+    test_group("the 118 elements");
+    var at = 0;
+    for (var z = 1; z <= 118; z = z + 1) {
+        var symbol[8];
+        var n = 0;
+        while (load8(elements + at + n) != 32) { store8(&symbol + n, load8(elements + at + n)); n = n + 1; }
+        store8(&symbol + n, 0);
+        at = at + n + 1;
+        var f: KhanijFormula;
+        var counts: *i64 = &f;
+        assert_eq(khanij_formula_parse(&symbol, &f), KHANIJ_OK, &symbol);
+        assert(counts[z] == 1 && khanij_formula_total_atoms(&f) == 1, "... has its atomic number");
+        var w: f64 = khanij_atomic_weight(z);
+        if (weights[z - 1] == 0.0) { assert(w != w, "... and no standard weight"); }
+        else { assert(w == weights[z - 1], "... and its weight"); }
+    }
+    assert_eq(load8(elements + at), 0, "and no other");
+    var some = 0;
+    for (var k = 0; k < 200; k = k + 1) {
+        var below: f64 = khanij_atomic_weight(-k);
+        var above: f64 = khanij_atomic_weight(119 + k);
+        if (below == below || above == above) { some = some + 1; }
+    }
+    return assert_eq(some, 0, "no weight from −199 to 0 and from 119 to 318");
+}
+
+# ── minerals, rocks, analyses and names ─────────────────────────────────────────────────────────────────────────────
+
+# The scale's ends, and hardnesses that are not on it.
+fn test_hardness(): i64 {
+    test_group("the Mohs scale");
+    assert(khanij_mohs_check(1.0) == KHANIJ_OK && khanij_mohs_check(10.0) == KHANIJ_OK, "talc and diamond are on it");
+    assert(khanij_mohs_scratches(10.0, 1.0) == 1 && khanij_mohs_scratches(1.0, 10.0) == 0, "diamond scratches talc");
+    assert_eq(khanij_mohs_scratches(F64_NAN, 5.0), KHANIJ_NONE, "a NaN scratches nothing");
+    assert_eq(khanij_mohs_scratches(5.0, F64_NAN), KHANIJ_NONE, "... and is not scratched");
+    assert_eq(khanij_mohs_scratches(50.0, 3.0), KHANIJ_NONE, "50 is no hardness");
+    assert_eq(khanij_mohs_scratches(3.0, -3.0), KHANIJ_NONE, "nor is −3");
+    var v: f64 = 0.0;
+    var k: f64 = 0.0;
+    var off: f64[6];
+    off[0] = 0.0; off[1] = -1.0; off[2] = 0.999; off[3] = 10.001; off[4] = F64_NAN; off[5] = F64_INFINITY;
+    for (var i = 0; i < 6; i = i + 1) {
+        v = khanij_mohs_to_vickers(off[i]);
+        k = khanij_mohs_to_knoop(off[i]);
+        assert(v != v && k != k, "no indentation hardness off the scale");
+    }
+    assert(khanij_mohs_to_vickers(4.0) == 190.0 && khanij_mohs_to_knoop(4.0) == 163.0, "fluorite");
+    assert(khanij_mohs_to_vickers(1.0) == 27.0 && khanij_mohs_to_vickers(10.0) == 10000.0, "talc and diamond");
+    assert(khanij_mohs_to_knoop(2.0) == 32.0 && khanij_mohs_to_knoop(10.0) == 8000.0, "gypsum and diamond");
+    k = khanij_mohs_to_knoop(1.5);
+    assert(k != k, "no Knoop hardness below gypsum's");
+    off[0] = 26.999; off[1] = 10000.001; off[2] = 0.0; off[3] = -27.0;
+    for (var j = 0; j < 6; j = j + 1) {
+        var e, m = khanij_mohs_from_vickers(off[j]);
+        assert(e == KHANIJ_ERR_DOMAIN && m != m, "no Mohs hardness outside talc and diamond");
+    }
+    var e1, soft = khanij_mohs_from_vickers(27.0);
+    var e2, hard = khanij_mohs_from_vickers(10000.0);
+    return assert(e1 == KHANIJ_OK && soft == 1.0 && e2 == KHANIJ_OK && hard == 10.0, "talc and diamond back");
+}
+
+# Rocks at the ends of what they take.
+fn test_rocks(): i64 {
+    test_group("rocks");
+    var r: KhanijRock;
+    assert_eq(khanij_rock_init(&r, "x", KHANIJ_ROCK_IGNEOUS, 2.7, -0.1, vec_new()), KHANIJ_ERR_DOMAIN,
+      "fewer pores than none");
+    var p: f64 = khanij_porosity_from_density(-1.0, 2.0);
+    assert(p != p, "a negative density");
+    assert(khanij_porosity_from_density(0.0, 2.0) == 1.0, "nothing but pores");
+    assert_eq(khanij_rock_cycle_next(-1, 0), KHANIJ_NONE, "no such rock");
+    return assert_eq(khanij_rock_cycle_next(3, 0), KHANIJ_NONE, "nor above");
+}
+
+# Analyses whose class rests on every oxide being in its place.
+fn test_analyses(): i64 {
+    test_group("whole analyses");
+    var o: KhanijMajorOxides;
+    memset(&o, 0, sizeof(KhanijMajorOxides));
+    o.sio2 = 72.0; o.al2o3 = 26.0;
+    assert_eq(khanij_oxides_is_valid(&o), 1, "98 %");
+    o.sio2 = 71.99; assert_eq(khanij_oxides_is_valid(&o), 0, "97.99 %");
+    o.sio2 = 76.0; assert_eq(khanij_oxides_is_valid(&o), 1, "102 %");
+    o.sio2 = 76.01; assert_eq(khanij_oxides_is_valid(&o), 0, "102.01 %");
+    o.sio2 = 60.0; o.al2o3 = 10.0; o.cao = 8.0; o.na2o = 1.0; o.k2o = 1.0;
+    assert_eq(khanij_oxides_shand(&o), KHANIJ_ASI_METALUMINOUS, "more lime than the alkalis leave room for");
+    o.cao = 0.0; o.na2o = 6.0;
+    assert_eq(khanij_oxides_shand(&o), KHANIJ_ASI_PERALKALINE, "more alkalis than alumina");
+    o.al2o3 = 16.0; o.cao = 2.0; o.na2o = 3.0; o.k2o = 4.0;
+    assert_eq(khanij_oxides_shand(&o), KHANIJ_ASI_PERALUMINOUS, "more alumina than either");
+    o.sio2 = 50.0; o.al2o3 = 16.0; o.feo = 10.0; o.mgo = 7.0; o.cao = 8.0; o.na2o = 2.0; o.k2o = 1.0; o.h2o = 0.0;
+    assert_eq(khanij_oxides_tas(&o), KHANIJ_TAS_BASALTIC_ANDESITE, "50 % of silica in 94 % of dry oxides is 53 %");
+    o.h2o = 6.0;
+    assert_eq(khanij_oxides_tas(&o), KHANIJ_TAS_BASALTIC_ANDESITE, "... with its water too");
+    o.feo = 16.0; o.h2o = 0.0;
+    return assert_eq(khanij_oxides_tas(&o), KHANIJ_TAS_BASALT, "... and in 100 % it is a basalt");
+}
+
+# A name that is not there.
+fn test_names(): i64 {
+    test_group("no name");
+    var e = 0;
+    var x: f64 = 0.0;
+    e, x = khanij_closure_temperature(KHANIJ_SM147_ND143, 0);
+    assert(e == KHANIJ_ERR_NOT_FOUND && x != x, "a closure temperature");
+    e, x = khanij_closure_temperature(KHANIJ_C14, 0);
+    assert(e == KHANIJ_ERR_NOT_FOUND && x != x, "... of carbon");
+    e, x = khanij_mineral_weathering_rate(0, 298.0);
+    assert(e == KHANIJ_ERR_NOT_FOUND && x != x, "a weathering rate");
+    var w: KhanijWeatheringReaction;
+    assert_eq(khanij_weathering_reaction(0, &w), KHANIJ_ERR_NOT_FOUND, "a weathering reaction");
+
+    test_group("the text of every code");
+    assert_streq(khanij_error_text(KHANIJ_OK), "ok", "0");
+    assert_streq(khanij_error_text(KHANIJ_ERR_INVALID_MINERAL), "invalid mineral", "1");
+    assert_streq(khanij_error_text(KHANIJ_ERR_INVALID_COMPOSITION), "invalid composition", "2");
+    assert_streq(khanij_error_text(KHANIJ_ERR_INVALID_HARDNESS), "invalid hardness", "3");
+    assert_streq(khanij_error_text(KHANIJ_ERR_COMPUTATION), "computation error", "4");
+    assert_streq(khanij_error_text(KHANIJ_ERR_DOMAIN), "argument outside the domain", "5");
+    assert_streq(khanij_error_text(KHANIJ_ERR_NOT_FOUND), "not found", "6");
+    assert_streq(khanij_error_text(KHANIJ_ERR_OUT_OF_MEMORY), "out of memory", "7");
+    assert_streq(khanij_error_text(KHANIJ_ERR_DESERIALIZE), "invalid JSON for the type", "8");
+    assert_streq(khanij_error_text(9), "unknown error", "9");
+    return assert_streq(khanij_error_text(-1), "unknown error", "−1");
+}
+
+# The tools of text.cyr at their edges.
+fn test_text(): i64 {
+    test_group("names, lists and slots");
+    assert(_khanij_ieq("Ab", "aB") == 1 && _khanij_ieq("a", "ab") == 0, "names but for case");
+    assert(_khanij_ieq(0, "a") == 0 && _khanij_ieq("a", 0) == 0 && _khanij_ieq(0, 0) == 0, "no name is equal to none");
+    var p, n = _khanij_list_item("ab,c", 1);
+    assert(n == 1 && load8(p) == 99, "an item");
+    p, n = _khanij_list_item("ab,c", 2);
+    assert(p == 0 && n == 0, "none past the end");
+    p, n = _khanij_list_item("ab,c", -1);
+    assert(p == 0 && n == 0, "... or before the first");
+    var names = _khanij_list_split("ab,c");
+    assert(vec_len(names) == 2 && streq(vec_get(names, 1), "c") == 1, "a list as a vec");
+    assert_eq(vec_len(_khanij_list_split("")), 0, "an empty text has no names");
+    assert_eq(_khanij_slots(-1), 0, "a negative number of slots");
+    assert_eq(_khanij_slots(-2305843009213693952), 0, "... whose bytes wrap to none");
+    assert_eq(_khanij_slots(0x1000000000000000), 0, "slots of 2^63 bytes");
+    return assert_eq(_khanij_slots(0x2000000000000001), 0, "slots of 2^64 + 8");
+}
+
+# ── JSON ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# A value whose document is `text`, which is read and written again.
+fn writes(type, value, text: cstring, what: cstring): i64 {
+    var e, s = khanij_to_json(type, value);
+    assert_eq(e, KHANIJ_OK, what);
+    if (e != KHANIJ_OK) { return 0; }
+    assert_streq(s, text, "... as this text");
+    var f, v = khanij_from_json(type, s, strlen(s));
+    assert_eq(f, KHANIJ_OK, "... which is read");
+    if (f != KHANIJ_OK) { return 0; }
+    var g, again = khanij_to_json(type, v);
+    return assert(g == KHANIJ_OK && streq(again, text) == 1, "... as the same value");
+}
+
+# A value that is not written.
+fn unwritten(type, value, code, what: cstring): i64 {
+    var e, s = khanij_to_json(type, value);
+    assert_eq(e, code, what);
+    return assert_eq(s, 0, "... and there is no text");
+}
+
+# A document that is not read.
+fn unread(type, text: cstring, code, what: cstring): i64 {
+    var e, v = khanij_from_json(type, text, strlen(text));
+    return assert(e == code && v == 0, what);
+}
+
+# Fills a weathering reaction, whose lists have no names.
+fn reaction(w: *KhanijWeatheringReaction): i64 {
+    w.parent = "Albite";
+    w.parent_formula = "NaAlSi3O8(s)";
+    w.solid_products = "";
+    w.dissolved_ions = "";
+    w.weathering_type = KHANIJ_WEATHERING_CARBONATION;
+    w.activation_energy_j = 1.5;
+    return 0;
+}
+
+# Names with quotes, backslashes, control characters and characters past U+FFFF, in a field, a vec and a list.
+fn test_escapes(): i64 {
+    test_group("names that need escapes");
+    var u: KhanijGeologicUnit;
+    u.name = "a \"b\" \\ \n\t\x01 é😀"; u.rock_type = ""; u.age_ma = 1.5;
+    writes(KHANIJ_JSON_GEOLOGIC_UNIT, &u,
+      "{\"name\":\"a \\\"b\\\" \\\\ \\n\\t\\u0001 é😀\",\"rock_type\":\"\",\"age_ma\":1.5}", "a name");
+    var text = "{\"name\":\"\\ud83d\\ude00\\u00e9\\/\",\"rock_type\":\"\",\"age_ma\":1}";
+    var e, v = khanij_from_json(KHANIJ_JSON_GEOLOGIC_UNIT, text, strlen(text));
+    assert_eq(e, KHANIJ_OK, "escaped characters");
+    if (e == KHANIJ_OK) { assert_streq(load64(v), "😀é/", "... are read"); }
+    unread(KHANIJ_JSON_GEOLOGIC_UNIT, "{\"name\":\"\\ud83d\",\"rock_type\":\"\",\"age_ma\":1}", KHANIJ_ERR_DESERIALIZE,
+      "half a pair of surrogates");
+    unread(KHANIJ_JSON_GEOLOGIC_UNIT, "{\"name\":\"a\\u0000b\",\"rock_type\":\"\",\"age_ma\":1}",
+      KHANIJ_ERR_DESERIALIZE, "a name with a NUL");
+
+    var r: KhanijRock;
+    var names = vec_new();
+    vec_push(names, "say \"x\"");
+    vec_push(names, "a,b\\");
+    assert_eq(khanij_rock_init(&r, "x", KHANIJ_ROCK_IGNEOUS, 2.7, 0.0, names), KHANIJ_OK, "a rock");
+    writes(KHANIJ_JSON_ROCK, &r, "{\"name\":\"x\",\"rock_type\":\"Igneous\",\"density\":2.7,\"porosity\":0.0,"
+      + "\"primary_minerals\":[\"say \\\"x\\\"\",\"a,b\\\\\"]}", "names in a vec");
+
+    var w: KhanijWeatheringReaction;
+    reaction(&w);
+    w.solid_products = "say \"x\",a\\b,\x1f";
+    writes(KHANIJ_JSON_WEATHERING_REACTION, &w, "{\"parent\":\"Albite\",\"parent_formula\":\"NaAlSi3O8(s)\","
+      + "\"solid_products\":[\"say \\\"x\\\"\",\"a\\\\b\",\"\\u001f\"],\"dissolved_ions\":[],"
+      + "\"weathering_type\":\"Carbonation\",\"activation_energy_j\":1.5}", "names in a list");
+    return 0;
+}
+
+# Texts that are not UTF-8, by the table of RFC 3629: a stray byte, overlong forms, a surrogate, past U+10FFFF, cut off.
+fn test_utf8(): i64 {
+    test_group("texts that are not UTF-8");
+    var u: KhanijGeologicUnit;
+    u.rock_type = "x"; u.age_ma = 1.0;
+    var bad: i64[12];
+    bad[0] = "\x80"; bad[1] = "\xc1\xbf"; bad[2] = "\xe0\x9f\xbf"; bad[3] = "\xed\xa0\x80"; bad[4] = "\xf0\x8f\xbf\xbf";
+    bad[5] = "\xf4\x90\x80\x80"; bad[6] = "\xf5\x80\x80\x80"; bad[7] = "a\xc3"; bad[8] = "\xe2\x82"; bad[9] = "\xff";
+    bad[10] = "\xc3\xc3"; bad[11] = "\xf0\x9f\x98\x41";
+    for (var i = 0; i < 12; i = i + 1) {
+        u.name = bad[i];
+        unwritten(KHANIJ_JSON_GEOLOGIC_UNIT, &u, KHANIJ_ERR_DOMAIN, "a name");
+    }
+    u.name = "\x7f\xc2\x80\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf\xee\x80\x80\xef\xbf\xbf\xf0\x90\x80\x80\xf4\x8f\xbf\xbf";
+    var e, s = khanij_to_json(KHANIJ_JSON_GEOLOGIC_UNIT, &u);
+    assert_eq(e, KHANIJ_OK, "the least and the greatest of each length");
+    if (e == KHANIJ_OK) {
+        var f, v = khanij_from_json(KHANIJ_JSON_GEOLOGIC_UNIT, s, strlen(s));
+        assert_eq(f, KHANIJ_OK, "... are read");
+        if (f == KHANIJ_OK) { assert_streq(load64(v), u.name, "... the same"); }
+    }
+    var w: KhanijWeatheringReaction;
+    reaction(&w);
+    w.dissolved_ions = "K,\xff";
+    return unwritten(KHANIJ_JSON_WEATHERING_REACTION, &w, KHANIJ_ERR_DOMAIN, "a name in a list");
+}
+
+# Structs that no document can hold.
+fn test_unwritten(): i64 {
+    test_group("what the writer refuses");
+    var bad = KHANIJ_ERR_DOMAIN;
+    unwritten(KHANIJ_JSON_ROCK, 0, bad, "no struct");
+    unwritten(-1, 1, bad, "no such type");
+    unwritten(KHANIJ_JSON_TYPES, 1, bad, "nor above");
+    unwritten(KHANIJ_JSON_ERA, 3, bad, "no such era");
+    var x: f64[1];
+    x[0] = F64_NAN; unwritten(KHANIJ_JSON_MOHS_HARDNESS, load64(&x), KHANIJ_ERR_INVALID_HARDNESS, "a NaN");
+    x[0] = 10.5; unwritten(KHANIJ_JSON_MOHS_HARDNESS, load64(&x), KHANIJ_ERR_INVALID_HARDNESS, "10.5 for a hardness");
+
+    var h: KhanijMillerIndex;
+    h.h = 3000000000; h.k = 0; h.l = 0; unwritten(KHANIJ_JSON_MILLER_INDEX, &h, bad, "an index past 32 bits");
+    h.h = -2147483649; unwritten(KHANIJ_JSON_MILLER_INDEX, &h, bad, "... below them");
+    h.h = -2147483648; h.k = 2147483647;
+    writes(KHANIJ_JSON_MILLER_INDEX, &h, "{\"h\":-2147483648,\"k\":2147483647,\"l\":0}", "... and at both ends");
+
+    var b: KhanijParasequenceBoundary;
+    b.depth_m = 1.0; b.age_ma = 1.0; b.flooding_surface = 2;
+    unwritten(KHANIJ_JSON_PARASEQUENCE_BOUNDARY, &b, bad, "a 2 for yes or no");
+    b.flooding_surface = KHANIJ_NONE;
+    unwritten(KHANIJ_JSON_PARASEQUENCE_BOUNDARY, &b, bad, "... or no answer");
+    b.flooding_surface = 0;
+    writes(KHANIJ_JSON_PARASEQUENCE_BOUNDARY, &b,
+      "{\"depth_m\":1.0,\"age_ma\":1.0,\"flooding_surface\":false}", "a no");
+    b.flooding_surface = 1;
+    writes(KHANIJ_JSON_PARASEQUENCE_BOUNDARY, &b,
+      "{\"depth_m\":1.0,\"age_ma\":1.0,\"flooding_surface\":true}", "a yes");
+
+    var m: KhanijMineral;
+    khanij_mineral_quartz(&m);
+    m.hardness = 50.0; unwritten(KHANIJ_JSON_MINERAL, &m, KHANIJ_ERR_INVALID_HARDNESS, "a mineral of hardness 50");
+    m.hardness = 7.0; m.color = 0; unwritten(KHANIJ_JSON_MINERAL, &m, bad, "a mineral without a color");
+    var r: KhanijRock;
+    khanij_rock_granite(&r);
+    r.density = -1.0; unwritten(KHANIJ_JSON_ROCK, &r, bad, "a rock of negative density");
+    r.density = 2.7; r.porosity = 1.5; unwritten(KHANIJ_JSON_ROCK, &r, bad, "... or with too many pores");
+    r.porosity = 0.1; r.primary_minerals = 0; unwritten(KHANIJ_JSON_ROCK, &r, bad, "... or without a vec");
+    r.primary_minerals = vec_new(); vec_push(r.primary_minerals, 0);
+    unwritten(KHANIJ_JSON_ROCK, &r, bad, "... or with a mineral without a name");
+    var s: KhanijSoilComposition;
+    s.sand = 0.5; s.silt = 0.5; s.clay = 0.5;
+    unwritten(KHANIJ_JSON_SOIL_COMPOSITION, &s, KHANIJ_ERR_INVALID_COMPOSITION, "a soil of 150 %");
+    var d: KhanijOreDeposit;
+    khanij_ore_deposit_init(&d, "x", 0, 0.1, 1.0, 1.0);
+    d.grade = 1.5; unwritten(KHANIJ_JSON_ORE_DEPOSIT, &d, bad, "a grade above 1");
+    d.grade = 0.5; d.mineral = 0; unwritten(KHANIJ_JSON_ORE_DEPOSIT, &d, bad, "ore of no mineral");
+    var a: KhanijAtmosphere;
+    khanij_atmosphere_init(&a, 288.0, 101325.0, 50.0, 0.0);
+    a.temperature_k = -5.0; unwritten(KHANIJ_JSON_ATMOSPHERE, &a, bad, "air below absolute zero");
+
+    var w: KhanijWeatheringReaction;
+    reaction(&w);
+    w.solid_products = "Quartz,,Silica"; unwritten(KHANIJ_JSON_WEATHERING_REACTION, &w, bad, "an empty name in a list");
+    w.solid_products = "Quartz,"; unwritten(KHANIJ_JSON_WEATHERING_REACTION, &w, bad, "... at its end");
+    w.solid_products = ","; unwritten(KHANIJ_JSON_WEATHERING_REACTION, &w, bad, "... and nothing else");
+    w.solid_products = 0; unwritten(KHANIJ_JSON_WEATHERING_REACTION, &w, bad, "no list");
+
+    var f: KhanijFormula;
+    var counts: *i64 = &f;
+    khanij_formula_parse("SiO2", &f);
+    counts[1] = 4294967296; unwritten(KHANIJ_JSON_FORMULA, &f, bad, "a count past 32 bits");
+    counts[1] = -3; unwritten(KHANIJ_JSON_FORMULA, &f, bad, "... below 0");
+    khanij_formula_parse("(Mg,Fe)2SiO4", &f); unwritten(KHANIJ_JSON_FORMULA, &f, bad, "a formula with alternatives");
+    khanij_formula_parse("H4294967295Cl", &f);
+    return writes(KHANIJ_JSON_FORMULA, &f, "{\"elements\":{\"Cl\":1,\"H\":4294967295}}", "a count at the limit");
+}
+
+# Vecs, maps and columns that no document can hold.
+fn test_unwritten_lists(): i64 {
+    test_group("vecs, maps and columns that the writer refuses");
+    var bad = KHANIJ_ERR_DOMAIN;
+    var v: KhanijCrystalView;
+    khanij_crystal_view(khanij_unit_cell_halite(), KHANIJ_CUBIC, &v);
+    v.atom_positions = vec_new(); v.atom_types = vec_new();
+    var half: f64 = 0.5;
+    vec_push(v.atom_positions, load64(&half));
+    unwritten(KHANIJ_JSON_CRYSTAL_VIEW, &v, bad, "a third of a position");
+    vec_push(v.atom_positions, load64(&half));
+    unwritten(KHANIJ_JSON_CRYSTAL_VIEW, &v, bad, "two thirds");
+    vec_push(v.atom_positions, load64(&half));
+    vec_push(v.atom_types, 255);
+    var e, text = khanij_to_json(KHANIJ_JSON_CRYSTAL_VIEW, &v);
+    assert_eq(e, KHANIJ_OK, "a whole one");
+    vec_push(v.atom_types, 256); unwritten(KHANIJ_JSON_CRYSTAL_VIEW, &v, bad, "an atom's type past 8 bits");
+    v.atom_types = 0; unwritten(KHANIJ_JSON_CRYSTAL_VIEW, &v, bad, "no types");
+
+    var e2, g = khanij_grid_new(2, 1, 1.0);
+    var u: KhanijGeologicUnit;
+    u.name = "a"; u.rock_type = "Shale"; u.age_ma = 5.0;
+    khanij_grid_set(g, 1, 0, &u);
+    var c1: *KhanijGeologicUnit = khanij_grid_get(g, 1, 0);
+    c1.age_ma = F64_NAN; unwritten(KHANIJ_JSON_GEOLOGIC_GRID, g, bad, "a NaN inside a map");
+    c1.age_ma = 5.0; c1.name = 0; unwritten(KHANIJ_JSON_GEOLOGIC_GRID, g, bad, "... or no name");
+    c1.name = "a"; c1.age_ma = -0.001; unwritten(KHANIJ_JSON_GEOLOGIC_GRID, g, bad, "... or a negative age");
+    c1.age_ma = 0.0;
+    writes(KHANIJ_JSON_GEOLOGIC_GRID, g, "{\"nx\":2,\"ny\":1,\"cell_size_m\":1.0,\"cells\":[null,{\"name\":\"a\","
+      + "\"rock_type\":\"Shale\",\"age_ma\":0.0}]}", "a unit of no age");
+    c1.age_ma = 5.0;
+    writes(KHANIJ_JSON_GEOLOGIC_GRID, g, "{\"nx\":2,\"ny\":1,\"cell_size_m\":1.0,\"cells\":[null,{\"name\":\"a\","
+      + "\"rock_type\":\"Shale\",\"age_ma\":5.0}]}", "a map");
+    var n: KhanijGridView;
+    assert_eq(khanij_grid_view(g, &n), KHANIJ_OK, "its view");
+    vec_set(n.cells, 0, 70000); unwritten(KHANIJ_JSON_GRID_VIEW, &n, bad, "a cell past 16 bits");
+    vec_set(n.cells, 0, 0); n.nx = -1; unwritten(KHANIJ_JSON_GRID_VIEW, &n, bad, "a negative size");
+    var mine: *KhanijGeologicGrid = _khanij_ptr(g);
+    mine.cell_size_m = 0.0; unwritten(KHANIJ_JSON_GEOLOGIC_GRID, g, bad, "a map with cells of no size");
+    mine.cell_size_m = -1.0; unwritten(KHANIJ_JSON_GEOLOGIC_GRID, g, bad, "... of a negative one");
+    mine.cell_size_m = F64_NAN; unwritten(KHANIJ_JSON_GEOLOGIC_GRID, g, bad, "... of a NaN");
+    mine.cell_size_m = 1.0; mine.nx = 4611686018427387904; mine.ny = 4;
+    unwritten(KHANIJ_JSON_GEOLOGIC_GRID, g, bad, "a map whose size passes 64 bits");
+    mine.nx = -1; mine.ny = 1; unwritten(KHANIJ_JSON_GEOLOGIC_GRID, g, bad, "... or is negative");
+    mine.nx = -3037000499; mine.ny = -3037000499;           # whose product is not
+    unwritten(KHANIJ_JSON_GEOLOGIC_GRID, g, bad, "... or both sides are");
+    mine.nx = 2; mine.ny = 1;
+    mine.cells = 0; unwritten(KHANIJ_JSON_GEOLOGIC_GRID, g, bad, "a map without cells");
+
+    var c: *KhanijStratigraphicColumn = khanij_column_new();
+    khanij_column_add_layer(c, "a", 0.1, "Shale");
+    khanij_column_add_layer(c, "b", 0.2, "Chalk");
+    khanij_column_add_layer(c, "c", 0.3, "Chalk");
+    var e3, column = khanij_to_json(KHANIJ_JSON_STRATIGRAPHIC_COLUMN, c);
+    assert_eq(e3, KHANIJ_OK, "a column");
+    var y: *KhanijGeologicLayer = _khanij_ptr(vec_get(c.layers, 1));
+    y.thickness_m = -3.5; unwritten(KHANIJ_JSON_STRATIGRAPHIC_COLUMN, c, bad, "a layer of negative thickness");
+    y.thickness_m = 0.25; unwritten(KHANIJ_JSON_STRATIGRAPHIC_COLUMN, c, bad, "... or thicker than the depths say");
+    y.thickness_m = 0.2; y.depth_top_m = 7.0;
+    unwritten(KHANIJ_JSON_STRATIGRAPHIC_COLUMN, c, bad, "... or at another depth");
+    y.depth_top_m = 0.1;
+    var top: *KhanijGeologicLayer = _khanij_ptr(vec_get(c.layers, 0));
+    top.depth_top_m = -0.0; unwritten(KHANIJ_JSON_STRATIGRAPHIC_COLUMN, c, bad, "... or at a depth of −0");
+    top.depth_top_m = 0.0;
+    var total: f64 = c.total_hi;
+    c.total_hi = 9.0; unwritten(KHANIJ_JSON_STRATIGRAPHIC_COLUMN, c, bad, "another total");
+    c.total_hi = total; total = c.total_lo;
+    c.total_lo = 1.0; unwritten(KHANIJ_JSON_STRATIGRAPHIC_COLUMN, c, bad, "... in its low part");
+    c.total_lo = total;
+    var e4, again = khanij_to_json(KHANIJ_JSON_STRATIGRAPHIC_COLUMN, c);
+    assert(e4 == KHANIJ_OK && streq(again, column) == 1, "the column as it was");
+    vec_set(c.layers, 1, 0); unwritten(KHANIJ_JSON_STRATIGRAPHIC_COLUMN, c, bad, "a layer at 0");
+    c.layers = 0; unwritten(KHANIJ_JSON_STRATIGRAPHIC_COLUMN, c, bad, "no layers");
+    var n0: *KhanijStratigraphicColumn = khanij_column_new();
+    writes(KHANIJ_JSON_STRATIGRAPHIC_COLUMN, n0, "{\"layers\":[]}", "a column without layers");
+    n0.total_hi = -0.0; unwritten(KHANIJ_JSON_STRATIGRAPHIC_COLUMN, n0, bad, "... and a total of −0");
+    n0.total_hi = 0.0; n0.total_lo = -0.0;
+    unwritten(KHANIJ_JSON_STRATIGRAPHIC_COLUMN, n0, bad, "... in its low part");
+    var down: *KhanijStratigraphicColumn = khanij_column_new();
+    khanij_column_add_layer(down, "a", 3.5, "x");
+    var only: *KhanijGeologicLayer = _khanij_ptr(vec_get(down.layers, 0));
+    only.thickness_m = -3.5; down.total_hi = -3.5;
+    return unwritten(KHANIJ_JSON_STRATIGRAPHIC_COLUMN, down, bad, "a negative thickness that is the total too");
+}
+
+# Every point of a curve whose top blocks have no tonnes is written as Rust wrote it, and read back.
+fn test_curve_points(): i64 {
+    test_group("the points of a tonnage-grade curve");
+    var blocks: f64[6];
+    blocks[0] = 1000.0; blocks[1] = 0.5; blocks[2] = 500.0; blocks[3] = 1.5; blocks[4] = 0.0; blocks[5] = 2.5;
+    var e, points, n = khanij_tonnage_grade_curve(_khanij_ptr(&blocks), 3, 4);
+    assert(e == KHANIJ_OK && n == 5, "a curve of five points");
+    writes(KHANIJ_JSON_TONNAGE_GRADE_POINT, points + 48, "{\"cutoff_grade\":1.5,\"tonnage_above_cutoff\":500.0,"
+      + "\"average_grade_above_cutoff\":1.5}", "one with tonnes");
+    writes(KHANIJ_JSON_TONNAGE_GRADE_POINT, points + 96, "{\"cutoff_grade\":2.5,\"tonnage_above_cutoff\":0.0,"
+      + "\"average_grade_above_cutoff\":0.0}", "one without");
+    for (var k = 0; k < n; k = k + 1) {
+        var p: *i64 = _khanij_ptr(points + 24 * k);
+        var f, text = khanij_to_json(KHANIJ_JSON_TONNAGE_GRADE_POINT, p);
+        assert_eq(f, KHANIJ_OK, "each is written");
+        var g, back = khanij_from_json(KHANIJ_JSON_TONNAGE_GRADE_POINT, text, strlen(text));
+        assert_eq(g, KHANIJ_OK, "... and read");
+        assert(load64(back) == p[0] && load64(back + 8) == p[1] && load64(back + 16) == p[2], "... to the bit");
+    }
+    var t: KhanijTonnageGradePoint;
+    t.cutoff_grade = 1.0; t.tonnage_above_cutoff = 0.0; t.average_grade_above_cutoff = 0.0;
+    var h, zero = khanij_to_json(KHANIJ_JSON_TONNAGE_GRADE_POINT, &t);
+    assert_eq(h, KHANIJ_OK, "a mean of 0 beside no tonnes is written");
+    var m, at = khanij_from_json(KHANIJ_JSON_TONNAGE_GRADE_POINT, zero, strlen(zero));
+    var none: *KhanijTonnageGradePoint = at;
+    var mean: f64 = none.average_grade_above_cutoff;
+    assert(m == KHANIJ_OK && mean != mean, "... and read as no mean");
+    t.tonnage_above_cutoff = 5.0; t.average_grade_above_cutoff = F64_NAN;
+    unwritten(KHANIJ_JSON_TONNAGE_GRADE_POINT, &t, KHANIJ_ERR_DOMAIN, "a NaN beside tonnes");
+    t.tonnage_above_cutoff = 0.0; t.average_grade_above_cutoff = F64_INFINITY;
+    return unwritten(KHANIJ_JSON_TONNAGE_GRADE_POINT, &t, KHANIJ_ERR_DOMAIN, "an infinity beside none");
+}
+
+# The view of a map with an empty cell, whose age is 0 in the view as in Rust's document.
+fn test_view_ages(): i64 {
+    test_group("the ages of a map's view");
+    var e, g = khanij_grid_new(2, 1, 25.0);
+    var u: KhanijGeologicUnit;
+    u.name = "a"; u.rock_type = "Sandstone"; u.age_ma = 385.5;
+    khanij_grid_set(g, 1, 0, &u);
+    var v: KhanijGridView;
+    assert_eq(khanij_grid_view(g, &v), KHANIJ_OK, "a view");
+    writes(KHANIJ_JSON_GRID_VIEW, &v, "{\"cells\":[0,1],\"ages\":[0.0,385.5],\"dimensions\":[2,1],\"cell_size\":25.0,"
+      + "\"rock_types\":[\"empty\",\"Sandstone\"]}", "an empty cell and a unit");
+    var nan: f64 = F64_NAN;
+    vec_set(v.ages, 0, load64(&nan));
+    return unwritten(KHANIJ_JSON_GRID_VIEW, &v, KHANIJ_ERR_DOMAIN, "a NaN for an age");
+}
+
+# Documents that are not read, and what stands beside the code.
+fn test_unread(): i64 {
+    test_group("what the reader refuses");
+    var bad = KHANIJ_ERR_DESERIALIZE;
+    unread(KHANIJ_JSON_FORMULA, "{\"elements\":{\"H\":-5}}", bad, "a negative count");
+    unread(KHANIJ_JSON_FORMULA, "{\"elements\":{\"H\":4294967296}}", bad, "a count past 32 bits");
+    unread(KHANIJ_JSON_FORMULA, "{\"elements\":{\"Xx\":5}}", bad, "no element");
+    unread(KHANIJ_JSON_WEATHERING_REACTION, "{\"parent\":\"a\",\"parent_formula\":\"b\",\"solid_products\":[\"x,y\"],"
+      + "\"dissolved_ions\":[],\"weathering_type\":\"Hydrolysis\",\"activation_energy_j\":1.0}", bad,
+      "a name with a comma in a list");
+    unread(KHANIJ_JSON_WEATHERING_REACTION, "{\"parent\":\"a\",\"parent_formula\":\"b\",\"solid_products\":[\"\"],"
+      + "\"dissolved_ions\":[],\"weathering_type\":\"Hydrolysis\",\"activation_energy_j\":1.0}", bad,
+      "an empty name in a list");
+    unread(KHANIJ_JSON_STRIKE_DIP, "[1.0,2.0]", bad, "a struct as an array");
+    unread(KHANIJ_JSON_ISOCHRON_POINT, "{\"x\":1.0,\"y\":2.0,\"zz\":\"\\ud83d\"}", bad,
+      "half of a surrogate pair in a field that the type does not have");
+    for (var deep = 127; deep < 129; deep = deep + 1) {
+        var nest = str_builder_new();
+        str_builder_add_cstr(nest, "{\"x\":1.0,\"y\":2.0,\"zz\":");
+        for (var i = 0; i < deep; i = i + 1) { str_builder_add_cstr(nest, "["); }
+        for (var i = 0; i < deep; i = i + 1) { str_builder_add_cstr(nest, "]"); }
+        str_builder_add_cstr(nest, "}");
+        var far = str_builder_build(nest);
+        var en, vn = khanij_from_json(KHANIJ_JSON_ISOCHRON_POINT, str_data(far), str_len(far));
+        if (deep == 127) { assert(en == KHANIJ_OK && vn != 0, "a value 127 deep in such a field is passed over"); }
+        else { assert(en == bad && vn == 0, "... and one 128 deep is refused"); }
+    }
+    unread(KHANIJ_JSON_GEOLOGIC_GRID, "{\"nx\":4611686018427387904,\"ny\":4,\"cell_size_m\":1.0,\"cells\":[]}",
+      KHANIJ_ERR_COMPUTATION, "a map whose size passes 64 bits");
+    unread(KHANIJ_JSON_GEOLOGIC_GRID, "{\"nx\":2,\"ny\":1,\"cell_size_m\":1.0,\"cells\":[null,{\"name\":\"a\","
+      + "\"rock_type\":\"b\",\"age_ma\":-0.001}]}", KHANIJ_ERR_DOMAIN, "a map with a unit of negative age");
+    unread(KHANIJ_JSON_GEOLOGIC_GRID, "{\"nx\":0,\"ny\":0,\"cell_size_m\":-1.0,\"cells\":[]}", KHANIJ_ERR_DOMAIN,
+      "... or with cells of a negative size");
+    unread(KHANIJ_JSON_GEOLOGIC_GRID, "{\"nx\":0,\"ny\":0,\"cell_size_m\":0.0,\"cells\":[]}", KHANIJ_ERR_DOMAIN,
+      "... or of none");
+    unread(KHANIJ_JSON_MILLER_INDEX, "{\"h\":-2147483649,\"k\":0,\"l\":0}", bad, "an index below 32 bits");
+    unread(KHANIJ_JSON_GRID_VIEW, "{\"cells\":[65536],\"ages\":[1.0],\"dimensions\":[1,1],\"cell_size\":1.0,"
+      + "\"rock_types\":[]}", bad, "a cell past 16 bits");
+    unread(KHANIJ_JSON_GRID_VIEW, "{\"cells\":[],\"ages\":[],\"dimensions\":[9223372036854775808,1],\"cell_size\":1.0,"
+      + "\"rock_types\":[]}", bad, "a size past 63 bits");
+    unread(KHANIJ_JSON_GRID_VIEW, "{\"cells\":[],\"ages\":[],\"dimensions\":[-1,1],\"cell_size\":1.0,"
+      + "\"rock_types\":[]}", bad, "a negative size");
+    unread(KHANIJ_JSON_CRYSTAL_VIEW, "{\"lattice_vectors\":[[4.0,0.0,0.0],[0.0,4.0,0.0],[0.0,0.0,4.0]],"
+      + "\"atom_positions\":[],\"atom_types\":[256],\"system\":\"Cubic\"}", bad, "an atom's type past 8 bits");
+    unread(KHANIJ_JSON_CRYSTAL_VIEW, "{\"lattice_vectors\":[[4.0,0.0,0.0],[0.0,4.0,0.0],[0.0,0.0,4.0]],"
+      + "\"atom_positions\":[[0.0,0.0]],\"atom_types\":[],\"system\":\"Cubic\"}", bad, "two thirds of a position");
+    var marker = ",\"strike_deg\":1.0,\"dip_deg\":1.0,\"dip_direction_deg\":1.0}";
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "{\"position\":[1.0,2.0,3.0]");
+    str_builder_add_cstr(sb, marker);
+    var three = str_data(str_builder_build(sb));
+    unread(KHANIJ_JSON_STRIKE_DIP_MARKER, three, bad, "three numbers for two");
+    unread(KHANIJ_JSON_STRESS, "{\"components\":[1.0,2.0,3.0,4.0,5.0]}", bad, "five numbers for six");
+    unread(KHANIJ_JSON_MINERAL, "{\"name\":\"x\",\"formula\":\"C\",\"hardness\":50.0,\"density\":1.0,"
+      + "\"crystal_system\":\"Cubic\",\"luster\":\"Dull\",\"color\":\"x\"}", KHANIJ_ERR_INVALID_HARDNESS,
+      "a mineral of hardness 50");
+    unread(KHANIJ_JSON_ATMOSPHERE, "{\"temperature_k\":-5.0,\"pressure_pa\":1.0,\"humidity_percent\":1.0,"
+      + "\"altitude_m\":0.0}", KHANIJ_ERR_DOMAIN, "air below absolute zero");
+    unread(KHANIJ_JSON_STRATIGRAPHIC_COLUMN, "{\"layers\":[{\"name\":\"a\",\"thickness_m\":-3.5,"
+      + "\"rock_type\":\"x\",\"depth_top_m\":0.0}]}", KHANIJ_ERR_DOMAIN, "a layer of negative thickness");
+    unread(KHANIJ_JSON_ROCK, "{\"name\":\"x\",\"rock_type\":\"Igneous\",\"density\":2.7,\"porosity\":1.5,"
+      + "\"primary_minerals\":[]}", KHANIJ_ERR_DOMAIN, "a rock with too many pores");
+    unread(KHANIJ_JSON_ROCK, "{\"name\":\"x\",\"rock_type\":\"Igneous\",\"density\":0.0,\"porosity\":0.0,"
+      + "\"primary_minerals\":[]}", KHANIJ_ERR_DOMAIN, "a rock without density");
+    var e, v = khanij_from_json(KHANIJ_JSON_ERA, 0, 5);
+    assert(e == bad && v == KHANIJ_NONE, "no text");
+    e, v = khanij_from_json(KHANIJ_JSON_ERA, "1", -1);
+    assert(e == bad && v == KHANIJ_NONE, "a negative length");
+    e, v = khanij_from_json(KHANIJ_JSON_ERA, "{\"Cenozoic\":null}", 17);
+    assert(e == bad && v == KHANIJ_NONE, "a variant as an object");
+    e, v = khanij_from_json(KHANIJ_JSON_MOHS_HARDNESS, "11", 2);
+    var nan: f64 = F64_NAN;
+    assert(e == KHANIJ_ERR_INVALID_HARDNESS && v == load64(&nan), "a hardness of 11");
+    e, v = khanij_from_json(KHANIJ_JSON_MOHS_HARDNESS, "11", 1);
+    assert(e == KHANIJ_OK && v == 0x3FF0000000000000, "only the bytes that it is given");
+
+    test_group("what the reader leaves out");
+    var text = "{\"age_ma\":5000.0}";
+    e, v = khanij_from_json(KHANIJ_JSON_STRATIGRAPHIC_POSITION, text, strlen(text));
+    assert_eq(e, KHANIJ_OK, "a position without its units");
+    if (e != KHANIJ_OK) { return 0; }
+    var s: *KhanijStratigraphicPosition = _khanij_ptr(v);
+    assert(s.eon == KHANIJ_NONE && s.era == KHANIJ_NONE && s.period == KHANIJ_NONE && s.epoch == KHANIJ_NONE,
+      "... has KHANIJ_NONE for them");
+    return 0;
+}
+
+# A document with null, true, 1, 1.5, "x", [] and {} in turn between two texts. The numbers of those that are read are
+# the bits of `taken`; the others are refused.
+fn kinds(type, before: cstring, after: cstring, taken, what: cstring): i64 {
+    var values: i64[7];
+    values[0] = "null"; values[1] = "true"; values[2] = "1"; values[3] = "1.5"; values[4] = "\"x\""; values[5] = "[]";
+    values[6] = "{}";
+    var was_read = 0;
+    var wrong = 0;
+    for (var i = 0; i < 7; i = i + 1) {
+        var sb = str_builder_new();
+        str_builder_add_cstr(sb, before);
+        str_builder_add_cstr(sb, values[i]);
+        str_builder_add_cstr(sb, after);
+        var doc = str_data(str_builder_build(sb));
+        var e, v = khanij_from_json(type, doc, strlen(doc));
+        if (e == KHANIJ_OK) { was_read = was_read | (1 << i); }
+        elif (e != KHANIJ_ERR_DESERIALIZE) { wrong = wrong + 1; }
+    }
+    return assert(was_read == taken && wrong == 0, what);
+}
+
+# The kind of JSON that each kind of field takes.
+fn test_kinds(): i64 {
+    test_group("a value of another kind of JSON");
+    kinds(KHANIJ_JSON_STRIKE_DIP, "", "", 0, "for a struct");
+    kinds(KHANIJ_JSON_ERA, "", "", 0, "for an enum");
+    kinds(KHANIJ_JSON_MOHS_HARDNESS, "", "", 12, "for a hardness");
+    kinds(KHANIJ_JSON_STRIKE_DIP, "{\"strike_deg\":", ",\"dip_deg\":1.0}", 12, "for a number");
+    kinds(KHANIJ_JSON_MILLER_INDEX, "{\"h\":", ",\"k\":0,\"l\":0}", 4, "for an integer");
+    kinds(KHANIJ_JSON_GEOLOGIC_UNIT, "{\"name\":", ",\"rock_type\":\"\",\"age_ma\":1.0}", 16, "for a string");
+    kinds(KHANIJ_JSON_PARASEQUENCE_BOUNDARY, "{\"depth_m\":1.0,\"age_ma\":1.0,\"flooding_surface\":", "}", 2,
+      "for a yes or no");
+    kinds(KHANIJ_JSON_STRATIGRAPHIC_POSITION, "{\"age_ma\":1.0,\"eon\":", "}", 1, "for an eon that may be null");
+    var reaction = "{\"parent\":\"a\",\"parent_formula\":\"b\",\"weathering_type\":\"Oxidation\","
+        + "\"activation_energy_j\":1.0,\"dissolved_ions\":[],\"solid_products\":";
+    kinds(KHANIJ_JSON_WEATHERING_REACTION, reaction, "}", 32, "for a list of names");
+    var rock = "{\"name\":\"x\",\"density\":2.7,\"porosity\":0.0,\"rock_type\":\"Igneous\","
+        + "\"primary_minerals\":";
+    kinds(KHANIJ_JSON_ROCK, rock, "}", 32, "for a vec");
+    kinds(KHANIJ_JSON_STRATIGRAPHIC_COLUMN, "{\"layers\":[", "]}", 0, "for a layer");
+    kinds(KHANIJ_JSON_GEOLOGIC_GRID, "{\"nx\":0,\"ny\":0,\"cell_size_m\":1.0,\"cells\":", "}", 32,
+      "for a map's cells");
+    kinds(KHANIJ_JSON_GEOLOGIC_GRID, "{\"nx\":1,\"ny\":1,\"cell_size_m\":1.0,\"cells\":[", "]}", 1, "for one of them");
+    kinds(KHANIJ_JSON_FORMULA, "{\"elements\":", "}", 64, "for a formula's elements");
+    kinds(KHANIJ_JSON_FORMULA, "{\"elements\":{\"H\":", "}}", 4, "for a count");
+    var marker = ",\"strike_deg\":1.0,\"dip_deg\":1.0,\"dip_direction_deg\":1.0}";
+    return kinds(KHANIJ_JSON_STRIKE_DIP_MARKER, "{\"position\":", marker, 0, "for two numbers");
+}
+
+# Every type with every slot of its struct changed to words that make no sense there: what is written is read back as
+# the same struct, and nothing else is written. An address is only changed to 0.
+fn test_every_slot(): i64 {
+    test_group("whatever is written is read back");
+    var words: i64[9];
+    words[0] = 0; words[1] = 1; words[2] = -1; words[3] = 1099511627776; words[4] = 0x7FF8000000000000;     # a NaN
+    words[5] = 0xFFF0000000000000; words[6] = 0x7E37E43C8800759C;                                           # −∞, 1e300
+    words[7] = 0x8000000000000000; words[8] = 0x4049000000000000;                                           # −0, 50
+    var written = 0;
+    var kept_out = 0;
+    for (var t = 0; t < KHANIJ_JSON_TYPES; t = t + 1) {
+        var doc = json_document(t);
+        var slots = 1;
+        var whole = 0;
+        if (load8(doc) == 123) { slots = _khanij_json_slots(_khanij_json_row(t)); whole = 1; }
+        for (var i = 0; i < slots; i = i + 1) {
+            if (t == KHANIJ_JSON_FORMULA && i == 0) { continue; }               # which says nothing
+            for (var k = 0; k < 9; k = k + 1) {
+                var value = words[k];
+                if (whole == 1) {
+                    var e, s = khanij_from_json(t, doc, strlen(doc));
+                    value = s;
+                    var was = load64(s + 8 * i);
+                    if (was > 0x10000 && was < 0x800000000000 && k > 0) { break; }
+                    store64(s + 8 * i, words[k]);
+                }
+                var f, text = khanij_to_json(t, value);
+                if (f != KHANIJ_OK) {
+                    kept_out = kept_out + 1;
+                    if (text != 0) { assert(0, "a text beside a code"); }
+                    continue;
+                }
+                written = written + 1;
+                var g, back = khanij_from_json(t, text, strlen(text));
+                if (g != KHANIJ_OK) { assert_eq(g, KHANIJ_OK, text); continue; }
+                var same = back == value;
+                if (whole == 1) { same = load64(back + 8 * i) == words[k]; }
+                if (same == 0) { assert_eq(0, 1, text); }
+                var h, again = khanij_to_json(t, back);
+                if (h != KHANIJ_OK || streq(again, text) != 1) { assert_eq(h, -1, text); }
+            }
+        }
+    }
+    assert(written > 700, "many were written");
+    return assert(kept_out > 700, "... and many refused");
+}
+
+# ── allocations that are refused ────────────────────────────────────────────────────────────────────────────────────
+
+var asked = 0;          # the allocations since the sweep's step began
+var refused_at = 0;     # the one that is refused
+var refuse_on = 0;      # 1 when all after it are refused too
+
+# The allocator of the sweep: the heap, but for the refused ones.
+fn give(state, size): i64 {
+    asked = asked + 1;
+    if (asked == refused_at || (refuse_on == 1 && asked > refused_at)) { return 0; }
+    return alloc(size);
+}
+# The same for a block that grows.
+fn give_again(state, old, old_size, size): i64 {
+    var p = give(state, size);
+    if (p == 0) { return 0; }
+    if (old != 0) { memcpy(p, old, old_size); }
+    return p;
+}
+# Frees nothing.
+fn give_back(state, p): i64 { return 0; }
+# Forgets nothing.
+fn give_none(state): i64 { return 0; }
+
+# The things that the sweep does, each as (code, value): a value written, a document read, a preset, a list split.
+fn act(what, subject): (i64, i64) {
+    if (what < KHANIJ_JSON_TYPES) {
+        var e, text = khanij_to_json(what, subject);
+        return (e, text);
+    }
+    if (what < 2 * KHANIJ_JSON_TYPES) {
+        var f, v = khanij_from_json(what - KHANIJ_JSON_TYPES, subject, strlen(subject));
+        return (f, v);
+    }
+    if (what == 2 * KHANIJ_JSON_TYPES) { return (khanij_rock_granite(subject), 0); }
+    var names = _khanij_list_split(subject);
+    if (names == 0) { return (KHANIJ_ERR_OUT_OF_MEMORY, 0); }
+    return (KHANIJ_OK, names);
+}
+
+# Refuses each allocation in turn, alone and with all that follow: the code is always KHANIJ_ERR_OUT_OF_MEMORY and the
+# value nothing, and the program goes on.
+fn sweep(what, subject, nothing, name: cstring): i64 {
+    var al = allocator_new(&give, &give_again, &give_back, &give_none, 0);
+    var wrong = 0;
+    for (refuse_on = 0; refuse_on < 2; refuse_on = refuse_on + 1) {
+        refused_at = 1;
+        while (1 == 1) {
+            asked = 0;
+            alloc_push(al);
+            var e, v = act(what, subject);
+            alloc_pop();
+            if (asked < refused_at) { if (e != KHANIJ_OK) { wrong = wrong + 1; } break; }
+            if (e != KHANIJ_ERR_OUT_OF_MEMORY || v != nothing) { wrong = wrong + 1; }
+            refused_at = refused_at + 1;
+        }
+        if (refused_at < 2) { wrong = wrong + 1; }
+    }
+    return assert_eq(wrong, 0, name);
+}
+
+# The sweep over a document of row `type`, read and written.
+fn sweep_document(type, doc: cstring): i64 {
+    var nothing = 0;
+    if (type == KHANIJ_JSON_MOHS_HARDNESS) { nothing = 0x7FF8000000000000; }
+    elif (load8(doc) == 34) { nothing = KHANIJ_NONE; }
+    var e, v = khanij_from_json(type, doc, strlen(doc));
+    assert_eq(e, KHANIJ_OK, "a document");
+    sweep(type, v, 0, doc);
+    return sweep(KHANIJ_JSON_TYPES + type, doc, nothing, doc);
+}
+
+# The sweep over every type, and over a preset with a list of names. A new vec has room for 16 items and a new text for
+# 64 bytes: a rock of 22 minerals makes its vec grow, and a reaction its lists, one at a name and one at a comma. The
+# texts of the view and of the formula grow at a number.
+fn test_out_of_memory(): i64 {
+    test_group("every allocation refused");
+    for (var t = 0; t < KHANIJ_JSON_TYPES; t = t + 1) { sweep_document(t, json_document(t)); }
+    var r: KhanijRock;
+    sweep(2 * KHANIJ_JSON_TYPES, &r, 0, "a rock's names");
+
+    test_group("... also where a vec or a text grows");
+    var many = "\"abc\",\"abd\",\"abe\",\"abf\",\"abg\",\"abh\",\"abi\",\"abj\",\"abk\",\"abl\",\"abm\","
+        + "\"abn\",\"abo\",\"abp\",\"abq\",\"abr\",\"abs\",\"abt\",\"abu\",\"abv\",\"abw\",\"abx\"";
+    var text = str_builder_new();
+    str_builder_add_cstr(text, "{\"name\":\"x\",\"rock_type\":\"Igneous\",\"density\":2.7,\"porosity\":0.0,");
+    str_builder_add_cstr(text, "\"primary_minerals\":[");
+    str_builder_add_cstr(text, many);
+    str_builder_add_cstr(text, "]}");
+    var doc = str_data(str_builder_build(text));
+    sweep_document(KHANIJ_JSON_ROCK, doc);
+    text = str_builder_new();
+    str_builder_add_cstr(text, "{\"parent\":\"a\",\"parent_formula\":\"b\",\"solid_products\":[");
+    str_builder_add_cstr(text, many);
+    str_builder_add_cstr(text, "],\"dissolved_ions\":[\"");
+    for (var i = 0; i < 64; i = i + 1) { str_builder_add_cstr(text, "K"); }
+    str_builder_add_cstr(text, "\",\"Na\"],\"weathering_type\":\"Hydrolysis\",\"activation_energy_j\":1.0}");
+    doc = str_data(str_builder_build(text));
+    sweep_document(KHANIJ_JSON_WEATHERING_REACTION, doc);
+    sweep_document(KHANIJ_JSON_GRID_VIEW, "{\"cells\":[65535,65535,65535,65535,65535,65535,65535,65535,65535,65535],"
+      + "\"ages\":[],\"dimensions\":[10,1],\"cell_size\":1.0,\"rock_types\":[]}");
+    sweep_document(KHANIJ_JSON_FORMULA,
+      "{\"elements\":{\"C\":4294967295,\"Ca\":4294967295,\"H\":4294967295,\"O\":4294967295}}");
+    return sweep(2 * KHANIJ_JSON_TYPES + 1, "a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v", 0, "a list of 22 names");
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_formulas();
+    test_counts();
+    test_weights();
+    test_elements();
+    test_hardness();
+    test_rocks();
+    test_analyses();
+    test_names();
+    test_text();
+    test_escapes();
+    test_utf8();
+    test_unwritten();
+    test_unwritten_lists();
+    test_curve_points();
+    test_view_ages();
+    test_unread();
+    test_kinds();
+    test_every_slot();
+    test_out_of_memory();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

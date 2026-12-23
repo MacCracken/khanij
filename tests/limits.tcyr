@@ -1,0 +1,424 @@
+# limits.tcyr — each limit of an argument at the double on it and the one beside it, and the numbers of every enum's
+# values, which no release changes.
+
+include "dist/khanij.cyr"
+
+# The double after a positive x.
+fn above(x: f64): f64 {
+    store64(&x, load64(&x) + 1);
+    return x;
+}
+# Refused, with a NaN.
+fn nan(x: f64, what: cstring): i64 { return assert_eq(load64(&x), 0x7FF8000000000000, what); }
+# Refused: the code for a bad argument, and that NaN.
+fn no(e, x: f64, what: cstring): i64 {
+    assert_eq(e, KHANIJ_ERR_DOMAIN, what);
+    return nan(x, "... with a NaN");
+}
+# A number, from an argument at the limit.
+fn some(x: f64, what: cstring): i64 { return assert(x == x, what); }
+
+var half_and_half: f64[4] = {2.5, 0.5, 2.7, 0.5};
+
+# Fractions, which end at 1.
+fn test_fractions(): i64 {
+    test_group("fractions of a little more than 1");
+    var past: f64 = above(1.0);
+    var e = 0;
+    var x: f64 = 0.0;
+    nan(khanij_cation_exchange_capacity(past, 0.1), "of clay");
+    nan(khanij_cation_exchange_capacity(0.1, past), "of organic matter");
+    some(khanij_cation_exchange_capacity(1.0, 1.0), "... and of 1");
+    nan(khanij_bulk_density(2.65, past, 1.0), "of pores");
+    nan(khanij_bulk_density_from_minerals(_khanij_ptr(&half_and_half), 2, past, 1.0), "... in a mixture");
+    some(khanij_bulk_density_from_minerals(_khanij_ptr(&half_and_half), 2, 1.0, 1.0), "... and of 1");
+    nan(khanij_porosity_to_permeability(past, 0.001), "... for a permeability");
+    nan(khanij_grade_to_yield(1.0, past), "of a recovery");
+    nan(khanij_sediment_production(past, 2700.0, 1.0, 1.0), "of a weathering rate");
+    some(khanij_sediment_production(1.0, 2700.0, 1.0, 1.0), "... and of 1");
+    nan(khanij_estimated_ore_grade(0.000001, 300.0, 300.0, past, 0.1), "of pores round an ore");
+    nan(khanij_estimated_ore_grade(0.000001, 300.0, 300.0, 0.1, past), "of a background grade");
+    some(khanij_estimated_ore_grade(0.000001, 300.0, 300.0, 1.0, 1.0), "... and of 1");
+    e, x = khanij_c14_age(past); no(e, x, "of modern carbon");
+    e, x = khanij_c14_conventional_age(past); no(e, x, "... by the convention");
+    e, x = khanij_cutoff_grade(100.0, 1.0, past); no(e, x, "of a recovery, for a cutoff");
+    e, x = khanij_fractional_crystallization(1.0, past, 0.5); no(e, x, "of melt left");
+    e, x = khanij_fractional_crystallization(1.0, 1.0, 0.5); assert(e == KHANIJ_OK && x == 1.0, "... and of 1");
+    assert_eq(khanij_is_economically_viable(past, 1.0, 1.0, 1.0), KHANIJ_NONE, "of a grade");
+    assert_eq(khanij_is_economically_viable(1.0, 1.0, 2.0, 1.0), 1, "... and of 1");
+    var d: KhanijOreDeposit;
+    assert_eq(khanij_ore_deposit_init(&d, "x", 0, past, 1.0, 1.0), KHANIJ_ERR_DOMAIN, "of a deposit's grade");
+    assert_eq(khanij_ore_deposit_init(&d, "x", 0, 1.0, 1.0, 1.0), KHANIJ_OK, "... and of 1");
+    var r: KhanijRock;
+    var none = vec_new();
+    assert_eq(khanij_rock_init(&r, "x", 0, 2.7, past, none), KHANIJ_ERR_DOMAIN, "of a rock's pores");
+    assert_eq(khanij_rock_init(&r, "x", 0, 2.7, 1.0, none), KHANIJ_OK, "... and of 1");
+    var m: KhanijMaterial;
+    var out: KhanijMaterial;
+    khanij_material_granite(&m);
+    assert_eq(khanij_weathered_material(&m, past, &out), KHANIJ_ERR_DOMAIN, "of weathering");
+    assert_eq(khanij_weathered_material(&m, 1.0, &out), KHANIJ_OK, "... and of 1");
+    return 0;
+}
+
+# The order of a loam of one horizon.
+fn order(type, bottom: f64, organic: f64, ph: f64): i64 {
+    var h: KhanijSoilHorizon;
+    return khanij_soil_profile_classify(soil(&h, type, 0.0, bottom, organic, ph));
+}
+
+# Percentages, which end at 100.
+fn test_percents(): i64 {
+    test_group("percentages of a little more than 100");
+    var past: f64 = above(100.0);
+    var s, a = khanij_element_to_oxide(past, 100.0);
+    nan(s, "of silicon"); some(a, "... and 100 of aluminium");
+    s, a = khanij_element_to_oxide(100.0, past);
+    some(s, "100 of silicon"); nan(a, "... and more of aluminium");
+    nan(khanij_grade_to_yield(past, 0.5), "of a grade");
+    some(khanij_grade_to_yield(100.0, 0.5), "... and of 100");
+    assert_eq(khanij_classify_tas(past, 0.0), KHANIJ_NONE, "of silica");
+    assert(khanij_classify_tas(100.0, 0.0) != KHANIJ_NONE, "... and of 100");
+    assert_eq(khanij_classify_tas(50.0, past), KHANIJ_NONE, "of alkalis");
+    var air: KhanijAtmosphere;
+    assert_eq(khanij_atmosphere_init(&air, 288.0, 101325.0, past, 0.0), KHANIJ_ERR_DOMAIN, "of humidity");
+    return assert_eq(khanij_atmosphere_init(&air, 288.0, 101325.0, 100.0, 0.0), KHANIJ_OK, "... and of 100");
+}
+
+# Whether a soil of these fractions, and a rock of minerals with these shares, are taken: 1 or 0 for both.
+fn sums(a: f64, b: f64, c: f64, taken, what: cstring): i64 {
+    var s: KhanijSoilComposition;
+    assert_eq(khanij_soil_composition_init(&s, a, b, c) == KHANIJ_OK, taken, what);
+    var v: f64[6];
+    v[0] = 2.5; v[1] = a; v[2] = 2.6; v[3] = b; v[4] = 2.7; v[5] = c;
+    var x: f64 = khanij_bulk_density_from_minerals(_khanij_ptr(&v), 3, 0.1, 1.0);
+    return assert_eq(x == x, taken, "... of a soil, and of a rock's minerals");
+}
+
+# Shares that should sum to 1, and may miss it by 0.01.
+fn test_sums(): i64 {
+    test_group("shares that do not sum to 1");
+    sums(0.4, 0.4, 0.21, 1, "1.01");
+    sums(0.4, 0.4, 0.21000000001, 0, "... and a little more");
+    sums(0.4, 0.4, 0.19, 1, "0.99");
+    return sums(0.4, 0.4, 0.18999999999, 0, "... and a little less");
+}
+
+# A soil of one horizon.
+fn soil(h: *KhanijSoilHorizon, type, top: f64, bottom: f64, organic: f64, ph: f64): *KhanijSoilProfile {
+    h.horizon_type = type; h.depth_top_cm = top; h.depth_bottom_cm = bottom; h.organic_matter = organic; h.ph = ph;
+    h.texture = KHANIJ_TEXTURE_LOAM; h.color = "brown";
+    var p: *KhanijSoilProfile = _khanij_slots(2);
+    p.horizons = vec_new(); p.location = "";
+    vec_push(p.horizons, h);
+    return p;
+}
+
+# Soils: the organic matter that one may have, and the key's limits from above.
+fn test_soils(): i64 {
+    test_group("soils");
+    var h: KhanijSoilHorizon;
+    var a = KHANIJ_HORIZON_A;
+    var o = KHANIJ_HORIZON_O;
+    var past: f64 = above(1.0);
+    var e, x = khanij_soil_profile_topsoil_organic_matter(soil(&h, a, 0.0, 30.0, past, 6.0));
+    no(e, x, "a topsoil of a little more than 100 %");
+    e, x = khanij_soil_profile_topsoil_organic_matter(soil(&h, a, 0.0, 30.0, 1.0, 6.0));
+    assert(e == KHANIJ_OK && x == 1.0, "... and of 100 %");
+    assert_eq(order(a, 30.0, past, 6.0), KHANIJ_NONE, "neither has it an order");
+    assert_eq(order(o, 45.0, past, 6.0), KHANIJ_NONE, "... nor such a peat");
+    assert_eq(order(o, 45.0, 1.0, 6.0), KHANIJ_ORDER_HISTOSOL, "pure peat has");
+    assert_eq(order(o, 45.0, 0.0, 6.0), KHANIJ_ORDER_ENTISOL, "... and an O of 0 %");
+    assert_eq(order(a, 30.0, 0.0, 6.0), KHANIJ_ORDER_ENTISOL, "... and an A of 0 %");
+    assert_eq(order(a, 10.0, above(0.2), 6.0), KHANIJ_ORDER_HISTOSOL, "past 20 %");
+    assert_eq(order(o, 45.0, above(0.2), 6.0), KHANIJ_ORDER_HISTOSOL, "... in an O");
+    assert_eq(order(a, 26.0, above(0.03), 6.0), KHANIJ_ORDER_MOLLISOL, "past 3 %");
+    assert_eq(order(a, 26.0, 0.03, 6.0), KHANIJ_ORDER_ENTISOL, "... and 3 %");
+    assert_eq(order(a, 10.0, 0.005, above(7.5)), KHANIJ_ORDER_ARIDISOL, "past pH 7.5");
+    assert_eq(order(a, 10.0, 0.005, 7.5), KHANIJ_ORDER_ENTISOL, "... and pH 7.5");
+    var p: *KhanijSoilProfile = soil(&h, o, 0.0, 5.0, 0.5, 6.0);
+    assert_eq(khanij_soil_profile_has_horizon(p, o), 1, "an O horizon is found");
+    assert(khanij_soil_profile_horizon(p, o) == &h, "... with its own numbers");
+    p = soil(&h, KHANIJ_HORIZON_R, 0.0, 5.0, 0.0, 6.0);
+    assert_eq(khanij_soil_profile_has_horizon(p, KHANIJ_HORIZON_R), 1, "... and so is bedrock");
+    assert(khanij_soil_profile_horizon(p, KHANIJ_HORIZON_R) == &h, "... with its own horizon");
+    return 0;
+}
+
+# Angles, Poisson's ratio and classes.
+fn test_others(): i64 {
+    test_group("Poisson's ratio");
+    var m: KhanijMaterial;
+    khanij_material_granite(&m);
+    m.poisson_ratio = above(0.5);
+    nan(khanij_p_wave_velocity(&m), "a P-wave past 0.5"); nan(khanij_s_wave_velocity(&m), "... an S-wave");
+    nan(khanij_vp_vs_ratio(&m), "... and their ratio");
+    m.poisson_ratio = 0.5;
+    assert(khanij_p_wave_velocity(&m) == F64_INFINITY && khanij_vp_vs_ratio(&m) == F64_INFINITY, "... and 0.5");
+    var out: KhanijMaterial;
+    m.poisson_ratio = -0.76923076923076916;     # 1.3 times this is −1 rounded, and less than it times 1.0001
+    assert_eq(khanij_weathered_material(&m, 1.0, &out), KHANIJ_ERR_DOMAIN, "one that weathering brings to −1");
+    m.poisson_ratio = -0.7692;
+    assert_eq(khanij_weathered_material(&m, 1.0, &out), KHANIJ_OK, "... and one that it leaves above");
+
+    test_group("angles");
+    var right: f64 = 1.5707963267948966;
+    nan(khanij_infinite_slope_safety_factor(1000.0, 0.5, 20000.0, 2.0, above(right)), "a slope past upright");
+    some(khanij_infinite_slope_safety_factor(1000.0, 0.5, 20000.0, 2.0, right), "... and upright");
+    nan(khanij_infinite_slope_safety_factor(1000.0, above(right), 20000.0, 2.0, 0.5), "a friction angle past it");
+    nan(khanij_mohr_coulomb_strength(1000.0, above(right), 1.0), "... of a rock");
+    var c: *KhanijUnitCell = khanij_unit_cell_new(5.0, 5.0, 5.0, 120.0, 120.0, 120.0);
+    nan(khanij_unit_cell_volume(c), "angles of 360 degrees in all");
+    c.gamma = above(120.0);
+    nan(khanij_unit_cell_volume(c), "... and of a little more");
+    c.gamma = 120.5;
+    nan(khanij_unit_cell_volume(c), "... and of half a degree more");
+    c.gamma = 119.99999999999999;
+    some(khanij_unit_cell_volume(c), "... and of a little less");
+
+    test_group("classes past their limits");
+    assert_eq(khanij_classify_alteration(above(350.0)), KHANIJ_ALTERATION_PHYLLIC, "alteration past 350");
+    assert_eq(khanij_classify_alteration(above(250.0)), KHANIJ_ALTERATION_ARGILLIC, "... past 250");
+    assert_eq(khanij_classify_alteration(above(150.0)), KHANIJ_ALTERATION_PROPYLITIC, "... past 150");
+    assert_eq(khanij_classify_igneous_texture(above(1.0), 0, 0), KHANIJ_IGNEOUS_PHANERITIC, "grains past 1 mm");
+    assert_eq(khanij_classify_igneous_texture(above(30.0), 0, 0), KHANIJ_IGNEOUS_PEGMATITIC, "... past 30 mm");
+    var d: KhanijOreDeposit;
+    khanij_ore_deposit_init(&d, "x", 0, 0.1, 50.5, 1.0);
+    assert(khanij_ore_stripping_ratio(&d) == 1.01, "a pit of 50.5 m");
+    d.depth_m = 49.0;
+    assert(khanij_ore_stripping_ratio(&d) == 1.0, "... and of 49 m");
+    for (var k = 0; k < 3; k = k + 1) {
+        assert(khanij_rock_cycle_next(k, 3) == KHANIJ_NONE && khanij_rock_cycle_next(k, -1) == KHANIJ_NONE,
+          "a process that is none, of each rock");
+    }
+    assert(strlen(khanij_vei_description(9)) == 0 && strlen(khanij_vei_description(-1)) == 0, "no such eruption");
+    return 0;
+}
+
+# Memory that is refused to what makes a cell, a plane, a column and a curve.
+fn test_memory(): i64 {
+    test_group("without memory");
+    var none = arena_allocator(8);
+    var gone = alloc_via(none, 8);
+    var blocks: f64[4];
+    blocks[0] = 1.0; blocks[1] = 0.1; blocks[2] = 1.0; blocks[3] = 0.5;
+    alloc_push(none);
+    var cell = khanij_unit_cell_new(5.0, 5.0, 5.0, 90.0, 90.0, 90.0);
+    var plane = khanij_miller_index_new(1, 1, 1);
+    var column = khanij_column_new();
+    var e, points, n = khanij_tonnage_grade_curve(_khanij_ptr(&blocks), 2, 4);
+    alloc_pop();
+    assert(cell == 0 && plane == 0 && column == 0, "no cell, no plane, no column");
+    assert(e == KHANIJ_ERR_OUT_OF_MEMORY && points == 0 && n == 0, "... and no curve");
+    var some_room = arena_allocator(160);       # the curve's 120 bytes, without what it adds up in
+    alloc_push(some_room);
+    e, points, n = khanij_tonnage_grade_curve(_khanij_ptr(&blocks), 2, 4);
+    alloc_pop();
+    assert(e == KHANIJ_ERR_OUT_OF_MEMORY && points == 0 && n == 0, "memory for the points alone is not enough");
+    var for_one = arena_allocator(24);
+    alloc_push(for_one);
+    column = khanij_column_new();
+    alloc_pop();
+    assert(column == 0, "... nor is a column's without its layers'");
+    return 0;
+}
+
+# What is written in the wrong case is no element.
+fn test_symbols(): i64 {
+    test_group("symbols in another case");
+    var f: KhanijFormula;
+    assert_eq(khanij_formula_parse("SiO2", &f), KHANIJ_OK, "SiO2");
+    assert(khanij_formula_count(&f, "Si") == 1 && khanij_formula_count(&f, "O") == 2, "... has silicon and oxygen");
+    assert(khanij_formula_count(&f, "si") == 0 && khanij_formula_count(&f, "SI") == 0, "... and neither si nor SI");
+    assert(khanij_formula_count(&f, "sI") == 0 && khanij_formula_count(&f, "o") == 0, "... nor sI nor o");
+    var text = "{\"elements\":{\"si\":1}}";
+    var e, v = khanij_from_json(KHANIJ_JSON_FORMULA, text, strlen(text));
+    return assert(e == KHANIJ_ERR_DESERIALIZE && v == 0, "... nor has a document");
+}
+
+# Constants that a caller may rely on.
+fn test_constants(): i64 {
+    test_group("constants");
+    assert(KHANIJ_PI == 3.141592653589793, "pi");
+    assert(KHANIJ_K40_LAMBDA_EC_AR == 0.0000000000581, "K-40 to Ar-40, a year (Steiger & Jaeger 1977)");
+    assert_eq(KHANIJ_SOIL_ORDERS, 12, "the soil orders");
+    assert_eq(KHANIJ_GRAIN_CLASSES, 5, "the classes of grains in a sediment's budget");
+    assert_eq(KHANIJ_WEATHERING_REACTIONS, 6, "the weathering reactions");
+    return assert_eq(KHANIJ_NONE, -1, "no class");
+}
+
+# A value of an enum has this number.
+fn at(value, number): i64 { return assert_eq(value, number, "a value's number"); }
+
+# Every enum of the core. A new value comes after the last and gets a number of its own.
+fn test_numbers(): i64 {
+    test_group("the numbers of the enums' values");
+    # KhanijErrorCode
+    at(KHANIJ_OK, 0); at(KHANIJ_ERR_INVALID_MINERAL, 1); at(KHANIJ_ERR_INVALID_COMPOSITION, 2);
+    at(KHANIJ_ERR_INVALID_HARDNESS, 3); at(KHANIJ_ERR_COMPUTATION, 4); at(KHANIJ_ERR_DOMAIN, 5);
+    at(KHANIJ_ERR_NOT_FOUND, 6); at(KHANIJ_ERR_OUT_OF_MEMORY, 7); at(KHANIJ_ERR_DESERIALIZE, 8);
+    # KhanijCrystalSystem
+    at(KHANIJ_CUBIC, 0); at(KHANIJ_TETRAGONAL, 1); at(KHANIJ_ORTHORHOMBIC, 2); at(KHANIJ_HEXAGONAL, 3);
+    at(KHANIJ_TRIGONAL, 4); at(KHANIJ_MONOCLINIC, 5); at(KHANIJ_TRICLINIC, 6);
+    # KhanijLuster
+    at(KHANIJ_LUSTER_METALLIC, 0); at(KHANIJ_LUSTER_VITREOUS, 1); at(KHANIJ_LUSTER_PEARLY, 2);
+    at(KHANIJ_LUSTER_SILKY, 3); at(KHANIJ_LUSTER_RESINOUS, 4); at(KHANIJ_LUSTER_ADAMANTINE, 5);
+    at(KHANIJ_LUSTER_WAXY, 6); at(KHANIJ_LUSTER_EARTHY, 7); at(KHANIJ_LUSTER_DULL, 8);
+    # KhanijRockType
+    at(KHANIJ_ROCK_IGNEOUS, 0); at(KHANIJ_ROCK_SEDIMENTARY, 1); at(KHANIJ_ROCK_METAMORPHIC, 2);
+    # KhanijGeologicalProcess
+    at(KHANIJ_PROCESS_WEATHERING, 0); at(KHANIJ_PROCESS_METAMORPHISM, 1); at(KHANIJ_PROCESS_MELTING, 2);
+    # KhanijDepositType
+    at(KHANIJ_DEPOSIT_VEIN, 0); at(KHANIJ_DEPOSIT_PLACER, 1); at(KHANIJ_DEPOSIT_MASSIVE, 2);
+    at(KHANIJ_DEPOSIT_DISSEMINATED, 3); at(KHANIJ_DEPOSIT_SKARN, 4); at(KHANIJ_DEPOSIT_PORPHYRY, 5);
+    # KhanijResourceCategory
+    at(KHANIJ_RESOURCE_INFERRED, 0); at(KHANIJ_RESOURCE_INDICATED, 1); at(KHANIJ_RESOURCE_MEASURED, 2);
+    # KhanijTas
+    at(KHANIJ_TAS_PICRITE, 0); at(KHANIJ_TAS_PICROBASALT, 1); at(KHANIJ_TAS_BASALT, 2);
+    at(KHANIJ_TAS_BASALTIC_ANDESITE, 3); at(KHANIJ_TAS_ANDESITE, 4); at(KHANIJ_TAS_DACITE, 5);
+    at(KHANIJ_TAS_RHYOLITE, 6); at(KHANIJ_TAS_TRACHYBASALT, 7); at(KHANIJ_TAS_BASALTIC_TRACHYANDESITE, 8);
+    at(KHANIJ_TAS_TRACHYANDESITE, 9); at(KHANIJ_TAS_TRACHYTE, 10); at(KHANIJ_TAS_PHONOLITE, 11);
+    at(KHANIJ_TAS_TEPHRITE, 12); at(KHANIJ_TAS_PHONOTEPHRITE, 13); at(KHANIJ_TAS_TEPHRIPHONOLITE, 14);
+    at(KHANIJ_TAS_FOIDITE, 15);
+    # KhanijAsiClass
+    at(KHANIJ_ASI_PERALUMINOUS, 0); at(KHANIJ_ASI_METALUMINOUS, 1); at(KHANIJ_ASI_PERALKALINE, 2);
+    # KhanijSoilTexture
+    at(KHANIJ_TEXTURE_SAND, 0); at(KHANIJ_TEXTURE_LOAMY_SAND, 1); at(KHANIJ_TEXTURE_SANDY_LOAM, 2);
+    at(KHANIJ_TEXTURE_LOAM, 3); at(KHANIJ_TEXTURE_SILT_LOAM, 4); at(KHANIJ_TEXTURE_SILT, 5);
+    at(KHANIJ_TEXTURE_SANDY_CLAY_LOAM, 6); at(KHANIJ_TEXTURE_CLAY_LOAM, 7); at(KHANIJ_TEXTURE_SILTY_CLAY_LOAM, 8);
+    at(KHANIJ_TEXTURE_SANDY_CLAY, 9); at(KHANIJ_TEXTURE_SILTY_CLAY, 10); at(KHANIJ_TEXTURE_CLAY, 11);
+    # KhanijSoilOrder
+    at(KHANIJ_ORDER_ALFISOL, 0); at(KHANIJ_ORDER_ANDISOL, 1); at(KHANIJ_ORDER_ARIDISOL, 2);
+    at(KHANIJ_ORDER_ENTISOL, 3); at(KHANIJ_ORDER_GELISOL, 4); at(KHANIJ_ORDER_HISTOSOL, 5);
+    at(KHANIJ_ORDER_INCEPTISOL, 6); at(KHANIJ_ORDER_MOLLISOL, 7); at(KHANIJ_ORDER_OXISOL, 8);
+    at(KHANIJ_ORDER_SPODOSOL, 9); at(KHANIJ_ORDER_ULTISOL, 10); at(KHANIJ_ORDER_VERTISOL, 11);
+    # KhanijSoilFertility
+    at(KHANIJ_FERTILITY_VERY_LOW, 0); at(KHANIJ_FERTILITY_LOW, 1); at(KHANIJ_FERTILITY_MODERATE, 2);
+    at(KHANIJ_FERTILITY_HIGH, 3);
+    # KhanijHorizonType
+    at(KHANIJ_HORIZON_O, 0); at(KHANIJ_HORIZON_A, 1); at(KHANIJ_HORIZON_E, 2); at(KHANIJ_HORIZON_B, 3);
+    at(KHANIJ_HORIZON_C, 4); at(KHANIJ_HORIZON_R, 5);
+    # KhanijSoilPhClass
+    at(KHANIJ_PH_ULTRA_ACID, 0); at(KHANIJ_PH_EXTREMELY_ACID, 1); at(KHANIJ_PH_VERY_STRONGLY_ACID, 2);
+    at(KHANIJ_PH_STRONGLY_ACID, 3); at(KHANIJ_PH_MODERATELY_ACID, 4); at(KHANIJ_PH_SLIGHTLY_ACID, 5);
+    at(KHANIJ_PH_NEUTRAL, 6); at(KHANIJ_PH_SLIGHTLY_ALKALINE, 7); at(KHANIJ_PH_MODERATELY_ALKALINE, 8);
+    at(KHANIJ_PH_STRONGLY_ALKALINE, 9); at(KHANIJ_PH_VERY_STRONGLY_ALKALINE, 10);
+    # KhanijIsotopeSystem
+    at(KHANIJ_U238_PB206, 0); at(KHANIJ_U235_PB207, 1); at(KHANIJ_K40_AR40, 2); at(KHANIJ_RB87_SR87, 3);
+    at(KHANIJ_C14, 4); at(KHANIJ_SM147_ND143, 5); at(KHANIJ_LU176_HF176, 6);
+    # KhanijGlacierType
+    at(KHANIJ_GLACIER_ALPINE, 0); at(KHANIJ_GLACIER_ICE_SHEET, 1); at(KHANIJ_GLACIER_ICE_CAP, 2);
+    at(KHANIJ_GLACIER_PIEDMONT, 3); at(KHANIJ_GLACIER_TIDE_WATER, 4);
+    # KhanijVei
+    at(KHANIJ_VEI_0, 0); at(KHANIJ_VEI_1, 1); at(KHANIJ_VEI_2, 2); at(KHANIJ_VEI_3, 3); at(KHANIJ_VEI_4, 4);
+    at(KHANIJ_VEI_5, 5); at(KHANIJ_VEI_6, 6); at(KHANIJ_VEI_7, 7); at(KHANIJ_VEI_8, 8);
+    # KhanijMagmaType
+    at(KHANIJ_MAGMA_ULTRAMAFIC, 0); at(KHANIJ_MAGMA_MAFIC, 1); at(KHANIJ_MAGMA_INTERMEDIATE, 2);
+    at(KHANIJ_MAGMA_FELSIC, 3);
+    # KhanijAlterationZone
+    at(KHANIJ_ALTERATION_POTASSIC, 0); at(KHANIJ_ALTERATION_PHYLLIC, 1); at(KHANIJ_ALTERATION_ARGILLIC, 2);
+    at(KHANIJ_ALTERATION_PROPYLITIC, 3); at(KHANIJ_ALTERATION_UNALTERED, 4);
+    # KhanijMetamorphicFacies
+    at(KHANIJ_FACIES_ZEOLITE, 0); at(KHANIJ_FACIES_GREENSCHIST, 1); at(KHANIJ_FACIES_AMPHIBOLITE, 2);
+    at(KHANIJ_FACIES_GRANULITE, 3); at(KHANIJ_FACIES_BLUESCHIST, 4); at(KHANIJ_FACIES_ECLOGITE, 5);
+    at(KHANIJ_FACIES_CONTACT_HORNFELS, 6);
+    # KhanijWeatheringType
+    at(KHANIJ_WEATHERING_HYDROLYSIS, 0); at(KHANIJ_WEATHERING_CARBONATION, 1); at(KHANIJ_WEATHERING_OXIDATION, 2);
+    at(KHANIJ_WEATHERING_DISSOLUTION, 3);
+    # KhanijFlowRegime
+    at(KHANIJ_FLOW_LAMINAR, 0); at(KHANIJ_FLOW_TRANSITIONAL, 1); at(KHANIJ_FLOW_TURBULENT, 2);
+    # KhanijTransportRegime
+    at(KHANIJ_TRANSPORT_DEPOSITION, 0); at(KHANIJ_TRANSPORT_TRANSPORT, 1); at(KHANIJ_TRANSPORT_EROSION, 2);
+    # KhanijSystemsTract
+    at(KHANIJ_TRACT_LOWSTAND, 0); at(KHANIJ_TRACT_TRANSGRESSIVE, 1); at(KHANIJ_TRACT_HIGHSTAND, 2);
+    at(KHANIJ_TRACT_FALLING_STAGE, 3);
+    # KhanijDepositionalEnvironment
+    at(KHANIJ_ENV_FLUVIAL, 0); at(KHANIJ_ENV_DELTAIC, 1); at(KHANIJ_ENV_SHOREFACE, 2); at(KHANIJ_ENV_SHELF, 3);
+    at(KHANIJ_ENV_DEEP_MARINE, 4); at(KHANIJ_ENV_LACUSTRINE, 5); at(KHANIJ_ENV_EOLIAN, 6); at(KHANIJ_ENV_GLACIAL, 7);
+    # KhanijBoundaryType
+    at(KHANIJ_BOUNDARY_DIVERGENT, 0); at(KHANIJ_BOUNDARY_CONVERGENT, 1); at(KHANIJ_BOUNDARY_TRANSFORM, 2);
+    # KhanijRidgeType
+    at(KHANIJ_RIDGE_ULTRA_SLOW, 0); at(KHANIJ_RIDGE_SLOW, 1); at(KHANIJ_RIDGE_INTERMEDIATE, 2);
+    at(KHANIJ_RIDGE_FAST, 3); at(KHANIJ_RIDGE_ULTRA_FAST, 4);
+    # KhanijGrainSize
+    at(KHANIJ_GRAIN_CLAY, 0); at(KHANIJ_GRAIN_SILT, 1); at(KHANIJ_GRAIN_VERY_FINE_SAND, 2);
+    at(KHANIJ_GRAIN_FINE_SAND, 3); at(KHANIJ_GRAIN_MEDIUM_SAND, 4); at(KHANIJ_GRAIN_COARSE_SAND, 5);
+    at(KHANIJ_GRAIN_VERY_COARSE_SAND, 6); at(KHANIJ_GRAIN_GRANULE, 7); at(KHANIJ_GRAIN_PEBBLE, 8);
+    at(KHANIJ_GRAIN_COBBLE, 9); at(KHANIJ_GRAIN_BOULDER, 10);
+    # KhanijSorting
+    at(KHANIJ_SORTING_VERY_WELL, 0); at(KHANIJ_SORTING_WELL, 1); at(KHANIJ_SORTING_MODERATELY_WELL, 2);
+    at(KHANIJ_SORTING_MODERATE, 3); at(KHANIJ_SORTING_POOR, 4); at(KHANIJ_SORTING_VERY_POOR, 5);
+    at(KHANIJ_SORTING_EXTREMELY_POOR, 6);
+    # KhanijRoundness
+    at(KHANIJ_ROUNDNESS_VERY_ANGULAR, 0); at(KHANIJ_ROUNDNESS_ANGULAR, 1); at(KHANIJ_ROUNDNESS_SUB_ANGULAR, 2);
+    at(KHANIJ_ROUNDNESS_SUB_ROUNDED, 3); at(KHANIJ_ROUNDNESS_ROUNDED, 4); at(KHANIJ_ROUNDNESS_WELL_ROUNDED, 5);
+    # KhanijIgneousTexture
+    at(KHANIJ_IGNEOUS_PHANERITIC, 0); at(KHANIJ_IGNEOUS_APHANITIC, 1); at(KHANIJ_IGNEOUS_PORPHYRITIC, 2);
+    at(KHANIJ_IGNEOUS_GLASSY, 3); at(KHANIJ_IGNEOUS_VESICULAR, 4); at(KHANIJ_IGNEOUS_GRANOBLASTIC, 5);
+    at(KHANIJ_IGNEOUS_PEGMATITIC, 6);
+    # KhanijMetamorphicFabric
+    at(KHANIJ_FABRIC_MASSIVE, 0); at(KHANIJ_FABRIC_FOLIATED, 1); at(KHANIJ_FABRIC_LINEATED, 2);
+    at(KHANIJ_FABRIC_BANDED, 3);
+    # KhanijEon
+    at(KHANIJ_EON_HADEAN, 0); at(KHANIJ_EON_ARCHEAN, 1); at(KHANIJ_EON_PROTEROZOIC, 2); at(KHANIJ_EON_PHANEROZOIC, 3);
+    # KhanijEra
+    at(KHANIJ_ERA_PALEOZOIC, 0); at(KHANIJ_ERA_MESOZOIC, 1); at(KHANIJ_ERA_CENOZOIC, 2);
+    at(KHANIJ_PERIOD_CAMBRIAN, 0); at(KHANIJ_PERIOD_ORDOVICIAN, 1); at(KHANIJ_PERIOD_SILURIAN, 2);
+    at(KHANIJ_PERIOD_DEVONIAN, 3); at(KHANIJ_PERIOD_CARBONIFEROUS, 4); at(KHANIJ_PERIOD_PERMIAN, 5);
+    at(KHANIJ_PERIOD_TRIASSIC, 6); at(KHANIJ_PERIOD_JURASSIC, 7); at(KHANIJ_PERIOD_CRETACEOUS, 8);
+    at(KHANIJ_PERIOD_PALEOGENE, 9); at(KHANIJ_PERIOD_NEOGENE, 10); at(KHANIJ_PERIOD_QUATERNARY, 11);
+    # KhanijEpoch
+    at(KHANIJ_EPOCH_PALEOCENE, 0); at(KHANIJ_EPOCH_EOCENE, 1); at(KHANIJ_EPOCH_OLIGOCENE, 2);
+    at(KHANIJ_EPOCH_MIOCENE, 3); at(KHANIJ_EPOCH_PLIOCENE, 4); at(KHANIJ_EPOCH_PLEISTOCENE, 5);
+    at(KHANIJ_EPOCH_HOLOCENE, 6);
+    # KhanijFailureMode
+    at(KHANIJ_FAILURE_BRITTLE, 0); at(KHANIJ_FAILURE_DUCTILE, 1); at(KHANIJ_FAILURE_STABLE, 2);
+    # KhanijJsonType
+    at(KHANIJ_JSON_CRYSTAL_SYSTEM, 0); at(KHANIJ_JSON_UNIT_CELL, 1); at(KHANIJ_JSON_MILLER_INDEX, 2);
+    at(KHANIJ_JSON_ISOTOPE_SYSTEM, 3); at(KHANIJ_JSON_ISOCHRON_POINT, 4); at(KHANIJ_JSON_FORMULA, 5);
+    at(KHANIJ_JSON_MAJOR_OXIDES, 6); at(KHANIJ_JSON_TAS, 7); at(KHANIJ_JSON_ASI_CLASS, 8);
+    at(KHANIJ_JSON_METAMORPHIC_FACIES, 9); at(KHANIJ_JSON_GLACIER_TYPE, 10); at(KHANIJ_JSON_GEOLOGIC_UNIT, 11);
+    at(KHANIJ_JSON_STRIKE_DIP, 12); at(KHANIJ_JSON_GEOLOGIC_GRID, 13); at(KHANIJ_JSON_GEOLOGIC_LAYER, 14);
+    at(KHANIJ_JSON_STRATIGRAPHIC_COLUMN, 15); at(KHANIJ_JSON_TRANSPORT_REGIME, 16);
+    at(KHANIJ_JSON_HYDROTHERMAL_CONDITIONS, 17); at(KHANIJ_JSON_ALTERATION_ZONE, 18); at(KHANIJ_JSON_GRID_VIEW, 19);
+    at(KHANIJ_JSON_CRYSTAL_VIEW, 20); at(KHANIJ_JSON_COLUMN_VIEW, 21); at(KHANIJ_JSON_LAYER_VIEW, 22);
+    at(KHANIJ_JSON_STRIKE_DIP_MARKER, 23); at(KHANIJ_JSON_MOHS_HARDNESS, 24); at(KHANIJ_JSON_MINERAL, 25);
+    at(KHANIJ_JSON_LUSTER, 26); at(KHANIJ_JSON_DEPOSIT_TYPE, 27); at(KHANIJ_JSON_RESOURCE_CATEGORY, 28);
+    at(KHANIJ_JSON_ORE_DEPOSIT, 29); at(KHANIJ_JSON_TONNAGE_GRADE_POINT, 30); at(KHANIJ_JSON_ROCK_TYPE, 31);
+    at(KHANIJ_JSON_GEOLOGICAL_PROCESS, 32); at(KHANIJ_JSON_ROCK, 33); at(KHANIJ_JSON_FAILURE_MODE, 34);
+    at(KHANIJ_JSON_SEDIMENT_SOURCE, 35); at(KHANIJ_JSON_SEDIMENT_SINK, 36); at(KHANIJ_JSON_BUDGET, 37);
+    at(KHANIJ_JSON_SOIL_TEXTURE, 38); at(KHANIJ_JSON_SOIL_COMPOSITION, 39); at(KHANIJ_JSON_SOIL_ORDER, 40);
+    at(KHANIJ_JSON_SOIL_FERTILITY, 41); at(KHANIJ_JSON_HORIZON_TYPE, 42); at(KHANIJ_JSON_SOIL_HORIZON, 43);
+    at(KHANIJ_JSON_SOIL_PROFILE, 44); at(KHANIJ_JSON_SOIL_PH_CLASS, 45); at(KHANIJ_JSON_SYSTEMS_TRACT, 46);
+    at(KHANIJ_JSON_DEPOSITIONAL_ENVIRONMENT, 47); at(KHANIJ_JSON_SEA_LEVEL_CYCLE, 48);
+    at(KHANIJ_JSON_PARASEQUENCE_BOUNDARY, 49); at(KHANIJ_JSON_BOUNDARY_TYPE, 50); at(KHANIJ_JSON_EULER_POLE, 51);
+    at(KHANIJ_JSON_RIDGE_TYPE, 52); at(KHANIJ_JSON_SUBDUCTION_ZONE, 53); at(KHANIJ_JSON_GRAIN_SIZE, 54);
+    at(KHANIJ_JSON_SORTING, 55); at(KHANIJ_JSON_ROUNDNESS, 56); at(KHANIJ_JSON_IGNEOUS_TEXTURE, 57);
+    at(KHANIJ_JSON_METAMORPHIC_FABRIC, 58); at(KHANIJ_JSON_TIME_INTERVAL, 59); at(KHANIJ_JSON_EON, 60);
+    at(KHANIJ_JSON_ERA, 61); at(KHANIJ_JSON_PERIOD, 62); at(KHANIJ_JSON_EPOCH, 63);
+    at(KHANIJ_JSON_STRATIGRAPHIC_POSITION, 64); at(KHANIJ_JSON_VEI, 65); at(KHANIJ_JSON_MAGMA_COMPOSITION, 66);
+    at(KHANIJ_JSON_MAGMA_TYPE, 67); at(KHANIJ_JSON_WEATHERING_REACTION, 68); at(KHANIJ_JSON_WEATHERING_TYPE, 69);
+    at(KHANIJ_JSON_MATERIAL, 70); at(KHANIJ_JSON_STRESS, 71); at(KHANIJ_JSON_ATMOSPHERE, 72);
+    at(KHANIJ_JSON_FLUID, 73); at(KHANIJ_JSON_FLOW_REGIME, 74); at(KHANIJ_JSON_MINERAL_SHARE, 75);
+    at(KHANIJ_JSON_ORE_BLOCK, 76); at(KHANIJ_JSON_VELOCITY_POINT, 77);
+    return 0;
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_fractions();
+    test_percents();
+    test_sums();
+    test_soils();
+    test_others();
+    test_memory();
+    test_symbols();
+    test_constants();
+    test_numbers();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

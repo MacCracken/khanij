@@ -18,64 +18,101 @@ enum KhanijGlacierType {
     KHANIJ_GLACIER_TIDE_WATER = 4;      # ends in the sea and calves
 }
 
-# Glen's rate factor A(T), Pa⁻³ s⁻¹ (n = 3): A*·exp(−(Q/R)(1/T − 1/T*)). Above 0 °C it is held at the melting point. A
-# NaN below absolute zero.
+# Glen's rate factor A(T), Pa⁻³ s⁻¹ (n = 3): A*·exp(−(Q/R)(1/T − 1/T*)). The temperature is relative to the pressure
+# melting point, on which T* is −10 °C too: add 7.42e-8 K/Pa of pressure to a measured one, 2.0 K under 3 km of ice
+# (Greve, Zwinger & Gong 2014, for pure ice; 9.8e-8 when it is saturated with air). A NaN above 0 °C, where there is no
+# ice, and below absolute zero.
 #must_use
 fn khanij_glen_rate_factor(temperature_c: f64): f64 {
-    if (_khanij_nan(temperature_c) == 1) { return F64_NAN; }
-    var c: f64 = temperature_c;
-    if (c > 0.0) { c = 0.0; }
-    var th, tl = _khanij_kelvin(c);
-    if (th < 0.0) { return F64_NAN; }
-    if (th == 0.0) { return 0.0; }
-    var dh, dl = _khanij_two_sum(c, 10.0);
-    var q: f64 = _KHANIJ_GLEN_Q_WARM;
-    if (c < -10.0) { q = _KHANIJ_GLEN_Q_COLD; }
-    return _KHANIJ_GLEN_A * _khanij_arrhenius(q, th, tl, _KHANIJ_GLEN_T, dh, dl);
+    var m, e = _khanij_glen_split(temperature_c);
+    return _khanij_join(m, e);
 }
 
-# Glen's flow law: the strain rate A(T)·τⁿ, s⁻¹, for a deviatoric stress in Pa. A(T) is calibrated for n = 3 and its
-# units are Pa⁻³ s⁻¹; another exponent needs its own.
+# The same as m·2^e.
+#must_use
+fn _khanij_glen_split(temperature_c: f64): (f64, i64) {
+    if (!(temperature_c <= 0.0 && temperature_c >= -KHANIJ_ZERO_CELSIUS_K)) { return (F64_NAN, 0); }
+    var th, tl = _khanij_kelvin(temperature_c);         # above 0: no double is −273.15 to the last digit
+    var dh, dl = _khanij_two_sum(temperature_c, 10.0);
+    var q: f64 = _KHANIJ_GLEN_Q_WARM;
+    if (temperature_c < -10.0) { q = _KHANIJ_GLEN_Q_COLD; }
+    var qh, ql = _khanij_arrhenius_exponent(q, th, tl, _KHANIJ_GLEN_T, dh, dl);
+    var m, e = _khanij_exp_split(qh, ql);
+    var a, k = _khanij_split(_KHANIJ_GLEN_A);
+    return (a * m, k + e);
+}
+
+# Glen's flow law: the strain rate A(T)·|τ|ⁿ⁻¹·τ, s⁻¹, for one component of the deviatoric stress in Pa. It has the
+# stress's sign. A(T) is khanij_glen_rate_factor's, for a temperature relative to the pressure melting point. It is
+# calibrated for n = 3 and its units are Pa⁻³ s⁻¹; another exponent needs its own. A NaN for an exponent that is not
+# positive.
 #must_use
 fn khanij_glen_flow_law(stress_pa: f64, temperature_c: f64, n: f64): f64 {
-    return khanij_glen_rate_factor(temperature_c) * ganita_f64_pow_cr(stress_pa, n);
+    if (_khanij_nan(stress_pa) == 1 || !(n > 0.0)) { return F64_NAN; }
+    var a, e = _khanij_glen_split(temperature_c);
+    var p, k = _khanij_pow_split(_khanij_abs(stress_pa), n);
+    if (stress_pa < 0.0) { p = -p; }
+    return _khanij_number(_khanij_join(a * p, e + k));
 }
 
-# Weertman's sliding velocity k·τ_b³/N, m/s, with k = 1e-15 (SI); N is the effective pressure, overburden less water
-# pressure, Pa. ∞ at N = 0, where the ice floats, and a NaN below it.
+# The sliding velocity k·τ_b³/N, m/s, in the direction of the basal stress τ_b: Weertman's law with the effective
+# pressure N, overburden less water pressure, Pa (Weertman–Budd; Budd, Keage & Blundy 1979). k = 1e-15 m s⁻¹ Pa⁻² is an
+# order of magnitude and calibrated for no bed: published values are from 5e-16 to 5e-14. ∞ at N = 0, where the ice
+# floats, and a NaN below it, or for no stress on floating ice.
 #must_use
 fn khanij_basal_sliding_velocity(basal_shear_stress: f64, effective_pressure: f64): f64 {
-    if (effective_pressure < 0.0) { return F64_NAN; }
+    if (!(effective_pressure >= 0.0)) { return F64_NAN; }
     var t: f64 = basal_shear_stress;
-    var n: f64 = effective_pressure + 0.0;
-    return t * t * t / (1000000000000000.0 * n);
+    var n: f64 = effective_pressure + 0.0;      # never −0
+    var p: f64[3];
+    var q: f64[2];
+    p[0] = t; p[1] = t; p[2] = t;
+    q[0] = 1000000000000000.0; q[1] = n;
+    return _khanij_number(_khanij_ratio(&p, 3, &q, 2));
 }
 
-# Accumulation less ablation, m/yr of water.
+# Accumulation less ablation, m/yr of water. Both are sizes, so a negative one gives a NaN.
 #must_use
 #pure
-fn khanij_mass_balance(accumulation_m_yr: f64, ablation_m_yr: f64): f64 { return accumulation_m_yr - ablation_m_yr; }
+fn khanij_mass_balance(accumulation_m_yr: f64, ablation_m_yr: f64): f64 {
+    if (!(accumulation_m_yr >= 0.0) || !(ablation_m_yr >= 0.0)) { return F64_NAN; }
+    return _khanij_number(accumulation_m_yr - ablation_m_yr);
+}
 
 # The equilibrium line altitude as the mean of summit and terminus, m: a first guess, for a symmetric balance gradient.
 #must_use
 #pure
-fn khanij_equilibrium_line_altitude(summit_m: f64, terminus_m: f64): f64 { return (summit_m + terminus_m) / 2.0; }
+fn khanij_equilibrium_line_altitude(summit_m: f64, terminus_m: f64): f64 {
+    return _khanij_number(0.5 * summit_m + 0.5 * terminus_m);
+}
 
-# The crust's depression under ice in isostatic balance, m: H·ρ_ice/ρ_mantle.
+# The crust's depression under ice in isostatic balance, m: H·ρ_ice/ρ_mantle, for 917 and 3300 kg/m³. A NaN for a
+# negative thickness.
 #must_use
 #pure
 fn khanij_isostatic_depression(ice_thickness_m: f64): f64 {
-    return ice_thickness_m * _KHANIJ_RHO_ICE / _KHANIJ_RHO_MANTLE;
+    if (!(ice_thickness_m >= 0.0)) { return F64_NAN; }
+    var p: f64[2];
+    var q: f64[1];
+    p[0] = ice_thickness_m; p[1] = _KHANIJ_RHO_ICE;
+    q[0] = _KHANIJ_RHO_MANTLE;
+    return _khanij_ratio(&p, 2, &q, 1);
 }
 
 # The relaxation time of a load of wavelength λ on a viscous half-space, years: 4πη/(ρ_m·g·λ) (Turcotte & Schubert 2014,
-# eq. 6.94). A NaN for a wavelength that is not positive.
+# postglacial rebound). A NaN for a negative viscosity or a wavelength that is not positive.
 #must_use
 #pure
 fn khanij_isostatic_relaxation_time(viscosity_pa_s: f64, wavelength_m: f64): f64 {
-    if (!(wavelength_m > 0.0)) { return F64_NAN; }
+    if (!(viscosity_pa_s >= 0.0) || !(wavelength_m > 0.0)) { return F64_NAN; }
     var weight: f64 = _KHANIJ_RHO_MANTLE * KHANIJ_STANDARD_GRAVITY;
-    return 4.0 * KHANIJ_PI * viscosity_pa_s / (weight * wavelength_m) / KHANIJ_SECONDS_PER_YEAR;
+    var p: f64[2];
+    var q: f64[2];
+    p[0] = 4.0 * KHANIJ_PI; p[1] = viscosity_pa_s;
+    q[0] = weight; q[1] = wavelength_m;
+    var m, e = _khanij_ratio_split(&p, 2, &q, 2);
+    var y, k = _khanij_split(KHANIJ_SECONDS_PER_YEAR);
+    return _khanij_number(_khanij_join(m / y, e - k));
 }
 
 # khanij_isostatic_relaxation_time for a continental ice sheet, λ = 3000 km: about 4.1 kyr at 10²¹ Pa·s. A linear mantle
@@ -87,11 +124,18 @@ fn khanij_isostatic_rebound_time(viscosity_pa_s: f64): f64 {
 }
 
 # The surface velocity from internal deformation in the shallow-ice approximation, m/yr, for a slope in radians and n =
-# 3: (2A/(n + 1))·(ρ g sin α)ⁿ·H^(n+1). It leaves out sliding; the depth average is 4/5 of it.
+# 3: (2A/(n + 1))·(ρ g sin α)ⁿ·H^(n+1). It leaves out sliding; the depth average is 4/5 of it. One temperature stands
+# for the whole column, relative to the pressure melting point as in khanij_glen_rate_factor. A negative slope flows the
+# other way. A NaN for a slope past the vertical (the double nearest to π/2 is allowed), a negative thickness, or a
+# temperature that no ice has.
 #must_use
 fn khanij_ice_surface_velocity(surface_slope: f64, thickness_m: f64, temperature_c: f64): f64 {
-    var a: f64 = khanij_glen_rate_factor(temperature_c);
-    var s: f64 = _KHANIJ_RHO_ICE * KHANIJ_STANDARD_GRAVITY * ganita_f64_sin_cr(surface_slope);
-    var h: f64 = thickness_m;
-    return 0.5 * a * (s * s * s) * (h * h * h * h) * KHANIJ_SECONDS_PER_YEAR;
+    if (!(_khanij_abs(surface_slope) <= 1.5707963267948966) || !(thickness_m >= 0.0)) { return F64_NAN; }
+    var a, ea = _khanij_glen_split(temperature_c);
+    var s, es = _khanij_split(ganita_f64_sin_cr(surface_slope));
+    var h, eh = _khanij_split(thickness_m);
+    s = _KHANIJ_RHO_ICE * KHANIJ_STANDARD_GRAVITY * s;                      # below 2^15
+    var m: f64 = 0.5 * a * (s * s * s) * (h * h * h * h);
+    var y, k = _khanij_split(m * KHANIJ_SECONDS_PER_YEAR);
+    return _khanij_number(_khanij_join(y, k + ea + 3 * es + 4 * eh));
 }

@@ -21,18 +21,29 @@ enum KhanijDepositionalEnvironment {
 # A sinusoidal sea-level cycle: half its range, m, and its length, years.
 struct KhanijSeaLevelCycle { amplitude_m: f64; period_years: f64; }
 
-# The sea level at a time, m: A·sin(2πt/P). The time is reduced by whole cycles exactly first.
+# The sea level at a time, m: A·sin(2πt/P). The time, which may lie before the cycle's start, is reduced by whole cycles
+# exactly first. A NaN for a negative amplitude, a period that is not positive or a time without end.
 #must_use
 fn khanij_sea_level_at(c: *KhanijSeaLevelCycle, time_years: f64): f64 {
+    if (!(c.amplitude_m >= 0.0) || !(c.period_years > 0.0)) { return F64_NAN; }
     var t: f64 = time_years;
     var p: f64 = c.period_years;
     var r: f64 = f64_fmod(load64(&t), load64(&p));
     if (_khanij_finite(r) == 0) { return F64_NAN; }
+    if (p == F64_INFINITY) { return _khanij_number(c.amplitude_m * 0.0); }      # at its start for ever
+    var rm, re = _khanij_split(r);
+    var pm, pe = _khanij_split(p);
+    if (r != 0.0 && re - pe < 0 - 900) {        # the sine is the angle, 2π·r/P, perhaps below the range
+        var am, ae = _khanij_split(c.amplitude_m);
+        return _khanij_join(am * (2.0 * KHANIJ_PI) * rm / pm, ae + re - pe);
+    }
+    r = _khanij_join(rm, re - pe);
+    p = pm;
     var ah, al = _khanij_two_prod(r, 360.0);
     var dh, dl = _khanij_dd_div(ah, al, p, 0.0);
     var s: f64[4];
     _khanij_sincosd_dd(dh, dl, &s);
-    return c.amplitude_m * (s[0] + s[1]) + 0.0;
+    return _khanij_number(c.amplitude_m * (s[0] + s[1]) + 0.0);         # ∞·0
 }
 
 # The sign of 8r − k·p, exactly.
@@ -71,33 +82,36 @@ fn khanij_classify_systems_tract(phase: f64): i64 {
     return _khanij_tract(r, 1.0);
 }
 
-# The systems tract of a cycle at a time.
+# The systems tract of a cycle at a time, which may lie before the cycle's start. KHANIJ_NONE for an amplitude or a
+# period that is not positive, and for a time without end.
 #must_use
 fn khanij_systems_tract_at(c: *KhanijSeaLevelCycle, time_years: f64): i64 {
+    if (!(c.amplitude_m > 0.0)) { return KHANIJ_NONE; }
     var t: f64 = time_years;
     var p: f64 = c.period_years;
-    if (p < 0.0) { t = -t; p = -p; }
     var r: f64 = f64_fmod(load64(&t), load64(&p));
+    if (p > 1.0) { r = r / 16.0; p = p / 16.0; }            # so that 8r and 7p are in the range
     return _khanij_tract(r, p);
 }
 
-# The change in accommodation, m: sea-level rise plus subsidence.
+# The change in accommodation, m: sea-level rise plus subsidence. Either may be negative, a fall or an uplift.
 #must_use
 #pure
 fn khanij_accommodation_space(sea_level_change_m: f64, subsidence_m: f64): f64 {
-    return sea_level_change_m + subsidence_m;
+    return _khanij_number(sea_level_change_m + subsidence_m);
 }
 
-# Accommodation over sediment supply: above 1 a basin is underfilled, below 1 overfilled. IEEE division: ±∞ without
-# supply.
+# Accommodation over sediment supply: above 1 a basin is underfilled, below 1 overfilled. Without supply it is ±∞, with
+# the accommodation's sign. A NaN for a negative supply, and for neither supply nor accommodation.
 #must_use
 #pure
 fn khanij_sediment_supply_ratio(accommodation: f64, sediment_supply: f64): f64 {
-    return accommodation / sediment_supply;
+    if (!(sediment_supply >= 0.0)) { return F64_NAN; }
+    return _khanij_number(accommodation / (sediment_supply + 0.0));     # + 0.0: a supply of −0.0 is 0
 }
 
 # Walther's law: the environments next to one, itself included, as KhanijDepositionalEnvironment values at `out`, which
-# has room for 5. Returns how many; 0 for a value that is no environment.
+# has room for 5. Returns how many; 0, with nothing written, for a value that is no environment.
 fn khanij_walther_lateral_equivalent(environment, out: *i64): i64 {
     var list = "";
     match environment {

@@ -4,7 +4,7 @@
 const KHANIJ_GRAIN_CLASSES = 5;
 var khanij_grain_diameters: f64[5] = {0.000001, 0.00003, 0.0002, 0.001, 0.01};
 
-# The name of grain class k, 0 to 4.
+# The name of grain class k, 0 to 4; an empty string for another k.
 #must_use
 #pure
 fn khanij_grain_class_name(k): cstring {
@@ -18,102 +18,186 @@ fn khanij_grain_class_name(k): cstring {
     }
 }
 
-# Where sediment is made, t/yr, with the share of each grain class (which should sum to 1).
+# Where sediment is made, t/yr, with the share of each grain class (which should sum to 1; no function here reads them).
 struct KhanijSedimentSource { name: cstring; production_rate: f64; grain_fractions: f64[5]; }
 
-# Where sediment settles: the most it takes, t/yr, and what it holds, t.
+# Where sediment settles: the most it takes, t/yr, and what it holds, t, which khanij_compute_budget neither reads nor
+# changes.
 struct KhanijSedimentSink { name: cstring; capacity: f64; accumulated: f64; }
 
-# A budget over one step, t. net_change = production − deposition − export: what the river could not carry.
+# A budget in t/yr; times the years of a step it is the step's tonnes. net_change = production − deposition − export:
+# what the river could not carry.
 struct KhanijBudget { total_production: f64; total_deposition: f64; total_export: f64; net_change: f64; }
 
 # Sediment made, t/yr, by weathering at a relative rate (0 to 1) of a rock (kg/m³) over an area (m²), at a depth per
-# year (m).
+# year (m). A NaN for a rate outside 0 to 1 and for a negative density, area or depth.
 #must_use
 #pure
 fn khanij_sediment_production(weathering_rate: f64, rock_density: f64, area_m2: f64, depth_m_per_year: f64): f64 {
-    return weathering_rate * rock_density * area_m2 * depth_m_per_year / 1000.0;
+    if (!(weathering_rate >= 0.0 && weathering_rate <= 1.0)) { return F64_NAN; }
+    if (!(rock_density >= 0.0) || !(area_m2 >= 0.0) || !(depth_m_per_year >= 0.0)) { return F64_NAN; }
+    var p: f64[4];
+    var q: f64[1];
+    p[0] = weathering_rate; p[1] = rock_density; p[2] = area_m2; p[3] = depth_m_per_year;
+    q[0] = 1000.0;
+    return _khanij_number(_khanij_ratio(&p, 4, &q, 1));                 # 0·∞
 }
 
-# What a river can carry, t/yr (simplified stream power): k·Q^a·S^b kg/s.
+# x₀^y₀·x₁^y₁ as m·2^e, for two positive finite x and finite y, which it scales: e^(y₀·ln x₀ + y₁·ln x₁), with 2^±(2^61)
+# for a product out of the reach of _khanij_exp_split.
+fn _khanij_two_powers(x: *f64, y: *f64): (f64, i64) {
+    var f = _khanij_level(y, 2, 1);
+    var gh, gl = _khanij_ln_dd(x[0]);
+    var ah, al = _khanij_dd_mul(gh, gl, y[0], 0.0);
+    var hh, hl = _khanij_ln_dd(x[1]);
+    var bh, bl = _khanij_dd_mul(hh, hl, y[1], 0.0);
+    var sh, sl = _khanij_dd_add(ah, al, bh, bl);
+    # What is left of two logarithms below 2^-94 of them is their rounding: powers of one number, as 9 and 27 are, that
+    # cancel whole.
+    var rounding: f64 = 0x3A10000000000000;
+    if (_khanij_abs(sh) < _khanij_abs(ah) * rounding) { sh = 0.0; sl = 0.0; }
+    var m, e = _khanij_exp_split(_khanij_join(sh, f), _khanij_join(sl, f));
+    var far = 2305843009213693952;              # 2^61
+    if (m == F64_INFINITY) { return (1.0, far); }
+    if (m == 0.0) { return (1.0, 0 - far); }
+    return (m, e);
+}
+
+# What a river can carry, t/yr (simplified stream power): k·Q^a·S^b kg/s. A NaN for a negative discharge, slope or k,
+# whatever the exponents.
 #must_use
 fn khanij_transport_capacity(discharge_m3_s: f64, slope: f64, k: f64, a: f64, b: f64): f64 {
-    return k * ganita_f64_pow_cr(discharge_m3_s, a) * ganita_f64_pow_cr(slope, b) * 31557.6;
+    if (!(discharge_m3_s >= 0.0) || !(slope >= 0.0) || !(k >= 0.0)) { return F64_NAN; }
+    if (_khanij_nan(a) == 1 || _khanij_nan(b) == 1) { return F64_NAN; }         # 1 to the power of a NaN is 1
+    var x: f64[2];
+    var y: f64[2];
+    x[0] = discharge_m3_s + 0.0; x[1] = slope + 0.0;    # −0.0 is 0
+    y[0] = a; y[1] = b;
+    var least: f64 = 0x0010000000000000;        # the least normal double
+    var c, e = _khanij_split(k);
+    var past = 0;
+    var t = 0;
+    while (t < 2) {
+        var p: f64 = ganita_f64_pow_cr(x[t], y[t]);
+        if ((p < least || p == F64_INFINITY) && _khanij_positive(x[t]) == 1 && _khanij_finite(y[t]) == 1) {
+            past = 1;                           # out of a double's range: left to the logarithms
+        } else {
+            var m, i = _khanij_split(p);
+            c = c * m;
+            e = e + i;
+            x[t] = 1.0; y[t] = 0.0;
+        }
+        t = t + 1;
+    }
+    if (past == 1) {
+        var m, i = _khanij_two_powers(&x, &y);
+        c = c * m;
+        e = e + i;
+    }
+    return _khanij_number(_khanij_join(c * 31557.6, e));                # 0·∞
 }
 
-# x, or 0 when it is negative. A NaN stays one.
+# The n doubles from the address p on, each `pn` bytes from the last, less the m from q on, `qm` bytes apart, as a
+# double-double; none is negative. One of p is added where the sum is not above 0 and one of q taken away where it is,
+# so no step leaves the range unless the difference does.
 #must_use
-#pure
-fn _khanij_floor0(x: f64): f64 {
-    if (x < 0.0) { return 0.0; }
-    return x;
+fn _khanij_surplus(p, n, pn, q, m, qm): (f64, f64) {
+    var h: f64 = 0.0;
+    var l: f64 = 0.0;
+    var i = 0;
+    var j = 0;
+    while (i < n || j < m) {
+        var x: f64 = 0.0;
+        if (i < n && (h <= 0.0 || j == m)) {
+            x = load64(p + i * pn);
+            i = i + 1;
+        } else {
+            x = load64(q + j * qm);
+            x = -x;
+            j = j + 1;
+        }
+        h, l = _khanij_dd_add(h, l, x, 0.0);
+    }
+    return (h, l);
 }
 
 # The budget of `n` sources and `m` sinks, each one after the other, for a river that carries at most `transport_cap`
-# t/yr. A negative capacity counts as 0; a NaN makes the budget NaNs.
+# t/yr, by these steps: what moves is the production or, where that is less, the river's capacity; what of it settles is
+# at most what the sinks take; the rest leaves. A capacity of ∞ is one without a limit. KHANIJ_ERR_DOMAIN, with `out`
+# left as it was, for a negative count, for a rate or a capacity that is negative or a NaN, and for an endless
+# production on a river without a limit.
 fn khanij_compute_budget(sources: *KhanijSedimentSource, n, transport_cap: f64, sinks: *KhanijSedimentSink, m,
-    out: *KhanijBudget): i64 {
-    var ph: f64 = 0.0;
-    var pl: f64 = 0.0;
+  out: *KhanijBudget): i64 {
+    if (n < 0 || m < 0 || !(transport_cap >= 0.0)) { return KHANIJ_ERR_DOMAIN; }
+    var made: f64[3];                           # sums that cannot leave the range
+    var room: f64[3];
     var i = 0;
+    while (i < 3) { made[i] = 0.0; room[i] = 0.0; i = i + 1; }
+    i = 0;
     while (i < n) {
         var src: *KhanijSedimentSource = sources + i;
-        var ah, al = _khanij_dd_add(ph, pl, src.production_rate, 0.0);
-        ph = ah; pl = al;
+        if (!(src.production_rate >= 0.0)) { return KHANIJ_ERR_DOMAIN; }
+        _khanij_wide_add(&made, src.production_rate, 0.0, 0);
         i = i + 1;
     }
-    var sh: f64 = 0.0;
-    var sl: f64 = 0.0;
     i = 0;
     while (i < m) {
         var sink: *KhanijSedimentSink = sinks + i;
-        var bh, bl = _khanij_dd_add(sh, sl, _khanij_floor0(sink.capacity), 0.0);
-        sh = bh; sl = bl;
+        if (!(sink.capacity >= 0.0)) { return KHANIJ_ERR_DOMAIN; }
+        _khanij_wide_add(&room, sink.capacity, 0.0, 0);
         i = i + 1;
     }
-    var cap: f64 = _khanij_floor0(transport_cap);
-    out.total_production = ph;
-    if (_khanij_nan(ph) == 1 || _khanij_nan(sh) == 1 || _khanij_nan(cap) == 1) {
-        out.total_deposition = F64_NAN; out.total_export = F64_NAN; out.net_change = F64_NAN;
-        return KHANIJ_OK;
-    }
-    # what moves: the smaller of the production and the capacity
-    var th: f64 = ph;
-    var tl: f64 = pl;
-    var nh: f64 = 0.0;
-    if (cap < ph || (cap == ph && pl > 0.0)) {
-        var eh, el = _khanij_dd_add(ph, pl, -cap, 0.0);
-        nh = eh; th = cap; tl = 0.0;
-    }
-    # what of it settles: the smaller of that and the sinks' capacity
+    if (made[0] == F64_INFINITY && transport_cap == F64_INFINITY) { return KHANIJ_ERR_DOMAIN; }
+    var rates = sources;                        # the address of the first rate, and the bytes to the next
+    rates = rates + offsetof(KhanijSedimentSource, production_rate);
+    var pn = sizeof(KhanijSedimentSource);
+    var takes = sinks;                          # the same of the capacities
+    takes = takes + offsetof(KhanijSedimentSink, capacity);
+    var qm = sizeof(KhanijSedimentSink);
+    var production: f64 = _khanij_join(made[0], load64(&made + 16));
+    var moves: f64 = production;
+    var wh, wl = _khanij_surplus(rates, n, pn, &transport_cap, 1, 8);
     var xh: f64 = 0.0;
-    var dep: f64 = th;
-    if (sh < th || (sh == th && sl < tl)) {
-        var fh, fl = _khanij_dd_sub(th, tl, sh, sl);
-        xh = fh; dep = sh;
+    var xl: f64 = 0.0;
+    if (wh > 0.0) {
+        moves = transport_cap + 0.0;            # −0.0 is 0
+        xh, xl = _khanij_surplus(&transport_cap, 1, 8, takes, m, qm);
+    } else {
+        wh = 0.0;
+        xh, xl = _khanij_surplus(rates, n, pn, takes, m, qm);
     }
-    out.total_deposition = dep;
-    out.total_export = xh;
-    out.net_change = nh;
+    out.total_production = production;
+    out.total_deposition = moves;
+    out.total_export = 0.0;
+    out.net_change = wh;
+    if (xh > 0.0) {
+        out.total_deposition = _khanij_join(room[0], load64(&room + 16));
+        out.total_export = xh;
+    }
     return KHANIJ_OK;
 }
 
-# The sediment delivery ratio, 0 to 1: 0.4724·A^(−0.125) for a catchment of A km² (Vanoni 1975; the usual 0.42 takes
-# square miles). A NaN for a negative area.
+# The sediment delivery ratio, 0 to 1, of a catchment of A km² (Vanoni 1975): 0.42·A^(−0.125) for square miles, of which
+# one is 2.589988110336 km², and at most 1. A NaN for a negative area.
 #must_use
 fn khanij_sediment_delivery_ratio(catchment_area_km2: f64): f64 {
     if (!(catchment_area_km2 >= 0.0)) { return F64_NAN; }
     if (catchment_area_km2 == 0.0) { return 1.0; }
-    var r: f64 = 0.4724 * ganita_f64_pow_cr(catchment_area_km2, -0.125);
+    var r: f64 = 0.42 * ganita_f64_pow_cr(catchment_area_km2 / 2.589988110336, -0.125);
     if (r > 1.0) { return 1.0; }
     return r;
 }
 
 # How fast a catchment is lowered, mm/yr, by the sediment it exports (t/yr), for an area in m² and a rock in kg/m³. A
-# NaN for an area or density that is not positive.
+# NaN for a negative export and for an area or density that is not positive.
 #must_use
 #pure
 fn khanij_denudation_rate(sediment_export_tonnes_yr: f64, catchment_area_m2: f64, rock_density: f64): f64 {
+    if (!(sediment_export_tonnes_yr >= 0.0)) { return F64_NAN; }
     if (!(catchment_area_m2 > 0.0) || !(rock_density > 0.0)) { return F64_NAN; }
-    return 1000000.0 * sediment_export_tonnes_yr / (rock_density * catchment_area_m2);
+    var p: f64[2];
+    var q: f64[2];
+    p[0] = 1000000.0; p[1] = sediment_export_tonnes_yr;
+    q[0] = rock_density; q[1] = catchment_area_m2;
+    return _khanij_number(_khanij_ratio(&p, 2, &q, 2));                 # ∞/∞
 }

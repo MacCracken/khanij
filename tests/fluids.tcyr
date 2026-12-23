@@ -17,7 +17,17 @@ fn main() {
     khanij_fluid_groundwater(&f);
     assert_eq(khanij_fluid_material(&f, &m), KHANIJ_OK, "groundwater");
     f.density = -1.0;
+    m.density = 7.0;
     assert_eq(khanij_fluid_material(&f, &m), KHANIJ_ERR_DOMAIN, "a fluid lighter than nothing");
+    assert(m.density == 7.0, "... leaves the material as it was");
+    khanij_fluid_groundwater(&f); f.density = F64_NAN;
+    assert_eq(khanij_fluid_material(&f, &m), KHANIJ_ERR_DOMAIN, "a NaN of density");
+    khanij_fluid_groundwater(&f); f.viscosity = F64_NAN;
+    assert_eq(khanij_fluid_material(&f, &m), KHANIJ_ERR_DOMAIN, "... of viscosity");
+    khanij_fluid_groundwater(&f); f.surface_tension = -0.01;
+    assert_eq(khanij_fluid_material(&f, &m), KHANIJ_ERR_DOMAIN, "a negative surface tension");
+    khanij_fluid_groundwater(&f); f.speed_of_sound = F64_INFINITY;
+    assert_eq(khanij_fluid_material(&f, &m), KHANIJ_ERR_DOMAIN, "an endless speed of sound");
 
     test_group("the start of a surface water run");
     var c: PvFluidConfig = khanij_surface_water_config(10.0, 5.0, 0.2);
@@ -28,9 +38,19 @@ fn main() {
     c = khanij_surface_water_config(10.0, 5.0, -1.0);
     t, code = c.validate();
     assert_eq(is_err_result(t), 1, "... and a negative radius it does not");
+    c = khanij_surface_water_config(-10.0, 5.0, 0.2);
+    t, code = c.validate();
+    assert_eq(is_err_result(t), 1, "... nor a negative width");
+    c = khanij_surface_water_config(10.0, F64_NAN, 0.2);
+    t, code = c.validate();
+    assert_eq(is_err_result(t), 1, "... nor a NaN of height");
     var p: PvFluidParticle = khanij_water_particle(1.0, 2.0);
     assert(p.position.x == 1.0 && p.position.y == 2.0 && p.mass == 1.0 && p.velocity.x == 0.0,
         "a kilogram of still water");
+    var odd: f64 = 0xFFF8000000000001;          # a NaN of other bits
+    p = khanij_water_particle(odd, 2.0);
+    var x: f64 = p.position.x;
+    assert_eq(load64(&x), 0x7FF8000000000000, "a NaN of a place is F64_NAN");
     return assert_summary();
 }
 

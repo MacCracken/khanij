@@ -1,15 +1,18 @@
 # bridge.cyr — conversions between plain numbers of khanij and the other AGNOS science libraries. (Rust's
 # bridge::mohs_to_vickers is khanij_mohs_to_vickers.)
 
-# A rock's permeability, m², from its porosity and grain diameter (Kozeny–Carman): d²φ³/(180(1 − φ)²). +∞ at φ = 1, a
-# NaN outside 0 to 1.
+# A rock's permeability, m², from its porosity φ and grain diameter d (Kozeny–Carman): d²φ³/(180(1 − φ)²). +∞ at φ = 1.
+# A NaN for a porosity outside 0 to 1, a negative diameter, and the two ends that have no limit: φ = 1 with d = 0, and
+# φ = 0 with an infinite d.
 #must_use
 #pure
 fn khanij_porosity_to_permeability(porosity: f64, grain_diameter_m: f64): f64 {
     var phi: f64 = porosity;
-    if (!(phi >= 0.0 && phi <= 1.0)) { return F64_NAN; }
+    if (!(phi >= 0.0 && phi <= 1.0) || !(grain_diameter_m >= 0.0)) { return F64_NAN; }
     var s: f64 = 1.0 - phi;
-    return grain_diameter_m * grain_diameter_m * (phi * phi * phi) / (180.0 * (s * s));
+    var d, e = _khanij_split(grain_diameter_m);
+    var f, k = _khanij_split(phi);
+    return _khanij_number(_khanij_join(d * d * (f * f * f) / (180.0 * (s * s)), 2 * e + 3 * k));
 }
 
 # The P-wave velocity, m/s, of an isotropic rock with Poisson's ratio 0.25: √(1.2E/ρ). A NaN for a density that is not
@@ -18,38 +21,65 @@ fn khanij_porosity_to_permeability(porosity: f64, grain_diameter_m: f64): f64 {
 #pure
 fn khanij_elastic_to_p_wave_velocity(youngs_modulus_pa: f64, density_kg_m3: f64): f64 {
     if (!(density_kg_m3 > 0.0) || !(youngs_modulus_pa >= 0.0)) { return F64_NAN; }
-    return f64_sqrt(6.0 * youngs_modulus_pa / (5.0 * density_kg_m3));
+    var p: f64[2];
+    var q: f64[2];
+    p[0] = 6.0; p[1] = youngs_modulus_pa;
+    q[0] = 5.0; q[1] = density_kg_m3;
+    var x, e = _khanij_ratio_split(&p, 2, &q, 2);
+    return _khanij_number(_khanij_root(x, e));
 }
 
-# The temperature, °C, at a depth in m under a gradient in °C/km.
+# The temperature, °C, at a depth in m under a gradient in °C/km, which may be negative. A NaN for a negative depth,
+# and for a temperature below −273.15 °C at the surface or at the depth.
 #must_use
 fn khanij_depth_to_temperature(surface_temperature_c: f64, depth_m: f64, gradient_c_per_km: f64): f64 {
-    var ph, pl = _khanij_two_prod(gradient_c_per_km, depth_m);
+    if (!(depth_m >= 0.0) || !(surface_temperature_c >= -KHANIJ_ZERO_CELSIUS_K)) { return F64_NAN; }
+    if (surface_temperature_c == F64_INFINITY) {        # whatever a finite gradient takes off, though past a double
+        if (_khanij_finite(depth_m) == 1 && _khanij_finite(gradient_c_per_km) == 1) { return F64_INFINITY; }
+    }
+    var gm, ge = _khanij_split(gradient_c_per_km);
+    var dm, de = _khanij_split(depth_m);
+    var ph, pl = _khanij_two_prod(gm, dm);
     var qh, ql = _khanij_dd_div(ph, pl, 1000.0, 0.0);
-    var h, l = _khanij_dd_add(qh, ql, surface_temperature_c, 0.0);
-    return h;
+    var rise: f64 = _khanij_join(qh, ge + de);
+    var t: f64 = rise + surface_temperature_c;
+    if (_khanij_finite(rise) == 1) {
+        var h, l = _khanij_dd_add(rise, _khanij_join(ql, ge + de), surface_temperature_c, 0.0);
+        t = h;
+    }
+    if (!(t >= -KHANIJ_ZERO_CELSIUS_K)) { return F64_NAN; }
+    return t;
 }
 
-# The upward heat flow k·dT/dz, W/m², for a temperature that rises with depth z.
+# The upward heat flow k·dT/dz, W/m², for a temperature that rises with depth z; below 0 for one that falls. A NaN for a
+# negative conductivity.
 #must_use
 #pure
 fn khanij_conductivity_to_heat_flow(conductivity_w_per_m_k: f64, gradient_c_per_m: f64): f64 {
-    return conductivity_w_per_m_k * gradient_c_per_m;
+    if (!(conductivity_w_per_m_k >= 0.0)) { return F64_NAN; }
+    return _khanij_number(conductivity_w_per_m_k * gradient_c_per_m);
 }
 
-# Silicon and aluminium in wt% as (SiO₂, Al₂O₃) in wt%, by the molar masses of geochemistry.cyr.
+# Silicon and aluminium in wt% as (SiO₂, Al₂O₃) in wt%, by the molar masses of geochemistry.cyr: what each would weigh
+# as its oxide, so a result may be over 100, as for an alloy. An element outside 0 to 100 wt% gives a NaN for its
+# oxide, and a NaN in either argument gives two.
 #must_use
 #pure
 fn khanij_element_to_oxide(si_pct: f64, al_pct: f64): (f64, f64) {
-    var s: f64 = si_pct * KHANIJ_MASS_SIO2 / 28.085;
-    var a: f64 = al_pct * KHANIJ_MASS_AL2O3 / 53.9630768;
+    if (_khanij_nan(si_pct) == 1 || _khanij_nan(al_pct) == 1) { return (F64_NAN, F64_NAN); }
+    var s: f64 = F64_NAN;
+    var a: f64 = F64_NAN;
+    if (si_pct >= 0.0 && si_pct <= 100.0) { s = si_pct * KHANIJ_MASS_SIO2 / 28.085; }
+    if (al_pct >= 0.0 && al_pct <= 100.0) { a = al_pct * KHANIJ_MASS_AL2O3 / 53.9630768; }
     return (s, a);
 }
 
-# Metal from a tonne of ore, kg: grade % × recovery × 10. A NaN for a recovery outside 0 to 1.
+# Metal from a tonne of ore, kg: grade % × recovery × 10. A NaN for a grade outside 0 to 100 % or a recovery outside 0
+# to 1.
 #must_use
 #pure
 fn khanij_grade_to_yield(grade_percent: f64, recovery_fraction: f64): f64 {
+    if (!(grade_percent >= 0.0 && grade_percent <= 100.0)) { return F64_NAN; }
     if (!(recovery_fraction >= 0.0 && recovery_fraction <= 1.0)) { return F64_NAN; }
     return 10.0 * grade_percent * recovery_fraction;
 }

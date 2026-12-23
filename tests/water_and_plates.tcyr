@@ -1,0 +1,464 @@
+# water_and_plates.tcyr — weathering, water and plates beside the truth gate: the constants against their sources, the
+# tables, the refusals of ADR 001, the limits, and the bits of a NaN.
+
+include "dist/khanij.cyr"
+
+# The very double.
+fn is(got: f64, want: f64, what: cstring): i64 { return assert(got == want, what); }
+
+# A constant that is a round figure within a published range: the figure, and that the range holds it.
+fn within(got: f64, figure: f64, lo: f64, hi: f64, what: cstring): i64 {
+    assert(got == figure, what);
+    return assert(got >= lo && got <= hi, "... within the range");
+}
+
+# F64_NAN to the bit, from a function without a code.
+fn nan(x: f64, what: cstring): i64 { return assert_eq(load64(&x), 0x7FF8000000000000, what); }
+
+# Refused: the code for a bad argument, and that NaN.
+fn no(e, x: f64, what: cstring): i64 {
+    assert_eq(e, KHANIJ_ERR_DOMAIN, what);
+    return nan(x, "... with a NaN");
+}
+
+# An answer with its code.
+fn yes(e, x: f64, want: f64, what: cstring): i64 { return assert(e == KHANIJ_OK && x == want, what); }
+
+# 0 with its code, and not -0.
+fn zero(e, x: f64, what: cstring): i64 { return assert(e == KHANIJ_OK && load64(&x) == 0, what); }
+
+# The numbers that the library gives to be used as arguments.
+fn test_constants(): i64 {
+    test_group("specific yield (Johnson 1967, USGS Water-Supply Paper 1662-D, the averages of its table)");
+    is(KHANIJ_STORATIVITY_UNCONFINED_SAND, 0.25, "sand: fine 21, medium 26 and coarse 27 %, 25 on average");
+    is(KHANIJ_STORATIVITY_UNCONFINED_GRAVEL, 0.22, "coarse gravel, 22 %");
+    is(KHANIJ_STORATIVITY_UNCONFINED_SILT, 0.08, "silt, 8 %");
+    is(KHANIJ_STORATIVITY_UNCONFINED_CLAY, 0.02, "clay, 2 %");
+    within(KHANIJ_STORATIVITY_CONFINED_TYPICAL, 0.0001, 0.00005, 0.005, "a confined aquifer (Todd 1980)");
+    test_group("hydraulic conductivity, m/s, within the ranges of Domenico & Schwartz (1990)");
+    within(KHANIJ_HYDRAULIC_GRAVEL, 0.01, 0.0003, 0.03, "gravel");
+    within(KHANIJ_HYDRAULIC_COARSE_SAND, 0.001, 0.0000009, 0.006, "coarse sand");
+    within(KHANIJ_HYDRAULIC_FINE_SAND, 0.00001, 0.0000002, 0.0002, "fine sand");
+    within(KHANIJ_HYDRAULIC_SILT, 0.0000001, 0.000000001, 0.00002, "silt");
+    within(KHANIJ_HYDRAULIC_CLAY, 0.000000001, 0.00000000001, 0.0000000047, "clay");
+    within(KHANIJ_HYDRAULIC_SANDSTONE, 0.000001, 0.0000000003, 0.000006, "sandstone");
+    within(KHANIJ_HYDRAULIC_FRACTURED_GRANITE, 0.000001, 0.000000008, 0.0003, "fractured igneous rock");
+    within(KHANIJ_HYDRAULIC_UNFRACTURED_GRANITE, 0.000000000001, 0.00000000000003, 0.0000000002,
+      "unfractured igneous rock");
+    within(KHANIJ_HYDRAULIC_LIMESTONE_KARST, 0.01, 0.000001, 0.02, "karst limestone");
+    within(KHANIJ_HYDRAULIC_LIMESTONE_INTACT, 0.00000001, 0.000000001, 0.000006, "limestone");
+    test_group("the start of motion");
+    is(KHANIJ_SHIELDS_CRITICAL, 0.047, "Meyer-Peter & Mueller 1948");
+    return 0;
+}
+
+# Whether f is this fluid.
+fn fluid(f: *KhanijFluid, density: f64, viscosity: f64, tension: f64, sound: f64, what: cstring): i64 {
+    return assert(f.density == density && f.viscosity == viscosity && f.surface_tension == tension
+      && f.speed_of_sound == sound, what);
+}
+
+# The preset fluids, and what a refused one leaves behind.
+fn test_fluids(): i64 {
+    test_group("fluids");
+    var f: KhanijFluid;
+    assert_eq(khanij_fluid_groundwater(&f), KHANIJ_OK, "fresh water");
+    fluid(&f, 998.2, 0.0010016, 0.07274, 1482.0,
+      "at 20 °C and 0.1 MPa (IAPWS SR6-08(2011), R1-76(2014)): 998.2065, 1.00157e-3, 0.07274, 1482.3");
+    assert_eq(khanij_fluid_brine(0.0, &f), KHANIJ_OK, "a brine without salt");
+    fluid(&f, 998.2, 0.0010016, 0.07274, 1482.0, "... is fresh water");
+    assert_eq(khanij_fluid_sediment_laden(0.0, &f), KHANIJ_OK, "mud without grains");
+    fluid(&f, 998.2, 0.0010016, 0.07274, 1482.0, "... is fresh water");
+    assert_eq(khanij_fluid_lava(&f), KHANIJ_OK, "lava");
+    fluid(&f, 2700.0, 100.0, 0.4, 2600.0, "... with the sound of a basalt melt (Manghnani et al. 1986)");
+    assert_eq(khanij_fluid_brine(-0.01, &f), KHANIJ_ERR_DOMAIN, "less than no salt");
+    assert_eq(khanij_fluid_brine(F64_NAN, &f), KHANIJ_ERR_DOMAIN, "a NaN of salt");
+    assert_eq(khanij_fluid_sediment_laden(-0.01, &f), KHANIJ_ERR_DOMAIN, "less than no grains");
+    assert_eq(khanij_fluid_sediment_laden(F64_NAN, &f), KHANIJ_ERR_DOMAIN, "a NaN of grains");
+    fluid(&f, 2700.0, 100.0, 0.4, 2600.0, "... each leaves the fluid as it was");
+    return 0;
+}
+
+# Grains and forces: signs that must not cancel, and limits.
+fn test_grains(): i64 {
+    test_group("settling grains");
+    var e = 0;
+    var x: f64 = 0.0;
+    nan(khanij_stokes_settling_velocity(2650.0, 1000.0, -0.00002, 0.001, 9.81), "a negative diameter");
+    nan(khanij_stokes_settling_velocity(2650.0, 1000.0, 0.00002, -0.001, 9.81), "a negative viscosity");
+    nan(khanij_stokes_settling_velocity(-2650.0, 1000.0, 0.00002, 0.001, 9.81), "a negative density");
+    nan(khanij_stokes_settling_velocity(2650.0, 1000.0, 0.00002, -0.001, -9.81), "two signs that cancel");
+    nan(khanij_stokes_settling_velocity(2650.0, 1000.0, 0.0, 0.0, 9.81), "0/0");
+    is(khanij_stokes_settling_velocity(2650.0, 1000.0, 0.00002, -0.0, 9.81), F64_INFINITY, "no viscosity");
+    is(khanij_stokes_settling_velocity(900.0, 1000.0, 0.00002, 0.0, 9.81), -F64_INFINITY, "... lets ice rise");
+    e, x = khanij_terminal_velocity(-0.01, -9.81, 1000.0, 0.47, 0.001); no(e, x, "two signs that cancel");
+    e, x = khanij_terminal_velocity(0.01, -9.81, 1000.0, 0.47, 0.001); no(e, x, "a negative gravity");
+    e, x = khanij_terminal_velocity(0.0, 9.81, 1000.0, 0.47, 0.001); yes(e, x, 0.0, "no mass, no fall");
+    e, x = khanij_terminal_velocity(-0.0, 9.81, 1000.0, 0.47, 0.001); zero(e, x, "a mass of -0");
+    nan(khanij_buoyancy_force(-1000.0, 9.81, -1.0), "two signs that cancel");
+    nan(khanij_buoyancy_force(0.0, F64_INFINITY, 1.0), "0 times infinity");
+    nan(khanij_sediment_drag_force(-1000.0, 1.0, 0.47, -0.01), "two signs that cancel");
+    is(khanij_sediment_drag_force(1000.0, -1.0, 0.5, 0.01), 2.5, "a drag has a size, whichever way the flow goes");
+    nan(khanij_darcy_flow(-0.000001, 0.01, -100.0), "two signs that cancel");
+    is(khanij_darcy_flow(0.5, -0.5, 4.0), -1.0, "a gradient has a direction");
+    e, x = khanij_grain_reynolds_number(1000.0, -1.0, 0.001, 0.001); yes(e, x, 1000.0, "|v| in a Reynolds number");
+    e, x = khanij_grain_reynolds_number(1000.0, 1.0, -0.001, -0.001); no(e, x, "two signs that cancel");
+    e, x = khanij_grain_reynolds_number(-0.0, 1.0, 1.0, 0.001); zero(e, x, "a density of -0");
+    e, x = khanij_grain_reynolds_number(1000.0, 1.0, -0.0, 0.001); zero(e, x, "a grain of -0");
+    test_group("grains and flows without an end");
+    e, x = khanij_grain_reynolds_number(1000.0, -F64_INFINITY, 0.001, 0.001); yes(e, x, F64_INFINITY, "a speed");
+    e, x = khanij_grain_reynolds_number(1000.0, 1.0, 0.001, F64_INFINITY); yes(e, x, 0.0, "a viscosity");
+    e, x = khanij_grain_reynolds_number(0.0, F64_INFINITY, 0.001, 0.001); no(e, x, "0 times infinity");
+    e, x = khanij_grain_reynolds_number(1000.0, F64_INFINITY, 0.001, F64_INFINITY); no(e, x, "infinity over infinity");
+    e, x = khanij_grain_reynolds_number(1000.0, F64_NAN, 0.001, 0.001); no(e, x, "a NaN of a speed");
+    assert_eq(khanij_flow_regime(1000.0, F64_INFINITY, 1.0, 0.001), KHANIJ_FLOW_TURBULENT, "the flow is turbulent");
+    assert_eq(khanij_flow_regime(1000.0, F64_INFINITY, 0.0, 0.001), KHANIJ_NONE, "... if it has a depth");
+    e, x = khanij_terminal_velocity(F64_INFINITY, 9.81, 1000.0, 0.47, 0.001); yes(e, x, F64_INFINITY, "a mass");
+    e, x = khanij_terminal_velocity(0.01, 9.81, 1000.0, 0.47, F64_INFINITY); yes(e, x, 0.0, "a parachute");
+    e, x = khanij_terminal_velocity(F64_INFINITY, 0.0, 1000.0, 0.47, 0.001); no(e, x, "0 times infinity");
+    e, x = khanij_terminal_velocity(F64_INFINITY, 9.81, F64_INFINITY, 0.47, 0.001); no(e, x, "infinity over infinity");
+    return 0;
+}
+
+# Wells: where a drawdown has a limit and where it has none.
+fn test_wells(): i64 {
+    test_group("wells");
+    nan(khanij_well_function(-1.0), "W(-1)");
+    is(khanij_well_function(-0.0), F64_INFINITY, "W(-0)");
+    is(khanij_well_function(F64_INFINITY), 0.0, "W(∞)");
+    var q: f64 = 0.01;
+    var t: f64 = 0.001;
+    var s: f64 = 0.0001;
+    is(khanij_theis_drawdown(q, F64_INFINITY, s, 10.0, 86400.0), 0.0, "an aquifer that lets everything through");
+    is(khanij_cooper_jacob_drawdown(q, F64_INFINITY, s, 10.0, 86400.0), 0.0, "... in both");
+    var near: f64 = 0x1EB67E9C127B6E74;                                         # 1e-160
+    is(khanij_theis_drawdown(1.0, 1.0, F64_INFINITY, near, 1.0), 0.0, "endless storage by the well");
+    is(khanij_theis_drawdown(q, t, s, F64_INFINITY, 86400.0), 0.0, "far away");
+    is(khanij_theis_drawdown(-q, t, s, 10.0, F64_INFINITY), -F64_INFINITY, "a well fed for ever");
+    is(khanij_theis_drawdown(-F64_INFINITY, 0.0000001, 0.4, 10000000000.0, 1.0), -F64_INFINITY,
+      "a well fed without an end, however far away: W(1e26) is not 0");
+    nan(khanij_theis_drawdown(F64_INFINITY, F64_INFINITY, s, 10.0, 86400.0), "infinity over infinity");
+    nan(khanij_theis_drawdown(q, F64_INFINITY, s, 0.0, 86400.0), "0 times infinity by the axis");
+    nan(khanij_theis_drawdown(q, t, F64_INFINITY, 0.0, 86400.0), "... for endless storage");
+    nan(khanij_cooper_jacob_drawdown(q, F64_INFINITY, s, 0.0, 86400.0), "... in the other formula");
+    is(khanij_theis_drawdown(q, t, s, 0.0, 86400.0), F64_INFINITY, "the axis of a well");
+    nan(khanij_theis_drawdown(0.0, t, s, F64_NAN, 86400.0), "an unknown distance from a well that does not pump");
+    nan(khanij_theis_drawdown(0.0, t, s, 10.0, F64_NAN), "... or at an unknown time");
+    nan(khanij_theis_drawdown(F64_NAN, t, s, 10.0, 0.0), "an unknown rate before pumping");
+    nan(khanij_theis_drawdown(q, t, s, F64_NAN, 0.0), "... or an unknown distance");
+    nan(khanij_cooper_jacob_drawdown(0.0, t, s, F64_NAN, 86400.0), "the same in the other formula");
+    nan(khanij_cooper_jacob_drawdown(F64_NAN, t, s, 10.0, 0.0), "... of the rate");
+    nan(khanij_theis_drawdown(F64_INFINITY, t, s, F64_INFINITY, 86400.0), "infinity times W(∞)");
+    nan(khanij_theis_drawdown(q, F64_INFINITY, s, 10.0, F64_INFINITY), "ln(Tt)/T for both without an end");
+    is(khanij_theis_drawdown(q, t, s, 10.0, -1.0), 0.0, "before pumping");
+    is(khanij_cooper_jacob_drawdown(q, t, s, 1500.0, 0.0), 0.0, "... at any distance");
+    is(khanij_cooper_jacob_drawdown(0.0, t, s, 1500.0, 86400.0), 0.0, "no pumping");
+    is(khanij_cooper_jacob_drawdown(-q, t, s, 0.0, 86400.0), -F64_INFINITY, "at the axis");
+    nan(khanij_cooper_jacob_drawdown(q, t, s, 1500.0, 86400.0), "past the radius of influence");
+    nan(khanij_cooper_jacob_drawdown(q, t, s, 1393.0, 86400.0), "... by 16 mm");
+    var x: f64 = khanij_cooper_jacob_drawdown(q, t, s, 1392.98, 86400.0);
+    assert(x > 0.0 && x < 0.00001, "... and next to nothing 4 mm inside it");
+    nan(khanij_cooper_jacob_drawdown(q, F64_INFINITY, s, F64_INFINITY, 86400.0), "infinity over infinity");
+    nan(khanij_cooper_jacob_drawdown(F64_INFINITY, F64_INFINITY, s, 10.0, 86400.0), "... for the pumping rate too");
+    # W(u) = −γ − ln u + u − …: at u = 8e-14 the two agree to the 13th digit
+    var a: f64 = khanij_theis_drawdown(q, t, s, 0.01, 31557600.0);
+    var b: f64 = khanij_cooper_jacob_drawdown(q, t, s, 0.01, 31557600.0);
+    assert(_khanij_abs(a - b) <= 0.0000000000001 * a, "Cooper and Jacob's line is Theis' curve near the well");
+    is(khanij_radius_of_influence(t, F64_INFINITY, 86400.0), 0.0, "endless storage");
+    nan(khanij_radius_of_influence(F64_INFINITY, F64_INFINITY, 86400.0), "infinity over infinity");
+    nan(khanij_radius_of_influence(-t, -s, 86400.0), "two signs that cancel");
+    return 0;
+}
+
+# Hjulström's borders at diameters whose root is exact, and the questions that have no class.
+fn test_transport(): i64 {
+    test_group("the transport of grains");
+    assert_eq(khanij_transport_regime(0.015625, 1.25), KHANIJ_TRANSPORT_EROSION, "10·√(1/64) m/s erodes");
+    assert_eq(khanij_transport_regime(0.0625, 2.5), KHANIJ_TRANSPORT_EROSION, "10·√(1/16) m/s");
+    var less: f64 = 0x4003FFFFFFFFFFFF;
+    assert_eq(khanij_transport_regime(0.0625, less), KHANIJ_TRANSPORT_TRANSPORT, "... and just less");
+    assert_eq(khanij_transport_regime(0.0, 0.0), KHANIJ_TRANSPORT_TRANSPORT, "the border of deposition");
+    var speck: f64 = 0x16687E92154EF7AC;                                        # 1e-200
+    assert_eq(khanij_transport_regime(speck, 0.0), KHANIJ_TRANSPORT_DEPOSITION, "a settling velocity below the range");
+    assert_eq(khanij_transport_regime(0.001, -5.0), KHANIJ_NONE, "a negative speed");
+    assert_eq(khanij_transport_regime(-0.001, 5.0), KHANIJ_NONE, "a negative diameter");
+    assert_eq(khanij_transport_regime(0.001, F64_NAN), KHANIJ_NONE, "a NaN");
+    assert_eq(khanij_transport_regime(F64_INFINITY, F64_INFINITY), KHANIJ_NONE, "infinity beside infinity");
+    assert_eq(khanij_transport_regime(F64_INFINITY, 1.0), KHANIJ_TRANSPORT_DEPOSITION, "a world of a grain");
+    is(khanij_hjulstrom_deposition_velocity(F64_INFINITY), F64_INFINITY, "... settles without a limit");
+    nan(khanij_hjulstrom_deposition_velocity(-1.0), "a negative diameter");
+    nan(khanij_hjulstrom_erosion_velocity(-1.0), "... in the other curve");
+    is(khanij_hjulstrom_erosion_velocity(0.000402), 10.0 * f64_sqrt(0.000402), "the root law starts at 0.4 mm");
+    # Miedema's fits to the diagram, for quartz in water of 1e-6 m²/s: 77d/(1 + 24d) for deposition, and for erosion
+    # 1.5(ν/d)^0.80 + 0.85(ν/d)^0.35 + 9.5·Rgd/(1 + 2.25·Rgd)
+    var far = 0;
+    for (var d: f64 = 0.00005; d <= 1.5; d = 1.05 * d) {
+        var laid: f64 = khanij_hjulstrom_deposition_velocity(d) * (1.0 + 24.0 * d) / (77.0 * d);
+        if (!(laid > 0.5 && laid < 2.0)) { far = far + 1; }
+    }
+    assert_eq(far, 0, "deposition is within a factor of 2 of the fit from 0.05 mm to 1.5 m");
+    for (var d: f64 = 0.000001; d <= 0.3; d = 1.05 * d) {
+        var n: f64 = 0.000001 / d;
+        var y: f64 = 1.65 * 9.81 * d;
+        var fit: f64 = 1.5 * ganita_f64_pow_cr(n, 0.8) + 0.85 * ganita_f64_pow_cr(n, 0.35) + 9.5 * y / (1.0 + 2.25 * y);
+        if (!(_khanij_abs(khanij_hjulstrom_erosion_velocity(d) / fit - 1.0) < 0.6)) { far = far + 1; }
+    }
+    assert_eq(far, 0, "... and erosion within 60 % of its own from 1 µm to 0.3 m");
+    test_group("Shields' numbers");
+    nan(khanij_shields_parameter(1.0, 900.0, 1000.0, 0.001, 9.81), "a grain that floats");
+    nan(khanij_shields_parameter(1.0, 1000.0, 1000.0, 0.001, 9.81), "... or hangs");
+    nan(khanij_shields_parameter(1.0, 2650.0, 1000.0, 0.0, 9.81), "a grain without a size");
+    nan(khanij_shields_parameter(5.0, 2650.0, 1000.0, 0.001, -9.81), "a negative gravity");
+    nan(khanij_shields_parameter(5.0, 2650.0, -1000.0, 0.001, 9.81), "a negative density");
+    nan(khanij_shields_parameter(0.0, 2650.0, 1000.0, 0.001, 0.0), "0/0");
+    is(khanij_shields_parameter(5.0, 2650.0, 1000.0, 0.001, -0.0), F64_INFINITY, "a grain without weight");
+    nan(khanij_critical_shields_parameter(0.001, 900.0, 1000.0, 0.000001, 9.81), "a grain that floats");
+    nan(khanij_critical_shields_parameter(0.001, 1000.0, 1000.0, 0.000001, 9.81), "... or hangs");
+    nan(khanij_critical_shields_parameter(F64_INFINITY, 2650.0, 1000.0, 0.000001, 0.0), "infinity times 0");
+    nan(khanij_critical_shields_parameter(0.0, 2650.0, 1000.0, 0.000001, 9.81), "a grain without a size");
+    nan(khanij_critical_shields_parameter(0.001, 2650.0, 1000.0, 0.0, 9.81), "no viscosity");
+    nan(khanij_critical_shields_parameter(0.001, 2650.0, 1000.0, 0.000001, -9.81), "a negative gravity");
+    nan(khanij_critical_shields_parameter(0.001, 2650.0, -1000.0, 0.000001, 9.81), "a negative density");
+    is(khanij_critical_shields_parameter(0.001, 2650.0, -0.0, 0.000001, 9.81), 0.055, "a fluid without density");
+    is(khanij_critical_shields_parameter(0.001, 2650.0, 1000.0, 0.000001, 0.0), 0.3, "no gravity");
+    test_group("whether a grain moves");
+    assert_eq(khanij_is_grain_mobile(5.0, 2650.0, 1000.0, 0.001, 9.81), 1, "sand under 5 Pa");
+    assert_eq(khanij_is_grain_mobile(0.1, 2650.0, 1000.0, 0.001, 9.81), 0, "... under 0.1 Pa");
+    assert_eq(khanij_is_grain_mobile(0.0, 2650.0, 1000.0, 0.001, 9.81), 0, "... in still water");
+    assert_eq(khanij_is_grain_mobile(1.0, 600.0, 1000.0, 0.01, 9.81), KHANIJ_NONE, "pumice, which floats");
+    assert_eq(khanij_is_grain_mobile(F64_NAN, 600.0, 1000.0, 0.01, 9.81), KHANIJ_NONE, "... under a NaN");
+    assert_eq(khanij_is_grain_mobile(F64_NAN, 2650.0, 1000.0, 0.001, 9.81), KHANIJ_NONE, "a NaN of shear");
+    assert_eq(khanij_is_grain_mobile(5.0, 2650.0, 1000.0, F64_NAN, 9.81), KHANIJ_NONE, "a NaN of a grain");
+    assert_eq(khanij_is_grain_mobile(5.0, 2650.0, 1000.0, 0.0, 9.81), KHANIJ_NONE, "a grain without a size");
+    assert_eq(khanij_is_grain_mobile(5.0, 2650.0, 1000.0, 0.001, -9.81), KHANIJ_NONE, "a negative gravity");
+    assert_eq(khanij_is_grain_mobile(-5.0, 2650.0, 1000.0, 0.001, 9.81), KHANIJ_NONE, "a negative shear");
+    assert_eq(khanij_is_grain_mobile(5.0, 2650.0, 0.0, 0.001, F64_INFINITY), KHANIJ_NONE, "0 times infinity");
+    # 0.1 mm of quartz starts to move at 0.1247223 Pa in water of 1 mPa·s, and at 0.1248143 in one of 1.0016 mPa·s.
+    assert_eq(khanij_is_grain_mobile(0.12472, 2650.0, 1000.0, 0.0001, 9.81), 0, "fine sand just below its threshold");
+    assert_eq(khanij_is_grain_mobile(0.12473, 2650.0, 1000.0, 0.0001, 9.81), 1, "... and just above it");
+    var tau: f64 = 0x7E37E43C8800759C;                                          # 1e300
+    var rho: f64 = 0x7FE1CCF385EBC8A0;                                          # 1e308
+    var d: f64 = 0x01A56E1FC2F8F359;                                            # 1e-300
+    assert_eq(khanij_is_grain_mobile(tau, rho, 1000.0, d, 9.81), 1, "a Shields number whose divisor overflows");
+    return 0;
+}
+
+# Whether a reaction names these compounds.
+fn reaction(i, formula: cstring, solids: cstring, dissolved: cstring): i64 {
+    var r: KhanijWeatheringReaction;
+    assert_eq(khanij_weathering_reaction_at(i, &r), KHANIJ_OK, r.parent);
+    assert_streq(r.parent_formula, formula, "... by its own formula");
+    assert_streq(r.solid_products, solids, "... and what is left of it");
+    return assert_streq(r.dissolved_ions, dissolved, "... and what the water takes");
+}
+
+# Weathering, erosion and dissolution.
+fn test_weathering(): i64 {
+    test_group("weathering");
+    var e = 0;
+    var x: f64 = 0.0;
+    nan(khanij_physical_weathering_rate(-5.0, -0.5), "two signs that cancel");
+    nan(khanij_physical_weathering_rate(20.0, 1.5), "more moisture than all");
+    nan(khanij_physical_weathering_rate(20.0, 1.001), "... if only just");
+    nan(khanij_physical_weathering_rate(F64_NAN, 0.0), "a NaN beside a 0");
+    nan(khanij_physical_weathering_rate(F64_INFINITY, 0.0), "infinity times 0");
+    is(khanij_physical_weathering_rate(80.0, 1.0), 1.0, "the model's own cap");
+    nan(khanij_chemical_weathering_rate(20.0, -1000.0), "a negative rainfall");
+    nan(khanij_chemical_weathering_rate(-300.0, 1000.0), "below absolute zero");
+    is(khanij_chemical_weathering_rate(-273.15, 1000.0), 0.0, "... which itself is an answer");
+    is(khanij_chemical_weathering_rate(45.0, 3000.0), 1.0, "the model's own caps");
+    nan(khanij_erosion_rate(50.0, 120.0, 0.0), "a slope past the vertical");
+    nan(khanij_erosion_rate(50.0, 90.1, 0.0), "... if only just");
+    nan(khanij_erosion_rate(50.0, -15.0, 0.0), "a negative slope");
+    nan(khanij_erosion_rate(-50.0, 0.0, 0.0), "a negative rainfall on level ground");
+    nan(khanij_erosion_rate(50.0, 0.0, 1.5), "more cover than all");
+    nan(khanij_erosion_rate(50.0, 15.0, 1.001), "... if only just");
+    nan(khanij_erosion_rate(F64_NAN, 0.0, 0.0), "a NaN on level ground");
+    nan(khanij_erosion_rate(F64_INFINITY, 0.0, 0.0), "infinity times 0");
+    is(khanij_erosion_rate(50.0, 90.0, 0.0), 50.0, "a cliff");
+    test_group("dissolution");
+    var huge: f64 = 0xC6293E5939A08CEA;                                         # -1e30
+    e, x = khanij_arrhenius_weathering_rate(0.0, huge, 100.0); yes(e, x, 0.0, "nothing times e^(1e27)");
+    e, x = khanij_arrhenius_weathering_rate(-0.0, 50000.0, 288.15); zero(e, x, "a factor of -0");
+    e, x = khanij_arrhenius_weathering_rate(-10000000000.0, 50000.0, 288.15); no(e, x, "a negative factor");
+    e, x = khanij_dissolution_rate(-1.0, 50000.0, 288.15); no(e, x, "... under the other name");
+    e, x = khanij_arrhenius_weathering_rate(3.0, 50000.0, F64_INFINITY); yes(e, x, 3.0, "the factor without a barrier");
+    e, x = khanij_arrhenius_weathering_rate(3.0, F64_INFINITY, 288.15); yes(e, x, 0.0, "a barrier without an end");
+    e, x = khanij_arrhenius_weathering_rate(3.0, -F64_INFINITY, 288.15); yes(e, x, F64_INFINITY, "... or below 0");
+    e, x = khanij_arrhenius_weathering_rate(F64_INFINITY, -huge, 100.0); yes(e, x, F64_INFINITY, "an endless factor");
+    e, x = khanij_arrhenius_weathering_rate(3.0, F64_INFINITY, F64_INFINITY); no(e, x, "infinity over infinity");
+    e, x = khanij_arrhenius_weathering_rate(0.0, F64_INFINITY, F64_INFINITY); no(e, x, "... for no factor too");
+    e, x = khanij_arrhenius_weathering_rate(0.0, -F64_INFINITY, 288.15); no(e, x, "0 times infinity");
+    e, x = khanij_arrhenius_weathering_rate(F64_INFINITY, F64_INFINITY, 288.15); no(e, x, "infinity times 0");
+    e, x = khanij_arrhenius_weathering_rate(0.0, F64_NAN, 288.15); no(e, x, "a NaN beside a 0");
+    e, x = khanij_dissolution_half_life(F64_INFINITY); yes(e, x, 0.0, "a mineral that is gone at once");
+    e, x = khanij_dissolution_half_life(-0.001); no(e, x, "a negative rate");
+    e, x = khanij_dissolution_half_life(F64_NAN); no(e, x, "a NaN of one");
+    nan(khanij_remaining_mineral_fraction(1.0, -0.001, 1000.0), "a negative rate");
+    nan(khanij_remaining_mineral_fraction(1.0, 0.001, -1000.0), "a negative time");
+    nan(khanij_remaining_mineral_fraction(1.0, -0.001, -1000.0), "two signs that cancel");
+    nan(khanij_remaining_mineral_fraction(-1.0, 0.001, 1000.0), "less than nothing");
+    nan(khanij_remaining_mineral_fraction(1.0, 0.0, F64_INFINITY), "0 times infinity");
+    is(khanij_remaining_mineral_fraction(0.7, 0.0, 1000.0), 0.7, "a mineral that does not dissolve");
+    is(khanij_remaining_mineral_fraction(0.7, 0.001, F64_INFINITY), 0.0, "... and one that had for ever");
+    is(khanij_remaining_mineral_fraction(F64_INFINITY, 1.0, -huge), F64_INFINITY, "a part of an endless amount");
+    nan(khanij_remaining_mineral_fraction(F64_INFINITY, 1.0, F64_INFINITY), "infinity times 0");
+    e, x = khanij_mineral_weathering_rate("gypsum", 298.15);
+    var k25: f64 = 0x3F5A925D5505CD8A;
+    yes(e, x, k25, "gypsum at 25 °C: 10^-2.79");
+    e, x = khanij_mineral_weathering_rate("Gypsum", 288.15); no(e, x, "... and no energy to go elsewhere with");
+    e, x = khanij_mineral_weathering_rate("Olivine", 298.15);
+    assert(_khanij_abs(x * 43651583224.01661 - 1.0) < 0.00000000000001, "olivine at 25 °C: 10^-10.64");
+    e, x = khanij_mineral_weathering_rate("gypsum", F64_INFINITY); no(e, x, "gypsum in endless heat");
+    e, x = khanij_mineral_weathering_rate(0, 298.15);
+    assert_eq(e, KHANIJ_ERR_NOT_FOUND, "no name");
+    test_group("the reactions, by their mass balance");
+    reaction(0, "KAlSi3O8(s)", "Kaolinite (clay)", "K⁺,HCO₃⁻,H₄SiO₄");
+    reaction(1, "CaCO3(s)", "", "Ca²⁺,HCO₃⁻");
+    reaction(2, "FeS2(s)", "Limonite (iron oxide)", "Fe²⁺,SO₄²⁻,H⁺");
+    reaction(3, "Mg2SiO4(s)", "Goethite,Smectite", "Mg²⁺,HCO₃⁻,H₄SiO₄");
+    reaction(4, "NaCl(s)", "", "Na⁺,Cl⁻");
+    reaction(5, "CaSO4·2H2O(s)", "", "Ca²⁺,SO₄²⁻");
+    var r: KhanijWeatheringReaction;
+    r.parent = "x";
+    assert_eq(khanij_weathering_reaction_at(-1, &r), KHANIJ_ERR_NOT_FOUND, "no reaction -1");
+    assert_eq(khanij_weathering_reaction_at(6, &r), KHANIJ_ERR_NOT_FOUND, "... nor 6");
+    assert_eq(khanij_weathering_reaction(0, &r), KHANIJ_ERR_NOT_FOUND, "... nor one without a name");
+    assert_streq(r.parent, "x", "... each leaves the struct as it was");
+    return 0;
+}
+
+# What every reader of the air says to a state that khanij_atmosphere_init refuses.
+fn no_air(s: *KhanijAtmosphere, what: cstring): i64 {
+    nan(khanij_physical_weathering_from_climate(s), what);
+    nan(khanij_chemical_weathering_from_climate(s), "... to chemical weathering");
+    nan(khanij_erosion_from_climate(s, 10.0, 0.5), "... to erosion");
+    nan(khanij_freeze_thaw_cycles(s), "... to freezing and thawing");
+    return nan(khanij_weathering_intensity(s), "... to the two together");
+}
+
+# The state of the air: what is refused, and what is left in its place.
+fn test_air(): i64 {
+    test_group("air");
+    var s: KhanijAtmosphere;
+    assert_eq(khanij_atmosphere_init(&s, 288.0, 0.0, 0.0, -400.0), KHANIJ_OK, "dry, in a vacuum, below the sea");
+    assert_eq(khanij_atmosphere_init(&s, 288.0, -5.0, 50.0, 0.0), KHANIJ_ERR_DOMAIN, "a negative pressure");
+    assert_eq(khanij_atmosphere_init(&s, 288.0, 101325.0, -5.0, 0.0), KHANIJ_ERR_DOMAIN, "a negative humidity");
+    assert_eq(khanij_atmosphere_init(&s, 288.0, 101325.0, F64_NAN, 0.0), KHANIJ_ERR_DOMAIN, "a NaN of it");
+    assert_eq(khanij_atmosphere_init(&s, F64_NAN, 101325.0, 50.0, 0.0), KHANIJ_ERR_DOMAIN, "a NaN of heat");
+    assert_eq(khanij_atmosphere_init(&s, 288.0, F64_NAN, 50.0, 0.0), KHANIJ_ERR_DOMAIN, "a NaN of pressure");
+    assert_eq(khanij_atmosphere_init(&s, 288.0, 101325.0, 50.0, F64_NAN), KHANIJ_ERR_DOMAIN, "a NaN of height");
+    assert(s.temperature_k == 288.0 && s.pressure_pa == 0.0 && s.humidity_percent == 0.0 && s.altitude_m == -400.0,
+      "... each leaves the state as it was");
+    s.humidity_percent = 150.0; no_air(&s, "a humidity of 150 %, written past the check");
+    s.humidity_percent = -50.0; no_air(&s, "one of -50 %");
+    s.humidity_percent = 50.0;
+    s.temperature_k = -1.0; no_air(&s, "below absolute zero");
+    return 0;
+}
+
+# Plates, ridges and slabs.
+fn test_plates(): i64 {
+    test_group("plates");
+    var p: KhanijEulerPole;
+    p.latitude_deg = 50.0; p.longitude_deg = -75.0; p.omega_deg_per_myr = -0.5;
+    is(khanij_plate_velocity(&p, 90.0), khanij_plate_max_velocity(&p), "the greatest velocity is 90° from the pole");
+    assert(khanij_plate_max_velocity(&p) < -55.0, "... and has the sign of the rotation");
+    is(khanij_plate_velocity(&p, 180.0), 0.0, "the other pole stands still");
+    nan(khanij_plate_velocity(&p, 200.0), "no point is 200° from another");
+    nan(khanij_plate_velocity(&p, 180.1), "... nor 180.1°");
+    nan(khanij_plate_velocity(&p, -1.0), "... nor -1°");
+    nan(khanij_full_spreading_rate(-1.0), "a negative rate");
+    assert_eq(khanij_classify_ridge(160.0), KHANIJ_RIDGE_FAST, "160 mm/yr is fast (Seton et al. 2020)");
+    assert_eq(khanij_classify_ridge(180.0), KHANIJ_RIDGE_ULTRA_FAST, "... 180 is more than that");
+    var z: KhanijSubductionZone;
+    z.convergence_rate_mm_yr = 50.0; z.plate_age_ma = 100.0;
+    z.dip_deg = 90.0; is(khanij_slab_depth(&z, 0.0), 0.0, "every slab starts at the trench");
+    nan(khanij_slab_depth(&z, -100.0), "no slab lies seaward of it");
+    z.dip_deg = 225.0; nan(khanij_slab_depth(&z, 100.0), "a dip of 225°");
+    z.dip_deg = 100.0; nan(khanij_slab_depth(&z, 0.0), "one of 100° at the trench");
+    z.dip_deg = 90.1; nan(khanij_slab_depth(&z, 100.0), "one of 90.1°");
+    z.dip_deg = -30.0; nan(khanij_slab_depth(&z, 100.0), "one of -30°");
+    z.dip_deg = F64_NAN; nan(khanij_slab_depth(&z, 0.0), "a NaN at the trench");
+    z.dip_deg = 0.0; nan(khanij_slab_depth(&z, F64_INFINITY), "0 times infinity");
+    nan(khanij_estimated_slab_dip(-1.0), "a negative age");
+    is(khanij_estimated_slab_dip(0.0), 30.0, "a new plate");
+    is(khanij_estimated_slab_dip(200.0), 80.0, "the model's own cap");
+    nan(khanij_ocean_floor_age(-100.0, 25.0), "a negative distance");
+    nan(khanij_ocean_floor_age(-100.0, -25.0), "two signs that cancel");
+    nan(khanij_ocean_floor_age(0.0, 0.0), "0/0");
+    is(khanij_ocean_floor_age(100.0, -0.0), F64_INFINITY, "a rate of -0");
+    return 0;
+}
+
+var odd: f64[8];
+
+# Asks a function of n plain numbers about a NaN that is not F64_NAN in the place of each: the answer is F64_NAN.
+fn each(f, n, a: f64, b: f64, c: f64, d: f64, e: f64, what: cstring): i64 {
+    for (var i = 0; i < n; i = i + 1) {
+        odd[0] = a; odd[1] = b; odd[2] = c; odd[3] = d; odd[4] = e;
+        store64(&odd + 8 * i, 0xFFF8000000000001);
+        var p: *i64 = &odd;
+        var r = 0;
+        if (n == 1) { r = fncall1(f, p[0]); }
+        if (n == 2) { r = fncall2(f, p[0], p[1]); }
+        if (n == 3) { r = fncall3(f, p[0], p[1], p[2]); }
+        if (n == 4) { r = fncall4(f, p[0], p[1], p[2], p[3]); }
+        if (n == 5) { r = fncall5(f, p[0], p[1], p[2], p[3], p[4]); }
+        assert_eq(r, 0x7FF8000000000000, what);
+    }
+    return 0;
+}
+
+# A NaN has the same bits on every target, whatever the argument's were.
+fn test_bits(): i64 {
+    test_group("the bits of a NaN");
+    var o: f64 = 0.0;
+    each(&khanij_stokes_settling_velocity, 5, 2650.0, 1000.0, 0.00001, 0.001, 9.81, "settling");
+    each(&khanij_buoyancy_force, 3, 1000.0, 9.81, 1.0, o, o, "buoyancy");
+    each(&khanij_sediment_drag_force, 4, 1000.0, 1.0, 0.47, 0.01, o, "drag");
+    each(&khanij_darcy_flow, 3, 0.001, 0.01, 1.0, o, o, "Darcy");
+    each(&khanij_well_function, 1, 1.0, o, o, o, o, "W");
+    each(&khanij_theis_drawdown, 5, 0.01, 0.001, 0.0001, 10.0, 86400.0, "Theis");
+    each(&khanij_cooper_jacob_drawdown, 5, 0.01, 0.001, 0.0001, 10.0, 86400.0, "Cooper and Jacob");
+    each(&khanij_radius_of_influence, 3, 0.001, 0.0001, 86400.0, o, o, "the radius of influence");
+    each(&khanij_hjulstrom_erosion_velocity, 1, 0.001, o, o, o, o, "erosion's curve");
+    each(&khanij_hjulstrom_deposition_velocity, 1, 0.001, o, o, o, o, "deposition's");
+    each(&khanij_shields_parameter, 5, 1.0, 2650.0, 1000.0, 0.001, 9.81, "Shields");
+    each(&khanij_critical_shields_parameter, 5, 0.001, 2650.0, 1000.0, 0.000001, 9.81, "the critical value");
+    each(&khanij_physical_weathering_rate, 2, 20.0, 0.5, o, o, o, "physical weathering");
+    each(&khanij_chemical_weathering_rate, 2, 20.0, 1000.0, o, o, o, "chemical weathering");
+    each(&khanij_erosion_rate, 3, 50.0, 10.0, 0.5, o, o, "erosion");
+    each(&khanij_remaining_mineral_fraction, 3, 1.0, 0.001, 100.0, o, o, "what is left");
+    each(&khanij_full_spreading_rate, 1, 20.0, o, o, o, o, "spreading");
+    each(&khanij_estimated_slab_dip, 1, 50.0, o, o, o, o, "a slab's dip");
+    each(&khanij_ocean_floor_age, 2, 100.0, 20.0, o, o, o, "the sea floor's age");
+    each(&khanij_lithosphere_thickness, 1, 50.0, o, o, o, o, "the lithosphere");
+    each(&khanij_ocean_depth, 1, 50.0, o, o, o, o, "the sea's depth");
+    var p: KhanijEulerPole;
+    p.latitude_deg = 0.0; p.longitude_deg = 0.0; p.omega_deg_per_myr = 0xFFF8000000000001;
+    nan(khanij_plate_velocity(&p, 90.0), "a plate's velocity");
+    nan(khanij_plate_max_velocity(&p), "... and its greatest");
+    p.omega_deg_per_myr = F64_INFINITY;
+    nan(khanij_plate_velocity(&p, 0.0), "infinity times 0");
+    return 0;
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_constants();
+    test_fluids();
+    test_grains();
+    test_wells();
+    test_transport();
+    test_weathering();
+    test_air();
+    test_plates();
+    test_bits();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

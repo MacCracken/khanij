@@ -1,6 +1,8 @@
 # hydrothermal.cyr — alteration zones and ore precipitation around an intrusion. The zoning is by temperature alone; in
 # a porphyry system it also depends on pH and the fluid/rock ratio (Seedorff et al. 2005; Sillitoe 2010).
 
+# The state of a fluid at a point distance_m from the intrusion's contact: its temperature, K, its pressure, Pa, and
+# flow_rate, its Darcy flux (specific discharge), m/s.
 struct KhanijHydrothermalConditions { temperature_k: f64; pressure_pa: f64; distance_m: f64; flow_rate: f64; }
 
 enum KhanijAlterationZone {
@@ -11,59 +13,64 @@ enum KhanijAlterationZone {
     KHANIJ_ALTERATION_UNALTERED = 4;
 }
 
-# The alteration zone at a temperature; KHANIJ_NONE for a NaN.
+# The alteration zone at a temperature; KHANIJ_NONE for a NaN or a temperature below absolute zero.
 #must_use
 #pure
 fn khanij_classify_alteration(temperature_c: f64): i64 {
+    if (!(temperature_c >= -KHANIJ_ZERO_CELSIUS_K)) { return KHANIJ_NONE; }
     if (temperature_c > 500.0) { return KHANIJ_ALTERATION_POTASSIC; }
     if (temperature_c > 350.0) { return KHANIJ_ALTERATION_PHYLLIC; }
     if (temperature_c > 250.0) { return KHANIJ_ALTERATION_ARGILLIC; }
     if (temperature_c > 150.0) { return KHANIJ_ALTERATION_PROPYLITIC; }
-    if (temperature_c <= 150.0) { return KHANIJ_ALTERATION_UNALTERED; }
-    return KHANIJ_NONE;
+    return KHANIJ_ALTERATION_UNALTERED;
 }
 
 # A relative solubility, 0 to 1 (simplified): 1 − e^(−(T − T_p)/200) above the metal's precipitation temperature, 0
-# below.
+# below. A NaN for a temperature below absolute zero.
 #must_use
 fn khanij_metal_solubility(temperature_c: f64, precipitation_temp_c: f64): f64 {
-    if (temperature_c <= precipitation_temp_c) { return 0.0; }
+    if (!(temperature_c >= -KHANIJ_ZERO_CELSIUS_K) || !(precipitation_temp_c >= -KHANIJ_ZERO_CELSIUS_K)) {
+        return F64_NAN;
+    }
+    if (temperature_c < precipitation_temp_c) { return 0.0; }
     var x: f64 = (temperature_c - precipitation_temp_c) / 200.0;
-    return 0.0 - ganita_f64_expm1_cr(-x);
+    return _khanij_number(0.0 - ganita_f64_expm1_cr(-x));
 }
 
-# A relative precipitation rate, 0 to 1: a Gaussian of σ = 30 °C about the precipitation temperature.
+# A relative precipitation rate, 0 to 1 (simplified): a Gaussian of σ = 30 °C about the precipitation temperature. A NaN
+# for a temperature below absolute zero.
 #must_use
 fn khanij_precipitation_rate(temperature_c: f64, precipitation_temp_c: f64): f64 {
+    if (!(temperature_c >= -KHANIJ_ZERO_CELSIUS_K) || !(precipitation_temp_c >= -KHANIJ_ZERO_CELSIUS_K)) {
+        return F64_NAN;
+    }
     var dh, dl = _khanij_two_sum(temperature_c, -precipitation_temp_c);
     var sh, sl = _khanij_dd_mul(dh, dl, dh, dl);
     var h, l = _khanij_dd_div(sh, sl, -1800.0, 0.0);
-    return _khanij_exp_dd(h, l);
+    return _khanij_number(_khanij_exp_dd(h, l));
 }
 
-# An estimated ore grade, 0 to 1: the background grade × (1 + precipitation rate × flux factor × trap factor), where the
-# flux (Darcy, m/s) counts in units of 1e-6 up to 10 and the porosity ×5. Negative flux, porosity or background count as
-# 0; a NaN gives a NaN.
+# An estimated ore grade, 0 to 1 (simplified): the background grade × (1 + precipitation rate × flux factor × trap
+# factor), at most 1. The flux is the size of the Darcy flux, m/s, which counts in units of 1e-6 up to 10, and the trap
+# factor is 5 × the porosity. A NaN for a negative flux, a porosity or a background grade outside 0 to 1, or a
+# temperature below absolute zero.
 #must_use
 fn khanij_estimated_ore_grade(fluid_flux: f64, temperature_c: f64, precipitation_temp_c: f64, porosity: f64,
     background_grade: f64): f64 {
-    var sum: f64 = fluid_flux + temperature_c + precipitation_temp_c + porosity + background_grade;
-    if (_khanij_nan(sum) == 1) {
-        # ∞ − ∞ is not a NaN among the arguments
-        if (_khanij_nan(fluid_flux) + _khanij_nan(temperature_c) + _khanij_nan(precipitation_temp_c)
-            + _khanij_nan(porosity)
-            + _khanij_nan(background_grade) > 0) { return F64_NAN; }
+    if (!(fluid_flux >= 0.0) || !(porosity >= 0.0 && porosity <= 1.0)
+        || !(background_grade >= 0.0 && background_grade <= 1.0)) {
+        return F64_NAN;
     }
     var flux: f64 = _khanij_clamp(fluid_flux * 1000000.0, 0.0, 10.0);
-    var trap: f64 = 5.0 * _khanij_clamp(porosity, 0.0, 1.0);
+    var trap: f64 = 5.0 * porosity;
     var gain: f64 = khanij_precipitation_rate(temperature_c, precipitation_temp_c) * flux * trap;
-    var bg: f64 = _khanij_clamp(background_grade, 0.0, F64_INFINITY);
-    var g: f64 = bg * (1.0 + gain);
+    var g: f64 = background_grade * (1.0 + gain);
     if (g > 1.0) { return 1.0; }
-    return g;
+    return _khanij_number(g);
 }
 
-# Typical precipitation temperatures, °C.
+# Typical precipitation temperatures, °C: round numbers for the indices above and not measurements, since a metal
+# precipitates over a range that differs from one deposit to another.
 const KHANIJ_PRECIPITATION_GOLD = 300.0;
 const KHANIJ_PRECIPITATION_COPPER = 350.0;
 const KHANIJ_PRECIPITATION_SILVER = 250.0;

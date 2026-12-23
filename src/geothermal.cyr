@@ -1,58 +1,91 @@
 # geothermal.cyr — heat flow, geotherms, metamorphic facies and cooling intrusions.
 
-# Fourier's law: the heat flow k·A·(T_deep − T_surface)/z, W, through an area over a depth z. KHANIJ_ERR_DOMAIN for an
-# argument that is not finite, a negative conductivity or area, or a depth that is not positive.
+# Fourier's law: the heat flow k·A·(T_deep − T_surface)/z, W, through an area over a depth z, for temperatures in K.
+# KHANIJ_ERR_DOMAIN for a negative conductivity, area or temperature, or a depth that is not positive.
 #must_use
 fn khanij_heat_flux(conductivity: f64, area: f64, t_deep: f64, t_surface: f64, depth: f64): (i64, f64) {
-    if (_khanij_finite(conductivity) == 0 || _khanij_finite(area) == 0 || _khanij_finite(t_deep) == 0
-        || _khanij_finite(t_surface) == 0 || _khanij_positive(depth) == 0 || conductivity < 0.0 || area < 0.0) {
+    if (!(conductivity >= 0.0) || !(area >= 0.0) || !(t_deep >= 0.0) || !(t_surface >= 0.0) || !(depth > 0.0)) {
         return (KHANIJ_ERR_DOMAIN, F64_NAN);
     }
-    var q: f64 = conductivity * area * (t_deep - t_surface) / depth;
-    return (KHANIJ_OK, q);
+    var p: f64[3];
+    var q: f64[1];
+    p[0] = conductivity; p[1] = area; p[2] = t_deep - t_surface;
+    q[0] = depth;
+    var x: f64 = _khanij_ratio(&p, 3, &q, 1);
+    if (x != x) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }        # 0·∞, ∞ − ∞ or ∞/∞
+    return (KHANIJ_OK, x);
 }
 
-# The temperature at a depth on a linear geotherm: T₀ + gradient × depth.
+# The temperature at a depth on a linear geotherm, K: T₀ + gradient × depth. A NaN for a negative depth, and for a
+# surface or a result below absolute zero.
 #must_use
 #pure
 fn khanij_temperature_at_depth(surface_temp_k: f64, gradient_k_per_m: f64, depth_m: f64): f64 {
-    return f64_fma(gradient_k_per_m, depth_m, surface_temp_k);
+    if (!(surface_temp_k >= 0.0) || !(depth_m >= 0.0)) { return F64_NAN; }
+    var t: f64 = f64_fma(gradient_k_per_m, depth_m, surface_temp_k + 0.0);
+    if (!(t >= 0.0) || load64(&t) < 0) { return F64_NAN; }      # −0: below 0, by less than a double holds
+    return t;
 }
 
 # The thermal diffusivity k/(ρ·c), m²/s. KHANIJ_ERR_DOMAIN for a negative conductivity, or a density or specific heat
 # that is not positive.
 #must_use
 fn khanij_rock_thermal_diffusivity(conductivity: f64, density: f64, specific_heat: f64): (i64, f64) {
-    if (_khanij_finite(conductivity) == 0 || conductivity < 0.0 || _khanij_positive(density) == 0
-        || _khanij_positive(specific_heat) == 0) {
+    if (!(conductivity >= 0.0) || !(density > 0.0) || !(specific_heat > 0.0)) {
         return (KHANIJ_ERR_DOMAIN, F64_NAN);
     }
-    var a: f64 = conductivity / density / specific_heat;
+    var k, e = _khanij_split(conductivity);
+    var r, f = _khanij_split(density);
+    var c, g = _khanij_split(specific_heat);
+    var a: f64 = _khanij_join(k / r / c, e - f - g);
+    if (a != a) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }        # ∞/∞
     return (KHANIJ_OK, a);
 }
 
-# The heat m·c·ΔT a rock takes up, J.
+# The heat m·c·ΔT a rock takes up, J: negative when it cools. A NaN for a negative mass or specific heat.
 #must_use
 #pure
-fn khanij_heat_stored(mass_kg: f64, specific_heat: f64, delta_t: f64): f64 { return mass_kg * specific_heat * delta_t; }
+fn khanij_heat_stored(mass_kg: f64, specific_heat: f64, delta_t: f64): f64 {
+    if (!(mass_kg >= 0.0) || !(specific_heat >= 0.0)) { return F64_NAN; }
+    var p: f64[3];
+    var q: f64[1];
+    p[0] = mass_kg; p[1] = specific_heat; p[2] = delta_t;
+    return _khanij_number(_khanij_ratio(&p, 3, &q, 0));
+}
 
-# The lithostatic pressure ρ·g·z, Pa.
+# The lithostatic pressure ρ·g·z, Pa. A NaN for a negative argument.
 #must_use
 #pure
-fn khanij_lithostatic_pressure(density: f64, gravity: f64, depth_m: f64): f64 { return density * gravity * depth_m; }
+fn khanij_lithostatic_pressure(density: f64, gravity: f64, depth_m: f64): f64 {
+    if (!(density >= 0.0) || !(gravity >= 0.0) || !(depth_m >= 0.0)) { return F64_NAN; }
+    var p: f64[3];
+    var q: f64[1];
+    p[0] = density; p[1] = gravity; p[2] = depth_m;
+    return _khanij_number(_khanij_ratio(&p, 3, &q, 0));
+}
 
-# Gibbs' energy H − T·S, J.
+# Gibbs' energy H − T·S, J, at T in K. A NaN below absolute zero.
 #must_use
 #pure
 fn khanij_gibbs_energy(enthalpy: f64, temperature: f64, entropy: f64): f64 {
-    return f64_fma(-temperature, entropy, enthalpy);
+    if (!(temperature >= 0.0)) { return F64_NAN; }
+    return _khanij_number(f64_fma(-temperature, entropy, enthalpy));
 }
 
-# 1 when ΔH − T·ΔS < 0.
+# 1 when ΔH − T·ΔS < 0, at T in K, and 0 when it is not. KHANIJ_NONE for a NaN or a temperature below absolute zero: it
+# is true in a bare `if`, so compare the answer with 1.
 #must_use
 #pure
 fn khanij_is_spontaneous(delta_h: f64, temperature: f64, delta_s: f64): i64 {
-    if (khanij_gibbs_energy(delta_h, temperature, delta_s) < 0.0) { return 1; }
+    var g: f64 = khanij_gibbs_energy(delta_h, temperature, delta_s);
+    if (g != g) { return KHANIJ_NONE; }
+    if (g == 0.0) {                             # 0, or below the range: then the difference scaled up has the sign
+        var h, eh = _khanij_split(delta_h);
+        var t, et = _khanij_split(temperature);
+        var s, es = _khanij_split(delta_s);
+        g = f64_fma(-t, s, _khanij_join(h, eh - et - es));
+    }
+    if (g < 0.0) { return 1; }
     return 0;
 }
 
@@ -60,13 +93,14 @@ fn khanij_is_spontaneous(delta_h: f64, temperature: f64, delta_s: f64): i64 {
 # temperature, or a volume that is not positive.
 #must_use
 fn khanij_volatile_pressure(moles: f64, temperature_k: f64, volume_m3: f64): (i64, f64) {
-    if (_khanij_finite(moles) == 0 || _khanij_finite(temperature_k) == 0 || _khanij_positive(volume_m3) == 0
-        || moles < 0.0
-        || temperature_k < 0.0) {
-        return (KHANIJ_ERR_DOMAIN, F64_NAN);
-    }
-    var p: f64 = moles * KHANIJ_GAS_CONSTANT * temperature_k / volume_m3;
-    return (KHANIJ_OK, p);
+    if (!(moles >= 0.0) || !(temperature_k >= 0.0) || !(volume_m3 > 0.0)) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    var p: f64[3];
+    var q: f64[1];
+    p[0] = moles; p[1] = KHANIJ_GAS_CONSTANT; p[2] = temperature_k;
+    q[0] = volume_m3;
+    var x: f64 = _khanij_ratio(&p, 3, &q, 1);
+    if (x != x) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }        # 0·∞ or ∞/∞
+    return (KHANIJ_OK, x);
 }
 
 enum KhanijMetamorphicFacies {
@@ -82,11 +116,12 @@ enum KhanijMetamorphicFacies {
 
 # The metamorphic facies at a temperature and pressure (simplified): straight boundaries, tried in the order eclogite,
 # blueschist, hornfels, then by temperature. Real boundaries are curved reaction zones (Spear 1993): 800 °C at 1.3 GPa
-# is high-pressure granulite in most grids and eclogite here. KHANIJ_NONE for a NaN.
+# is high-pressure granulite in most grids and eclogite here. KHANIJ_NONE for a NaN, a temperature below absolute zero
+# or a negative pressure.
 #must_use
 #pure
 fn khanij_classify_facies(temperature_c: f64, pressure_gpa: f64): i64 {
-    if (_khanij_nan(temperature_c) == 1 || _khanij_nan(pressure_gpa) == 1) { return KHANIJ_NONE; }
+    if (!(temperature_c >= -KHANIJ_ZERO_CELSIUS_K) || !(pressure_gpa >= 0.0)) { return KHANIJ_NONE; }
     if (pressure_gpa > 1.2 && temperature_c > 450.0) { return KHANIJ_FACIES_ECLOGITE; }
     if (pressure_gpa > 0.6 && temperature_c < 500.0) { return KHANIJ_FACIES_BLUESCHIST; }
     if (temperature_c > 500.0 && pressure_gpa < 0.3) { return KHANIJ_FACIES_CONTACT_HORNFELS; }
@@ -96,28 +131,70 @@ fn khanij_classify_facies(temperature_c: f64, pressure_gpa: f64): i64 {
     return KHANIJ_FACIES_ZEOLITE;
 }
 
-# The facies at a depth in km, for a gradient in °C/km, a surface temperature in °C and a mean density in kg/m³.
+# The facies at a depth in km, for a gradient in °C/km, a surface temperature in °C and a mean density in kg/m³
+# (simplified, as khanij_classify_facies). KHANIJ_NONE for a NaN, a negative depth or density, or a temperature below
+# absolute zero.
 #must_use
 fn khanij_facies_at_depth(depth_km: f64, gradient_c_per_km: f64, surface_temp_c: f64, rock_density: f64): i64 {
+    if (!(depth_km >= 0.0) || !(rock_density >= 0.0) || !(surface_temp_c >= -KHANIJ_ZERO_CELSIUS_K)) {
+        return KHANIJ_NONE;
+    }
     var t: f64 = f64_fma(gradient_c_per_km, depth_km, surface_temp_c);
-    var p: f64 = rock_density * KHANIJ_STANDARD_GRAVITY * depth_km / 1000000.0;
-    return khanij_classify_facies(t, p);
+    var p: f64[3];
+    var q: f64[1];
+    p[0] = rock_density; p[1] = KHANIJ_STANDARD_GRAVITY; p[2] = depth_km;
+    q[0] = 1000000.0;
+    return khanij_classify_facies(t, _khanij_ratio(&p, 3, &q, 1));
 }
 
 # ── a cooling sheet (Jaeger 1964) ───────────────────────────────────────────────────────────────────────────────────
 
 const _KHANIJ_TWO_OVER_SQRT_PI = 1.1283791670955126;
 
+# erfc z as m·2^e for z ≥ 26, where a double soon has too few digits for it: e^(−z²)/(z√π)·(1 − x + 3x² − 15x³ + …),
+# x = 1/(2z²) (DLMF 7.12.1). The first term left out is below 2^-60.
+#must_use
+fn _khanij_erfc_split(z: f64): (f64, i64) {
+    var h, l = _khanij_two_prod(z, z);
+    var x: f64 = 0.5 / h;
+    var sum: f64 = 1.0;
+    var i = 13;
+    while (i > 0) { sum = 1.0 - f64_from(i) * x * sum; i = i - 2; }
+    var m, e = _khanij_exp_split(-h, -l);
+    return (m * sum * (0.5 * _KHANIJ_TWO_OVER_SQRT_PI) / z, e);
+}
+
 # The temperature at the centre of a sheet of half-width a, `time_seconds` after it was emplaced in country rock of the
-# same diffusivity κ, without latent heat, K: T_c + (T_m − T_c)·erf(z), z = a/(2√(κt)). The magma's temperature at t ≤
-# 0; a NaN for a half-width or diffusivity that is not positive.
+# same conductivity and the same diffusivity κ, without latent heat, K: T_c + (T_m − T_c)·erf(z), z = a/(2√(κt)). The
+# magma's temperature at t = 0. A NaN for a negative temperature or time, or a half-width or diffusivity that is not
+# positive.
 #must_use
 fn khanij_intrusion_cooling(magma_temp_k: f64, country_temp_k: f64, half_width_m: f64, diffusivity_m2_s: f64,
     time_seconds: f64): f64 {
-    if (!(half_width_m > 0.0) || !(diffusivity_m2_s > 0.0) || _khanij_nan(time_seconds) == 1) { return F64_NAN; }
-    if (time_seconds <= 0.0) { return magma_temp_k; }
-    var z: f64 = half_width_m / (2.0 * f64_sqrt(diffusivity_m2_s * time_seconds));
-    return magma_temp_k * _khanij_cm_erf(z) + country_temp_k * _khanij_cm_erfc(z);
+    if (!(magma_temp_k >= 0.0) || !(country_temp_k >= 0.0) || !(half_width_m > 0.0) || !(diffusivity_m2_s > 0.0)
+        || !(time_seconds >= 0.0)) {
+        return F64_NAN;
+    }
+    if (time_seconds == 0.0) { return magma_temp_k; }
+    if (country_temp_k == F64_INFINITY && _khanij_finite(half_width_m) == 1) { return country_temp_k; }
+    var k, e = _khanij_split(diffusivity_m2_s);
+    var t, f = _khanij_split(time_seconds);
+    var am, ae = _khanij_split(half_width_m);
+    var odd = (e + f) & 1;                      # √(κt) as rm·2^((e + f − odd)/2)
+    var rm: f64 = _khanij_root(k * t, odd);
+    var zm: f64 = am / (2.0 * rm);
+    var ze = ae - (e + f - odd) / 2;
+    if (ze < 0 - 900 && am != F64_INFINITY) {   # erf z is 2z/√π, perhaps below the range, and erfc z is 1
+        var mm, me = _khanij_split(magma_temp_k);
+        return _khanij_number(_khanij_join(mm * zm * _KHANIJ_TWO_OVER_SQRT_PI, me + ze) + country_temp_k);
+    }
+    var z: f64 = _khanij_join(zm, ze);
+    if (z < 26.0) {
+        return _khanij_number(magma_temp_k * _khanij_cm_erf(z) + country_temp_k * _khanij_cm_erfc(z));
+    }
+    var cm, ce = _khanij_split(country_temp_k);         # erf z is 1, and erfc z may be below the range
+    var fm, fe = _khanij_erfc_split(z);
+    return _khanij_number(magma_temp_k + _khanij_join(cm * fm, ce + fe));
 }
 
 # x > 0 with erf x = p, given q = 1 − p as well; 0 < p, q < 1. Newton's steps, on erf below a half and on erfc above it.
@@ -134,35 +211,54 @@ fn _khanij_erf_inv(p: f64, q: f64): f64 {
         if (p > 0.5) { miss = q - _khanij_cm_erfc(x); }
         var step: f64 = miss / (_KHANIJ_TWO_OVER_SQRT_PI * ganita_f64_exp_cr(-(x * x)));
         x = x - step;
-        if (_khanij_abs(step) <= 0.00000001 * x) { return x; }      # the next step is below 1e-16
+        if (_khanij_abs(step) <= 0.00000001 * x) { return x; }      # the next step is below 1e-16·x² of x
         i = i + 1;
     }
     return x;
 }
 
 # The time for that centre to cool to a target, s: a²/(4κx²), erf x = (T − T_c)/(T_m − T_c). KHANIJ_ERR_DOMAIN when the
-# target is not strictly between the two temperatures, or the half-width or diffusivity is not positive.
+# target is not strictly between the two temperatures, a temperature is negative, or the half-width or diffusivity is
+# not positive. ∞ when the time is above the range of a double.
 #must_use
 fn khanij_intrusion_cooling_time(magma_temp_k: f64, country_temp_k: f64, target_temp_k: f64, half_width_m: f64,
     diffusivity_m2_s: f64): (i64, f64) {
-    if (!(target_temp_k > country_temp_k && target_temp_k < magma_temp_k) || !(half_width_m > 0.0)
-        || !(diffusivity_m2_s > 0.0)) {
+    if (!(country_temp_k >= 0.0 && target_temp_k > country_temp_k && target_temp_k < magma_temp_k)
+        || !(half_width_m > 0.0) || !(diffusivity_m2_s > 0.0)
+        || (half_width_m == F64_INFINITY && diffusivity_m2_s == F64_INFINITY)
+        || (magma_temp_k == F64_INFINITY && diffusivity_m2_s == F64_INFINITY)) {
         return (KHANIJ_ERR_DOMAIN, F64_NAN);
     }
+    if (magma_temp_k == F64_INFINITY) { return (KHANIJ_OK, F64_INFINITY); }
     var all: f64 = magma_temp_k - country_temp_k;
+    var gm, ge = _khanij_split(target_temp_k - country_temp_k);
+    var wm, we = _khanij_split(all);
+    if (ge - we < 0 - 900) {                    # erf x = 2x/√π: x = (√π/2)·(T − T_c)/(T_m − T_c), or below the range
+        var hm, he = _khanij_split(half_width_m);
+        var dm, de = _khanij_split(diffusivity_m2_s);
+        var r: f64 = hm * _KHANIJ_TWO_OVER_SQRT_PI * wm / (2.0 * gm);
+        return (KHANIJ_OK, _khanij_join(r * r / dm, 2 * (he + we - ge) - de));
+    }
     var x: f64 = _khanij_erf_inv((target_temp_k - country_temp_k) / all, (magma_temp_k - target_temp_k) / all);
-    var y: f64 = half_width_m / (2.0 * x);
-    var t: f64 = y * y / diffusivity_m2_s;
-    if (_khanij_finite(t) == 0) { return (KHANIJ_ERR_DOMAIN, F64_NAN); }
+    var a, e = _khanij_split(half_width_m);
+    var b, f = _khanij_split(x);
+    var k, g = _khanij_split(diffusivity_m2_s);
+    var y: f64 = a / (2.0 * b);
+    var t: f64 = _khanij_join(y * y / k, 2 * (e - f) - g);
     return (KHANIJ_OK, t);
 }
+
+# e^(−1/2)·√(2/π), the limit of share·s below for a great s.
+const _KHANIJ_FAR_SHARE = 0.4839414490382867;
 
 # (erf((2 + s)v) − erf(s·v))/2 with v² = ln(1 + 2/s)/(4(1 + s)): the peak share of a sheet's heat at s half-widths from
 # it. From s = 1 on the two erfs are close, so there the difference is the integral of e^(−t²) between their arguments:
 # (2v/√π)·e^(−(1+s)²v²)·∫₀¹ cosh(c·x)·e^(−v²x²) dx, c = ln(1 + 2/s)/2, whose series has terms that do not cancel.
 #must_use
 fn _khanij_aureole_share(s: f64): f64 {
-    if (s > 1000000000000000000.0) { return 0.48394144903828673 / s; }      # e^(−1/2)·√(2/π), the limit of share·s
+    if (s > 1000000000000000000.0) { return _KHANIJ_FAR_SHARE / s; }
+    var least: f64 = 0x0170000000000000;        # 2^-1000: here the first erf is 1 and the other below 2^-990
+    if (s < least) { return 0.5; }
     var ln: f64 = ganita_f64_log1p_cr(2.0 / s);
     if (s < 1.0) {
         var u: f64 = f64_sqrt(ln / (4.0 * (1.0 + s)));
@@ -170,21 +266,23 @@ fn _khanij_aureole_share(s: f64): f64 {
     }
     var v2: f64 = ln / (4.0 * (1.0 + s));
     var c2: f64 = ln * ln / 4.0;
+    var c: f64[11];                         # c^(2i)/(2i)! and (−v²)^j/j!
+    var w: f64[11];
+    c[0] = 1.0;
+    w[0] = 1.0;
+    var k = 1;
+    while (k <= 10) {
+        c[k] = c[k - 1] * c2 / f64_from(2 * k * (2 * k - 1));
+        w[k] = -w[k - 1] * v2 / f64_from(k);
+        k = k + 1;
+    }
     var sum: f64 = 0.0;
-    var k = 10;
+    k = 10;
     while (k >= 0) {
-        # the coefficient of x^(2k): Σ c^(2i)/(2i)! · (−v²)^j/j! over i + j = k
+        # the coefficient of x^(2k): the products over i + j = k
         var coef: f64 = 0.0;
         var j = 0;
-        while (j <= k) {
-            var t: f64 = 1.0;
-            var m = 1;
-            while (m <= 2 * (k - j)) { t = t / f64_from(m); if ((m & 1) == 1) { t = t * c2; } m = m + 1; }
-            m = 1;
-            while (m <= j) { t = -t * v2 / f64_from(m); m = m + 1; }
-            coef = coef + t;
-            j = j + 1;
-        }
+        while (j <= k) { coef = coef + c[k - j] * w[j]; j = j + 1; }
         sum = sum + coef / f64_from(2 * k + 1);
         k = k - 1;
     }
@@ -192,21 +290,39 @@ fn _khanij_aureole_share(s: f64): f64 {
     return _KHANIJ_TWO_OVER_SQRT_PI * f64_sqrt(v2) * e * sum;
 }
 
-# The peak temperature at a distance outside the contact of that sheet, K: T_c + (T_m − T_c)/2·[erf((2a + d)u) −
+# The peak temperature at a distance d outside the contact of that sheet, K: T_c + (T_m − T_c)/2·[erf((2a + d)u) −
 # erf(d·u)] at the time 1/(2√(κt)) = u, u² = ln((2a + d)/d)/(4a(a + d)); it does not depend on κ. Halfway between the
-# two temperatures at the contact, the magma's inside it (d < 0), and the country's for a half-width that is not
-# positive.
+# two temperatures at the contact, and the magma's inside the sheet, −2a < d < 0. From −2a on, the point is outside the
+# other contact, at −d − 2a. The country's temperature for a half-width of 0, and for a sheet colder than the country,
+# which makes no point warmer than that. A NaN for a negative half-width or temperature, and for a distance and a
+# half-width that are both 0.
 #must_use
 fn khanij_contact_aureole_temperature(distance_m: f64, half_width_m: f64, magma_temp_k: f64, country_temp_k: f64): f64 {
-    if (_khanij_nan(distance_m) == 1 || _khanij_nan(half_width_m) == 1) { return F64_NAN; }
-    if (half_width_m <= 0.0) { return country_temp_k; }
-    if (distance_m < 0.0) { return magma_temp_k; }
+    if (_khanij_nan(distance_m) == 1 || !(half_width_m >= 0.0) || !(magma_temp_k >= 0.0) || !(country_temp_k >= 0.0)
+        || (distance_m == 0.0 && half_width_m == 0.0)) {
+        return F64_NAN;
+    }
+    if (half_width_m == 0.0 || magma_temp_k < country_temp_k) { return country_temp_k; }
+    var d: f64 = distance_m;
+    if (d == -F64_INFINITY) { d = F64_INFINITY; }       # not by the next line, where 2a may be above the range
+    elif (d <= -2.0 * half_width_m) { d = -d - 2.0 * half_width_m; }
+    elif (d < 0.0) { return magma_temp_k; }
     var f: f64 = 0.5;
-    if (distance_m > 0.0) { f = _khanij_aureole_share(distance_m / half_width_m); }
-    return magma_temp_k * f + country_temp_k * (1.0 - f);
+    if (d != 0.0) {
+        var dm, de = _khanij_split(d);
+        var am, ae = _khanij_split(half_width_m);
+        if (de - ae > 900 && am != F64_INFINITY) {      # the share, 0.484·a/d, may be below the range
+            var mm, me = _khanij_split(magma_temp_k);
+            return _khanij_number(_khanij_join(_KHANIJ_FAR_SHARE / (dm / am) * mm, me + ae - de) + country_temp_k);
+        }
+        f = _khanij_aureole_share(d / half_width_m);
+    }
+    return _khanij_number(magma_temp_k * f + country_temp_k * (1.0 - f));
 }
 
-# Thermal conductivities, W/(m·K).
+# Thermal conductivities, W/(m·K): typical values of dense rock near room temperature, within 1 % of the ranges that
+# Robertson (1988, USGS Open-File Report 88-441, figures 1 to 12 and table 2) gives for the rocks. Quartz raises them
+# and pores lower them, by half and more.
 const KHANIJ_CONDUCTIVITY_GRANITE = 2.5;
 const KHANIJ_CONDUCTIVITY_BASALT = 1.7;
 const KHANIJ_CONDUCTIVITY_SANDSTONE = 2.3;
@@ -216,7 +332,8 @@ const KHANIJ_CONDUCTIVITY_SHALE = 1.5;
 const KHANIJ_CONDUCTIVITY_GNEISS = 2.7;
 const KHANIJ_CONDUCTIVITY_QUARTZITE = 5.0;
 
-# Specific heats, J/(kg·K).
+# Specific heats, J/(kg·K): typical values near room temperature, within 2 % of the ranges that Goranson (1942) gives
+# for 0 to 200 °C (Robertson 1988, table 12). Hotter rock takes up more: granite about 950 at 200 °C.
 const KHANIJ_SPECIFIC_HEAT_GRANITE = 790.0;
 const KHANIJ_SPECIFIC_HEAT_BASALT = 840.0;
 const KHANIJ_SPECIFIC_HEAT_SANDSTONE = 920.0;

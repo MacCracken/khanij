@@ -6,36 +6,48 @@ enum KhanijBoundaryType {
     KHANIJ_BOUNDARY_TRANSFORM = 2;
 }
 
-# A plate's rotation: the pole's latitude and longitude in degrees, and the rate in degrees per million years.
+# A plate's rotation: the pole's latitude and longitude in degrees, and the rate in degrees per million years, positive
+# for a turn counterclockwise as seen from above the pole.
 struct KhanijEulerPole { latitude_deg: f64; longitude_deg: f64; omega_deg_per_myr: f64; }
 
 # π/180 × 6371.0087714 km, the Earth's mean radius R₁ (GRS 80; Moritz 1980): km per degree, or mm/yr for 1°/Myr.
 const _KHANIJ_KM_PER_DEGREE = 111.19507973436875;
 
-# The speed of a plate, mm/yr, at an angle Δ in degrees from its Euler pole: ω·R·sin Δ.
+# The velocity of a plate, mm/yr, at an angle Δ of 0 to 180° from its Euler pole: ω·R·sin Δ, with the sign of ω. A NaN
+# for another angle.
 #must_use
 fn khanij_plate_velocity(pole: *KhanijEulerPole, angular_distance_deg: f64): f64 {
-    return pole.omega_deg_per_myr * _KHANIJ_KM_PER_DEGREE * _khanij_sind(angular_distance_deg);
+    if (!(angular_distance_deg >= 0.0 && angular_distance_deg <= 180.0)) { return F64_NAN; }
+    var s, e = _khanij_sind_split(angular_distance_deg);
+    var w, k = _khanij_split(pole.omega_deg_per_myr);
+    return _khanij_number(_khanij_join(w * _KHANIJ_KM_PER_DEGREE * s, e + k));
 }
 
-# The plate's greatest speed, 90° from the pole, mm/yr.
+# The velocity 90° from the pole, where its size is greatest, mm/yr, with the sign of ω.
 #must_use
-fn khanij_plate_max_velocity(pole: *KhanijEulerPole): f64 { return pole.omega_deg_per_myr * _KHANIJ_KM_PER_DEGREE; }
+fn khanij_plate_max_velocity(pole: *KhanijEulerPole): f64 {
+    return _khanij_number(pole.omega_deg_per_myr * _KHANIJ_KM_PER_DEGREE);
+}
 
-# The full spreading rate from the half rate, mm/yr.
+# The full spreading rate from the half rate, mm/yr. A NaN for a negative one.
 #must_use
 #pure
-fn khanij_full_spreading_rate(half_rate_mm_yr: f64): f64 { return 2.0 * half_rate_mm_yr; }
+fn khanij_full_spreading_rate(half_rate_mm_yr: f64): f64 {
+    if (!(half_rate_mm_yr >= 0.0)) { return F64_NAN; }
+    return 2.0 * half_rate_mm_yr;
+}
 
+# The classes of Seton et al. (2020, doi:10.1029/2020GC009214), by the full spreading rate. A limit is in the faster
+# class.
 enum KhanijRidgeType {
     KHANIJ_RIDGE_ULTRA_SLOW = 0;        # below 20 mm/yr: Arctic ridges
     KHANIJ_RIDGE_SLOW = 1;              # to 55: Mid-Atlantic Ridge
     KHANIJ_RIDGE_INTERMEDIATE = 2;      # to 75
-    KHANIJ_RIDGE_FAST = 3;              # to 150: East Pacific Rise
+    KHANIJ_RIDGE_FAST = 3;              # to 180: East Pacific Rise
     KHANIJ_RIDGE_ULTRA_FAST = 4;
 }
 
-# The type of a ridge by its full spreading rate, mm/yr; KHANIJ_NONE for a NaN or a negative rate.
+# The class of a ridge by its full spreading rate, mm/yr; KHANIJ_NONE for a NaN or a negative rate.
 #must_use
 #pure
 fn khanij_classify_ridge(full_rate_mm_yr: f64): i64 {
@@ -43,38 +55,45 @@ fn khanij_classify_ridge(full_rate_mm_yr: f64): i64 {
     if (full_rate_mm_yr < 20.0) { return KHANIJ_RIDGE_ULTRA_SLOW; }
     if (full_rate_mm_yr < 55.0) { return KHANIJ_RIDGE_SLOW; }
     if (full_rate_mm_yr < 75.0) { return KHANIJ_RIDGE_INTERMEDIATE; }
-    if (full_rate_mm_yr < 150.0) { return KHANIJ_RIDGE_FAST; }
+    if (full_rate_mm_yr < 180.0) { return KHANIJ_RIDGE_FAST; }
     return KHANIJ_RIDGE_ULTRA_FAST;
 }
 
 # A subduction zone: the slab's dip in degrees, the convergence in mm/yr, and the plate's age in Ma.
 struct KhanijSubductionZone { dip_deg: f64; convergence_rate_mm_yr: f64; plate_age_ma: f64; }
 
-# The slab's depth, km, at a horizontal distance in km from the trench: x·tan(dip). ∞ for a vertical slab.
+# The slab's depth, km, at a horizontal distance in km landward of the trench: x·tan(dip). 0 at the trench, and ∞ past
+# it for a vertical slab. A NaN for a dip outside 0 to 90° or a negative distance.
 #must_use
 fn khanij_slab_depth(z: *KhanijSubductionZone, distance_from_trench_km: f64): f64 {
+    if (!(z.dip_deg >= 0.0 && z.dip_deg <= 90.0) || !(distance_from_trench_km >= 0.0)) { return F64_NAN; }
     if (distance_from_trench_km == 0.0) { return 0.0; }
-    return distance_from_trench_km * _khanij_tand(z.dip_deg);
+    var s, e = _khanij_sind_split(z.dip_deg);
+    if (e < 0 - 900 && s != 0.0) {              # the tangent is the sine
+        var x, k = _khanij_split(distance_from_trench_km);
+        return _khanij_join(x * s, e + k);
+    }
+    return _khanij_number(distance_from_trench_km * _khanij_tand(z.dip_deg));
 }
 
 # A slab's dip, degrees, from its plate's age (a toy: 30 + 0.3 × age in Ma, at most 80). Observed dips hardly follow age
-# (Lallemand et al. 2005). A negative age gives 30.
+# (Lallemand et al. 2005). A NaN for a negative age.
 #must_use
 #pure
 fn khanij_estimated_slab_dip(plate_age_ma: f64): f64 {
-    if (plate_age_ma < 0.0) { return 30.0; }
+    if (!(plate_age_ma >= 0.0)) { return F64_NAN; }
     var d: f64 = 30.0 + 0.3 * plate_age_ma;
     if (d > 80.0) { return 80.0; }
     return d;
 }
 
 # The sea floor's age, Ma, at a distance in km from the ridge that spreads at a half rate in mm/yr: distance/rate. ∞ at
-# a rate of 0, a NaN for a negative one.
+# a rate of 0, and a NaN on the axis of such a ridge, or for a negative distance or rate.
 #must_use
 #pure
 fn khanij_ocean_floor_age(distance_km: f64, half_rate_mm_yr: f64): f64 {
-    if (half_rate_mm_yr < 0.0) { return F64_NAN; }
-    return distance_km / (half_rate_mm_yr + 0.0);
+    if (!(distance_km >= 0.0) || !(half_rate_mm_yr >= 0.0)) { return F64_NAN; }
+    return _khanij_number(distance_km / (half_rate_mm_yr + 0.0));
 }
 
 # The lithosphere's thickness, km, from its age (simplified half-space): 10·√(age in Ma), about the 1100 °C isotherm. It
@@ -82,7 +101,7 @@ fn khanij_ocean_floor_age(distance_km: f64, half_rate_mm_yr: f64): f64 {
 #must_use
 #pure
 fn khanij_lithosphere_thickness(age_ma: f64): f64 {
-    if (age_ma < 0.0) { return F64_NAN; }
+    if (!(age_ma >= 0.0)) { return F64_NAN; }
     return 10.0 * f64_sqrt(age_ma);
 }
 

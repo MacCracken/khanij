@@ -114,6 +114,7 @@ fn test_column(): i64 {
     var y: *KhanijGeologicLayer = _khanij_ptr(vec_get(c.layers, 4));
     assert(y.depth_top_m == 0.4, "the fifth begins at 0.4 m");
     assert_eq(khanij_column_layer_at_depth(c, 0.4), y, "... and is the layer there");
+    assert_eq(khanij_column_layer_at_depth(c, 0.0), vec_get(c.layers, 0), "the first layer begins at 0");
     assert_eq(khanij_column_layer_at_depth(c, 1.0), 0, "the bottom is in no layer");
     assert_eq(khanij_column_layer_at_depth(c, -0.1), 0, "nor is the air");
     assert_eq(khanij_column_layer_at_depth(c, F64_NAN), 0, "nor a NaN");
@@ -303,6 +304,16 @@ fn test_budget(): i64 {
     var w: KhanijWeatheringReaction;
     assert_eq(khanij_weathering_reaction("cAlCiTe", &w), KHANIJ_OK, "a reaction by name, in any case");
     assert_eq(khanij_weathering_reaction("Unobtainium", &w), KHANIJ_ERR_NOT_FOUND, "... or not");
+    var names: i64[6];
+    names[0] = "feldspar"; names[1] = "calcite"; names[2] = "pyrite"; names[3] = "olivine"; names[4] = "halite";
+    names[5] = "gypsum";
+    for (var i = 0; i < KHANIJ_WEATHERING_REACTIONS; i = i + 1) {
+        var by_row: KhanijWeatheringReaction;
+        khanij_weathering_reaction_at(i, &by_row);
+        assert_eq(khanij_weathering_reaction(names[i], &w), KHANIJ_OK, names[i]);
+        assert_streq(w.parent, by_row.parent, "... is the table's row of that name");
+        assert(w.activation_energy_j == by_row.activation_energy_j, "... with its energy");
+    }
     return 0;
 }
 

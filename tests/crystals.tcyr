@@ -1,0 +1,624 @@
+# crystals.tcyr — unit cells, planes and Bragg's law, maps, columns, their views and the conversions of bridge.cyr: the
+# tables of answers, and what is refused with everything left as it was.
+
+include "dist/khanij.cyr"
+
+# A NaN, to the bit.
+fn nan(x: f64, what: cstring): i64 { return assert_eq(load64(&x), load64(&F64_NAN), what); }
+# This number, to the bit.
+fn is(x: f64, want: f64, what: cstring): i64 { return assert_eq(load64(&x), load64(&want), what); }
+
+# What the four tests say of a cell: cubic, hexagonal, tetragonal and orthorhombic.
+fn cell(a: f64, b: f64, c: f64, al: f64, be: f64, ga: f64, q, h, t, o, what: cstring): i64 {
+    var u: *KhanijUnitCell = khanij_unit_cell_new(a, b, c, al, be, ga);
+    assert_eq(khanij_unit_cell_is_cubic(u), q, what);
+    assert_eq(khanij_unit_cell_is_hexagonal(u), h, "... hexagonal");
+    assert_eq(khanij_unit_cell_is_tetragonal(u), t, "... tetragonal");
+    return assert_eq(khanij_unit_cell_is_orthorhombic(u), o, "... orthorhombic");
+}
+
+# The four tests, their limit of 1e-6, and the cells with names.
+fn test_systems(): i64 {
+    test_group("the four tests of a cell");
+    cell(5.0, 5.0, 5.0, 90.0, 90.0, 90.0, 1, 0, 0, 0, "a cube");
+    cell(5.0, 5.0, 6.0, 90.0, 90.0, 120.0, 0, 1, 0, 0, "a hexagonal cell");
+    cell(5.0, 5.0, 5.0, 90.0, 90.0, 120.0, 0, 1, 0, 0, "... with c = a");
+    cell(5.0, 5.0, 6.0, 90.0, 90.0, 90.0, 0, 0, 1, 0, "a tetragonal one");
+    cell(4.0, 5.0, 6.0, 90.0, 90.0, 90.0, 0, 0, 0, 1, "an orthorhombic one");
+    cell(4.0, 6.0, 6.0, 90.0, 90.0, 90.0, 0, 0, 0, 0, "b = c alone");
+    cell(4.0, 6.0, 4.0, 90.0, 90.0, 90.0, 0, 0, 0, 0, "a = c alone");
+    cell(4.0, 5.0, 6.0, 90.0, 90.0, 120.0, 0, 0, 0, 0, "a = b is missing at 120 degrees");
+    cell(5.0, 5.0, 5.0, 100.0, 90.0, 90.0, 0, 0, 0, 0, "alpha alone is off");
+    cell(5.0, 5.0, 5.0, 90.0, 100.0, 90.0, 0, 0, 0, 0, "beta alone is off");
+    cell(5.0, 5.0, 5.0, 90.0, 90.0, 100.0, 0, 0, 0, 0, "gamma alone is off");
+    cell(5.0, 5.0, 6.0, 100.0, 90.0, 120.0, 0, 0, 0, 0, "alpha is off at gamma = 120");
+    cell(5.0, 5.0, 6.0, 90.0, 100.0, 120.0, 0, 0, 0, 0, "beta is off at gamma = 120");
+    cell(4.0, 5.0, 6.0, 90.0, 100.0, 90.0, 0, 0, 0, 0, "a monoclinic cell");
+    cell(5.0, 5.0000005, 5.0, 90.0, 90.0, 90.0, 1, 0, 0, 0, "sides 5e-7 apart are one");
+    cell(5.0, 5.000002, 5.0, 90.0, 90.0, 90.0, 0, 0, 0, 0, "sides 2e-6 apart are two");
+    cell(5.0, 5.0, 5.0, 90.0, 90.0, 90.0000005, 1, 0, 0, 0, "an angle 5e-7 from right is right");
+    cell(5.0, 5.0, 5.0, 90.0, 90.0, 90.000002, 0, 0, 0, 0, "... 2e-6 from it is not");
+    cell(5.0, 5.0, 6.0, 90.0, 90.0, 119.9999995, 0, 1, 0, 0, "... and so for 120");
+    cell(5.0, 5.0, 6.0, 90.0, 90.0, 120.000002, 0, 0, 0, 0, "... either way");
+    test_group("what is no cell has no system");
+    cell(-5.0, -5.0, -5.0, 90.0, 90.0, 90.0, -1, -1, -1, -1, "negative sides");
+    cell(0.0, 0.0, 0.0, 90.0, 90.0, 90.0, -1, -1, -1, -1, "no sides");
+    cell(F64_INFINITY, F64_INFINITY, 1.0, 90.0, 90.0, 90.0, -1, -1, -1, -1, "endless ones");
+    cell(5.0, 5.0, F64_NAN, 90.0, 90.0, 120.0, -1, -1, -1, -1, "a side that is a NaN");
+    cell(5.0, 5.0, 5.0, 60.0, 60.0, 120.0, -1, -1, -1, -1, "a flat cell");
+    cell(5.0, 5.0, 5.0, 90.0, 90.0, F64_NAN, -1, -1, -1, -1, "an angle that is a NaN");
+    test_group("cells with names");
+    var u: *KhanijUnitCell = khanij_unit_cell_halite();
+    assert(u.a == 5.6401 && u.b == 5.6401 && u.c == 5.6401 && khanij_unit_cell_is_cubic(u) == 1, "halite");
+    u = khanij_unit_cell_diamond();
+    assert(u.a == 3.56672 && khanij_unit_cell_is_cubic(u) == 1, "diamond");
+    u = khanij_unit_cell_quartz();
+    assert(u.a == 4.9137 && u.c == 5.4047 && khanij_unit_cell_is_hexagonal(u) == 1, "quartz");
+    u = khanij_unit_cell_calcite();
+    assert(u.a == 4.9896 && u.c == 17.061 && khanij_unit_cell_is_hexagonal(u) == 1, "calcite, on hexagonal axes");
+    u = khanij_unit_cell_hexagonal(2.0, 3.0);
+    assert(u.a == 2.0 && u.b == 2.0 && u.c == 3.0 && u.alpha == 90.0 && u.beta == 90.0 && u.gamma == 120.0,
+      "a hexagonal cell by a and c");
+    u = khanij_unit_cell_rhombohedral(2.0, 3.0);
+    assert(u.a == 2.0 && u.b == 2.0 && u.c == 3.0 && u.alpha == 90.0 && u.beta == 90.0 && u.gamma == 120.0,
+      "a rhombohedral lattice, on hexagonal axes");
+    u = khanij_unit_cell_cubic(2.0);
+    is(khanij_unit_cell_volume(u), 8.0, "a cube of 2");
+    u = khanij_unit_cell_orthorhombic(2.0, 3.0, 4.0);
+    is(khanij_unit_cell_volume(u), 24.0, "a box of 2, 3 and 4");
+    is(khanij_d_spacing(u, khanij_miller_index_new(0, 0, 2)), 2.0, "... whose (0 0 2) planes are c/2 apart");
+    return 0;
+}
+
+# The order of the point group of highest symmetry in each of the seven systems, and in what is none.
+fn test_symmetry(): i64 {
+    test_group("systems");
+    assert_eq(khanij_symmetry_order(KHANIJ_CUBIC), 48, "cubic: m-3m");
+    assert_eq(khanij_symmetry_order(KHANIJ_TETRAGONAL), 16, "tetragonal: 4/mmm");
+    assert_eq(khanij_symmetry_order(KHANIJ_ORTHORHOMBIC), 8, "orthorhombic: mmm");
+    assert_eq(khanij_symmetry_order(KHANIJ_HEXAGONAL), 24, "hexagonal: 6/mmm");
+    assert_eq(khanij_symmetry_order(KHANIJ_TRIGONAL), 12, "trigonal: -3m");
+    assert_eq(khanij_symmetry_order(KHANIJ_MONOCLINIC), 4, "monoclinic: 2/m");
+    assert_eq(khanij_symmetry_order(KHANIJ_TRICLINIC), 2, "triclinic: -1");
+    assert_eq(khanij_symmetry_order(KHANIJ_TRICLINIC + 1), 0, "an eighth system has none");
+    assert_eq(khanij_symmetry_order(KHANIJ_NONE), 0, "nor has no system");
+    return 0;
+}
+
+# A cell that volume, spacing (also of (0 0 0)) and view refuse, the view's struct left as it was.
+fn no_cell(a: f64, b: f64, c: f64, al: f64, be: f64, ga: f64, what: cstring): i64 {
+    var u: *KhanijUnitCell = khanij_unit_cell_new(a, b, c, al, be, ga);
+    nan(khanij_unit_cell_volume(u), what);
+    nan(khanij_d_spacing(u, khanij_miller_index_new(1, 0, 0)), "... has no spacing");
+    nan(khanij_d_spacing(u, khanij_miller_index_new(0, 0, 0)), "... not even of (0 0 0)");
+    return no_view(u, KHANIJ_TRICLINIC, "... and no view");
+}
+
+# A view that is refused, with `out` left as it was.
+fn no_view(u: *KhanijUnitCell, system, what: cstring): i64 {
+    var v: i64[16];
+    for (var i = 0; i < 16; i = i + 1) { v[i] = 77; }
+    var out: *KhanijCrystalView = _khanij_ptr(&v);
+    assert_eq(khanij_crystal_view(u, system, out), KHANIJ_ERR_DOMAIN, what);
+    var off = 0;
+    for (var k = 0; k < 16; k = k + 1) { if (v[k] != 77) { off = off + 1; } }
+    return assert_eq(off, 0, "... with nothing written");
+}
+
+# Impossible cells, and slender ones, which are possible.
+fn test_cells(): i64 {
+    test_group("what is no cell");
+    no_cell(5.0, 5.0, 5.0, 270.0, 90.0, 90.0, "an angle of 270");
+    no_cell(5.0, 5.0, 5.0, -90.0, 90.0, 90.0, "one of -90");
+    no_cell(5.0, 5.0, 5.0, 480.0, 90.0, 90.0, "one of 480");
+    no_cell(5.0, 5.0, 5.0, 90.0, -60.0, 300.0, "two that would make up for each other");
+    no_cell(5.0, 5.0, 5.0, 60.0, 60.0, 120.0, "60 + 60 = 120 lies flat");
+    no_cell(5.0, 5.0, 5.0, 120.0, 120.0, 120.0, "three of 120 lie flat");
+    no_cell(5.0, 5.0, 5.0, 130.0, 130.0, 130.0, "three of 130 are more than a turn");
+    no_cell(5.0, 5.0, 5.0, 30.0, 60.0, 90.0, "30 + 60 = 90 lies flat");
+    no_cell(5.0, 5.0, 5.0, 90.0, 60.0, 170.0, "angles that do not meet");
+    no_cell(5.0, 5.0, 5.0, 0.0, 0.0, 0.0, "no angles");
+    no_cell(-5.0, -5.0, 5.0, 90.0, 90.0, 90.0, "two negative sides");
+    no_cell(5.0, 0.0, 5.0, 90.0, 90.0, 90.0, "a side of 0");
+    no_cell(5.0, F64_INFINITY, 5.0, 90.0, 90.0, 90.0, "an endless one");
+    no_cell(5.0, F64_NAN, 5.0, 90.0, 90.0, 90.0, "one that is a NaN");
+    no_view(khanij_unit_cell_halite(), KHANIJ_NONE, "a view of no system");
+    no_view(khanij_unit_cell_halite(), KHANIJ_TRICLINIC + 1, "... of an eighth");
+    no_view(khanij_unit_cell_halite(), 99, "... of a hundredth");
+    is(khanij_d_spacing(khanij_unit_cell_halite(), khanij_miller_index_new(0, 0, 0)), F64_INFINITY,
+      "(0 0 0) of a real cell is no plane");
+    var near: *KhanijUnitCell = khanij_unit_cell_new(1.0, 1.0, 1.0, 60.0, 60.0, 119.99999999999999);
+    assert(khanij_unit_cell_volume(near) > 0.0, "a hair from flat is a cell");
+    var v: KhanijCrystalView;
+    assert_eq(khanij_crystal_view(khanij_unit_cell_calcite(), KHANIJ_TRIGONAL, &v), KHANIJ_OK, "calcite's view");
+    assert_eq(v.system, KHANIJ_TRIGONAL, "... has its system");
+    assert_eq(vec_len(v.atom_types), 0, "... and no atoms");
+    is(v.lattice_vectors[6], 0.0, "... c stands upright");
+    is(v.lattice_vectors[7], 0.0, "... in both directions");
+    return 0;
+}
+
+# A plane's text, and Bragg's law at its ends.
+fn test_planes(): i64 {
+    test_group("planes and Bragg");
+    var sb = str_builder_new();
+    assert_eq(khanij_miller_index_write(khanij_miller_index_new(-2147483648, 0, 2147483647), sb), KHANIJ_OK, "a plane");
+    var s = str_builder_build(sb);
+    assert(str_len(s) == 26 && memeq(str_data(s), "(-2147483648 0 2147483647)", 26) == 1, "... of the widest indices");
+    var far: *KhanijMillerIndex = khanij_miller_index_new(0x8000000000000000, 0, 0);
+    var cube: *KhanijUnitCell = khanij_unit_cell_cubic(5.0);
+    is(khanij_d_spacing(cube, far), 5.0 / 9223372036854775808.0, "5 over 2^63 for the index -2^63");
+    far.h = 0; far.l = 0x8000000000000000;
+    is(khanij_d_spacing(cube, far), 5.0 / 9223372036854775808.0, "... on each axis");
+    var e = 0;
+    var x: f64 = 0.0;
+    e, x = khanij_bragg_angle(1.0, 2.0);
+    assert_eq(e, KHANIJ_OK, "a wavelength of 2d");
+    is(x, 90.0, "... comes straight back");
+    e, x = khanij_bragg_angle(1.0, 2.0000000000000004);
+    assert_eq(e, KHANIJ_ERR_DOMAIN, "a hair past it");
+    nan(x, "... does not");
+    var third: f64 = 0.3;
+    var up: f64 = 0x3FE3333333333334;           # the double after 0.6
+    e, x = khanij_bragg_angle(third, up);
+    assert_eq(e, KHANIJ_ERR_DOMAIN, "nor 0.6 and a hair for 0.3");
+    e, x = khanij_bragg_angle(1.9999999999999998, 4.0);
+    assert_eq(e, KHANIJ_ERR_DOMAIN, "nor 4 for the last number under 2");
+    e, x = khanij_bragg_angle(-1.0, -1.0);
+    assert_eq(e, KHANIJ_ERR_DOMAIN, "two negative lengths");
+    e, x = khanij_bragg_angle(F64_INFINITY, 1.0);
+    assert_eq(e, KHANIJ_ERR_DOMAIN, "an endless spacing");
+    is(khanij_bragg_wavelength(3.0, 90.0), 6.0, "2d at 90 degrees");
+    is(khanij_bragg_wavelength(3.0, 0.0), 0.0, "0 at 0");
+    nan(khanij_bragg_wavelength(3.0, 90.00000000000001), "no angle past 90");
+    nan(khanij_bragg_wavelength(3.0, -0.1), "none below 0");
+    nan(khanij_bragg_wavelength(-3.0, 30.0), "a negative spacing");
+    nan(khanij_bragg_wavelength(0.0, 30.0), "none at all");
+    nan(khanij_bragg_wavelength(F64_INFINITY, 0.0), "an endless one");
+    nan(khanij_bragg_wavelength(3.0, F64_NAN), "a NaN");
+    return 0;
+}
+
+# A unit of a map.
+fn unit(name: cstring, rock: cstring, age: f64): *KhanijGeologicUnit {
+    var u: *KhanijGeologicUnit = _khanij_slots(3);
+    u.name = name; u.rock_type = rock; u.age_ma = age;
+    return u;
+}
+
+# A map of this size, or 0 when it is refused with `want`.
+fn map(nx, ny, size: f64, want, what: cstring): *KhanijGeologicGrid {
+    var e, g = khanij_grid_new(nx, ny, size);
+    assert_eq(e, want, what);
+    if (want != KHANIJ_OK) { assert_eq(g, 0, "... with no map"); }
+    return g;
+}
+
+# A map's view that is refused, with `out` left as it was.
+fn no_map(g: *KhanijGeologicGrid, what: cstring): i64 {
+    var v: i64[6];
+    for (var i = 0; i < 6; i = i + 1) { v[i] = 77; }
+    var out: *KhanijGridView = _khanij_ptr(&v);
+    assert_eq(khanij_grid_view(g, out), KHANIJ_ERR_DOMAIN, what);
+    return assert(v[0] == 77 && v[1] == 77 && v[2] == 77 && v[3] == 77 && v[4] == 77 && v[5] == 77,
+      "... with nothing written");
+}
+
+# Maps: sizes, edges, ages, and what a view shows.
+fn test_maps(): i64 {
+    test_group("maps");
+    map(-1, 2, 1.0, KHANIJ_ERR_DOMAIN, "a negative nx");
+    map(2, -1, 1.0, KHANIJ_ERR_DOMAIN, "a negative ny");
+    map(2, 2, -5.0, KHANIJ_ERR_DOMAIN, "a negative cell size");
+    map(2, 2, 0.0, KHANIJ_ERR_DOMAIN, "one of 0");
+    map(2, 2, F64_NAN, KHANIJ_ERR_DOMAIN, "a NaN");
+    map(2, 2, F64_INFINITY, KHANIJ_ERR_DOMAIN, "an endless one");
+    var g: *KhanijGeologicGrid = map(3, 2, 12.5, KHANIJ_OK, "a map of 3 by 2");
+    var u: *KhanijGeologicUnit = unit("A", "Granite", 300.0);
+    # every cell has a neighbour that a wrong index would find
+    for (var y = 0; y < 2; y = y + 1) {
+        for (var x = 0; x < 3; x = x + 1) { assert_eq(khanij_grid_set(g, x, y, u), KHANIJ_OK, "a unit in each cell"); }
+    }
+    assert(khanij_grid_get(g, 3, 0) == 0 && khanij_grid_get(g, -1, 1) == 0, "no cell wraps to another row");
+    assert(khanij_grid_get(g, 0, 2) == 0 && khanij_grid_get(g, 0, -1) == 0, "nor to a row that is not there");
+    assert_eq(khanij_grid_set(g, 0, 2, u), KHANIJ_ERR_DOMAIN, "below the map");
+    assert_eq(khanij_grid_set(g, 3, 0, u), KHANIJ_ERR_DOMAIN, "right of it");
+    assert_eq(khanij_grid_set(g, -1, 0, u), KHANIJ_ERR_DOMAIN, "left of it");
+    assert_eq(khanij_grid_set(g, 0, -1, u), KHANIJ_ERR_DOMAIN, "above it");
+    assert_eq(khanij_grid_set(g, 0x7FFFFFFFFFFFFFFF, 0x7FFFFFFFFFFFFFFF, u), KHANIJ_ERR_DOMAIN, "far from it");
+    var kept = khanij_grid_get(g, 1, 1);
+    assert_eq(khanij_grid_set(g, 1, 1, unit("B", "Shale", -1.0)), KHANIJ_ERR_DOMAIN, "a unit of a negative age");
+    assert_eq(khanij_grid_set(g, 1, 1, unit("B", "Shale", F64_NAN)), KHANIJ_ERR_DOMAIN, "of a NaN");
+    assert_eq(khanij_grid_set(g, 1, 1, unit("B", "Shale", F64_INFINITY)), KHANIJ_ERR_DOMAIN, "of an endless one");
+    assert_eq(khanij_grid_fill(g, unit("B", "Shale", -1.0)), KHANIJ_ERR_DOMAIN, "a map full of a negative age");
+    assert_eq(khanij_grid_get(g, 1, 1), kept, "... change nothing");
+    assert_eq(khanij_grid_set(g, 1, 1, unit("B", "Shale", 0.0)), KHANIJ_OK, "a unit of today");
+    var v: KhanijGridView;
+    test_group("a map's view");
+    var h: *KhanijGeologicGrid = map(3, 2, 12.5, KHANIJ_OK, "a map with holes");
+    khanij_grid_set(h, 1, 0, u);
+    khanij_grid_set(h, 2, 1, unit("B", "Shale", 66.0));
+    assert_eq(khanij_grid_view(h, &v), KHANIJ_OK, "its view");
+    assert(v.nx == 3 && v.ny == 2 && v.cell_size == 12.5, "... has its size and its cells' size");
+    assert(vec_len(v.cells) == 6 && vec_len(v.ages) == 6 && vec_len(v.rock_types) == 3, "... six cells, three names");
+    is(vec_get(v.ages, 1), 300.0, "... an age where a unit is");
+    is(vec_get(v.ages, 5), 66.0, "... and the other");
+    assert(vec_get(v.ages, 0) == 0 && vec_get(v.cells, 0) == 0, "... and 0 with the type `empty` where none is");
+    assert_streq(vec_get(v.rock_types, vec_get(v.cells, 5)), "Shale", "... with its rock");
+    assert_eq(khanij_grid_set(h, 0, 0, unit("C", 0, 1.0)), KHANIJ_ERR_DOMAIN, "a unit without a rock type");
+    assert_eq(khanij_grid_set(h, 0, 0, unit(0, "Shale", 1.0)), KHANIJ_ERR_DOMAIN, "... or without a name");
+    assert_eq(khanij_grid_fill(h, unit("C", 0, 1.0)), KHANIJ_ERR_DOMAIN, "... in every cell");
+    assert_eq(khanij_grid_fill(h, unit(0, "Shale", 1.0)), KHANIJ_ERR_DOMAIN, "... of either kind");
+    assert_eq(khanij_grid_get(h, 0, 0), 0, "... changes nothing");
+    khanij_grid_set(h, 0, 0, unit("D", "empty", 5.0));
+    assert_eq(khanij_grid_view(h, &v), KHANIJ_OK, "a rock that is called `empty`");
+    assert(vec_get(v.cells, 0) == 1 && vec_get(v.cells, 2) == 0, "... is not what a cell without a unit has");
+    is(vec_get(v.ages, 0), 5.0, "... and has its age");
+    khanij_grid_set(h, 0, 0, u);
+    var own: *KhanijGeologicUnit = khanij_grid_get(h, 0, 0);
+    own.rock_type = 0;
+    no_map(h, "a unit whose rock type was taken away");
+    own.rock_type = "Granite"; own.age_ma = -3.0;
+    no_map(h, "a unit whose age was made negative");
+    own.age_ma = 3.0;
+    h.cell_size_m = -1.0;
+    no_map(h, "a map whose cell size was");
+    var five: *KhanijGeologicGrid = map(5, 1, 1.0, KHANIJ_OK, "a map of five rocks");
+    khanij_grid_set(five, 0, 0, unit("A", "a", 1.0)); khanij_grid_set(five, 1, 0, unit("B", "b", 1.0));
+    khanij_grid_set(five, 2, 0, unit("C", "c", 1.0)); khanij_grid_set(five, 3, 0, unit("D", "d", 1.0));
+    khanij_grid_set(five, 4, 0, unit("E", "a", 1.0));
+    assert_eq(_khanij_grid_view(five, 3, v), KHANIJ_OK, "a view with room for three numbers");
+    assert(vec_get(v.cells, 0) == 1 && vec_get(v.cells, 1) == 2 && vec_get(v.cells, 2) == 3, "three rocks have theirs");
+    assert(vec_get(v.cells, 3) == 3 && vec_get(v.cells, 4) == 1, "... one more has the last, the first again its own");
+    assert_eq(vec_len(v.rock_types), 5, "... and every rock its name");
+    return 0;
+}
+
+# Maps whose nx or ny a program writes to: no cell past those that the map was made with is read or written.
+fn test_changed_maps(): i64 {
+    test_group("maps whose size is written to");
+    var u: *KhanijGeologicUnit = unit("A", "Granite", 300.0);
+    var g: *KhanijGeologicGrid = map(2, 2, 1.0, KHANIJ_OK, "a map of 2 by 2");
+    var after: *i64 = _khanij_slots(16);        # what comes next on the heap
+    var i = 0;
+    while (i < 16) { after[i] = 77; i = i + 1; }
+    g.nx = 5; g.ny = 5;
+    assert_eq(khanij_grid_set(g, 4, 4, u), KHANIJ_ERR_DOMAIN, "a cell that was never made");
+    assert_eq(khanij_grid_set(g, 0, 1, u), KHANIJ_ERR_DOMAIN, "... nor this one, 5 further");
+    assert_eq(khanij_grid_set(g, 4, 0, u), KHANIJ_ERR_DOMAIN, "... nor the first past the fourth");
+    for (var x = 1; x < 5; x = x + 1) {
+        assert_eq(khanij_grid_set(g, x, 1, u), KHANIJ_ERR_DOMAIN, "... nor any of the second row, by the new width");
+    }
+    assert_eq(khanij_grid_get(g, 4, 4), 0, "... is none");
+    assert_eq(khanij_grid_set(g, 3, 0, u), KHANIJ_OK, "the fourth cell was");
+    assert_eq(khanij_grid_fill(g, u), KHANIJ_OK, "it is filled");
+    assert(g.nx == 5 && g.ny == 5 && g.cell_size_m == 1.0 && g.count == 4, "... and what comes after its cells is not");
+    assert_eq(g.cells[4], 0, "... nor is the one slot to spare");
+    no_map(g, "... and has no view");
+    var e, text = khanij_to_json(KHANIJ_JSON_GEOLOGIC_GRID, g);
+    assert(e == KHANIJ_ERR_DOMAIN && text == 0, "... and no document");
+    g.nx = 2; g.ny = 5;
+    assert_eq(khanij_grid_set(g, 0, 2, u), KHANIJ_ERR_DOMAIN, "a row past the last");
+    assert_eq(khanij_grid_set(g, 1, 1, u), KHANIJ_OK, "... which is still there");
+    g.nx = 4; g.ny = 0x4000000000000001;        # whose product is 4 in 64 bits
+    no_map(g, "a size whose product wraps to the number of cells has no view");
+    e, text = khanij_to_json(KHANIJ_JSON_GEOLOGIC_GRID, g);
+    assert(e == KHANIJ_ERR_DOMAIN && text == 0, "... and no document");
+    g.nx = 0x4000000000000000; g.ny = 4;        # whose product is 0 in 64 bits
+    assert_eq(khanij_grid_set(g, 0, 1, u), KHANIJ_ERR_DOMAIN, "a size whose product wraps");
+    no_map(g, "... has no view");
+    g.nx = -2; g.ny = -2;                       # whose product is 4
+    assert_eq(khanij_grid_set(g, 0, 0, u), KHANIJ_ERR_DOMAIN, "two negative sizes");
+    no_map(g, "... have no view");
+    g.nx = 0; g.ny = 2;
+    assert_eq(khanij_grid_set(g, 0, 0, u), KHANIJ_ERR_DOMAIN, "a map made empty");
+    no_map(g, "... is not the map that was made");
+    var off = 0;
+    for (var k = 0; k < 16; k = k + 1) { if (after[k] != 77) { off = off + 1; } }
+    assert_eq(off, 0, "nothing past the cells was written");
+    g.nx = 2; g.ny = 2;
+    var e2, doc = khanij_to_json(KHANIJ_JSON_GEOLOGIC_GRID, g);
+    assert_eq(e2, KHANIJ_OK, "the map as it was made has a document");
+    var e3, back = khanij_from_json(KHANIJ_JSON_GEOLOGIC_GRID, doc, strlen(doc));
+    assert_eq(e3, KHANIJ_OK, "... which is read back");
+    var b: *KhanijGeologicGrid = _khanij_ptr(back);
+    assert_eq(khanij_grid_set(b, 1, 1, u), KHANIJ_OK, "... as a map with all its cells");
+    assert(khanij_grid_get(b, 0, 1) != 0, "... and its units");
+    return 0;
+}
+
+# The dip direction of a strike.
+fn dip(strike: f64, want: f64, what: cstring): i64 {
+    var s: KhanijStrikeDip;
+    s.strike_deg = strike; s.dip_deg = 30.0;
+    return is(khanij_dip_direction(&s), want, what);
+}
+
+# A marker that is refused, with `out` left as it was.
+fn no_marker(x: f64, z: f64, strike: f64, down: f64, what: cstring): i64 {
+    var s: KhanijStrikeDip;
+    s.strike_deg = strike; s.dip_deg = down;
+    var m: KhanijStrikeDipMarker;
+    m.x = 7.0; m.z = 7.0; m.strike_deg = 7.0; m.dip_deg = 7.0; m.dip_direction_deg = 7.0;
+    assert_eq(khanij_strike_dip_marker(x, z, &s, &m), KHANIJ_ERR_DOMAIN, what);
+    return assert(m.x == 7.0 && m.z == 7.0 && m.strike_deg == 7.0 && m.dip_deg == 7.0 && m.dip_direction_deg == 7.0,
+      "... with nothing written");
+}
+
+# Strikes near −90, impossible dips, and markers.
+fn test_strikes(): i64 {
+    test_group("strike and dip");
+    dip(-90.0, 0.0, "-90 dips to 0");
+    dip(-90.00000000000001, 359.99999999999994, "a hair below it to the last number under 360");
+    dip(-90.00000000000003, 359.99999999999994, "... and two hairs");
+    dip(269.99999999999994, 359.99999999999994, "a hair below 270 as well");
+    dip(270.0, 0.0, "270 dips to 0");
+    dip(-450.0, 0.0, "a turn less is the same");
+    dip(1000000.0, 10.0, "many turns are none");
+    var s: KhanijStrikeDip;
+    s.strike_deg = 10.0; s.dip_deg = 90.1;
+    nan(khanij_dip_direction(&s), "a dip past upright");
+    s.dip_deg = -0.1; nan(khanij_dip_direction(&s), "... below level");
+    s.dip_deg = F64_NAN; nan(khanij_dip_direction(&s), "... that is a NaN");
+    s.dip_deg = 30.0; s.strike_deg = F64_INFINITY; nan(khanij_dip_direction(&s), "an endless strike");
+    s.strike_deg = -30.0; s.dip_deg = 90.0;
+    var m: KhanijStrikeDipMarker;
+    assert_eq(khanij_strike_dip_marker(-1.0, 2.0, &s, &m), KHANIJ_OK, "a marker");
+    assert(m.x == -1.0 && m.z == 2.0 && m.strike_deg == -30.0 && m.dip_deg == 90.0 && m.dip_direction_deg == 60.0,
+      "... keeps the strike that it is given");
+    no_marker(F64_NAN, 0.0, 0.0, 30.0, "a marker nowhere");
+    no_marker(0.0, F64_INFINITY, 0.0, 30.0, "... far away");
+    no_marker(0.0, 0.0, F64_NAN, 30.0, "... without a strike");
+    no_marker(0.0, 0.0, 0.0, 91.0, "... with an impossible dip");
+    return 0;
+}
+
+# A vec of three layers for drawing, the second with this thickness and these ages.
+fn layers(thickness: f64, base: f64, top: f64): i64 {
+    var list = vec_new();
+    for (var i = 0; i < 3; i = i + 1) {
+        var y: *KhanijLayerView = _khanij_slots(5);
+        y.name = "bed"; y.rock_type = "Shale"; y.thickness = 2.0; y.age_base_ma = 3.0; y.age_top_ma = 1.0;
+        if (i == 1) { y.thickness = thickness; y.age_base_ma = base; y.age_top_ma = top; }
+        vec_push(list, y);
+    }
+    return list;
+}
+
+# A column's view that is refused, with `out` left as it was.
+fn no_column(list, what: cstring): i64 {
+    var v: KhanijColumnView;
+    v.layers = 77; v.total_height = 7.0;
+    assert_eq(khanij_column_view(list, &v), KHANIJ_ERR_DOMAIN, what);
+    return assert(v.layers == 77 && v.total_height == 7.0, "... with nothing written");
+}
+
+# Columns' views.
+fn test_columns(): i64 {
+    test_group("a column's layers");
+    var c: *KhanijStratigraphicColumn = khanij_column_new();
+    assert_eq(khanij_column_add_layer(c, 0, 1.0, "x"), KHANIJ_ERR_DOMAIN, "one without a name");
+    assert_eq(khanij_column_add_layer(c, "x", 1.0, 0), KHANIJ_ERR_DOMAIN, "... or without a rock");
+    assert(vec_len(c.layers) == 0 && khanij_column_thickness(c) == 0.0, "... is not added");
+    test_group("columns' views");
+    var list = layers(0.5, 2.0, 0.0);
+    var v: KhanijColumnView;
+    assert_eq(khanij_column_view(list, &v), KHANIJ_OK, "three layers");
+    assert(v.total_height == 4.5 && v.layers == list, "... are 4.5 m, and the caller's own vec");
+    assert_eq(khanij_column_view(vec_new(), &v), KHANIJ_OK, "no layers");
+    assert(v.total_height == 0.0, "... are 0 m");
+    no_column(layers(-1.0, 2.0, 0.0), "a negative thickness");
+    no_column(layers(F64_NAN, 2.0, 0.0), "a NaN");
+    no_column(layers(F64_INFINITY, 2.0, 0.0), "an endless one");
+    no_column(layers(1.0, -2.0, 0.0), "a negative age at the base");
+    no_column(layers(1.0, 2.0, F64_NAN), "a NaN at the top");
+    return 0;
+}
+
+# What `out` has when memory ran out: nothing new.
+fn untouched(e, v: *i64, what: cstring): i64 {
+    if (e == KHANIJ_ERR_OUT_OF_MEMORY && v[0] == 77 && v[1] == 77 && v[5] == 77) { return 0; }
+    return assert(0, what);
+}
+
+# Every amount of memory from none to enough: KHANIJ_ERR_OUT_OF_MEMORY until it is enough, and never an end of the
+# program.
+fn test_memory(): i64 {
+    test_group("too little memory");
+    var g: *KhanijGeologicGrid = map(5, 5, 1.0, KHANIJ_OK, "a map of 25 cells");
+    khanij_grid_fill(g, unit("A", "Granite", 300.0));
+    khanij_grid_set(g, 1, 1, unit("B", "Shale", 1.0));
+    var c: *KhanijStratigraphicColumn = khanij_column_new();
+    for (var k = 0; k < 16; k = k + 1) { khanij_column_add_layer(c, "bed", 1.0, "Shale"); }
+    var sb = str_builder_new();
+    while (load64(sb + 8) < 60) { str_builder_add_cstr(sb, "x"); }
+    var halite: *KhanijUnitCell = khanij_unit_cell_halite();
+    var short = 0;
+    var flat = 0;
+    var room = 0;
+    while (room < 2048) {
+        var al = arena_allocator(room + 8);
+        var used = alloc_via(al, 8);            # an arena has at least a little
+        var v: i64[12];
+        for (var i = 0; i < 12; i = i + 1) { v[i] = 77; }
+        alloc_push(al);
+        var e = khanij_grid_view(g, _khanij_ptr(&v));
+        alloc_pop();
+        if (e != KHANIJ_OK) { short = short + 1; untouched(e, &v, "a map's view"); }
+        for (var j = 0; j < 12; j = j + 1) { v[j] = 77; }
+        reset_via(al);
+        alloc_push(al);
+        e = khanij_crystal_view(halite, KHANIJ_CUBIC, _khanij_ptr(&v));
+        alloc_pop();
+        if (e != KHANIJ_OK) { flat = flat + 1; untouched(e, &v, "a cell's view"); }
+        room = room + 64;
+    }
+    # forty rocks: the list of their names grows while the other two have their room
+    var many: *KhanijGeologicGrid = map(40, 1, 1.0, KHANIJ_OK, "a map of forty rocks");
+    for (var i = 0; i < 40; i = i + 1) {
+        var name = str_builder_new();
+        str_builder_add_cstr(name, "rock ");
+        str_builder_add_int(name, i);
+        khanij_grid_set(many, i, 0, unit("A", str_data(str_builder_build(name)), 1.0));
+    }
+    var refused = 0;
+    var other = 0;
+    var made = 0;
+    for (room = 0; room < 4096; room = room + 16) {
+        var next = arena_allocator(room + 8);
+        var taken = alloc_via(next, 8);
+        var w: KhanijGridView;
+        alloc_push(next);
+        var f = khanij_grid_view(many, &w);
+        alloc_pop();
+        if (f == KHANIJ_ERR_OUT_OF_MEMORY) { refused = refused + 1; }
+        elif (f == KHANIJ_OK && vec_len(w.rock_types) == 41) { made = made + 1; }
+        else { other = other + 1; }
+    }
+    assert(refused > 40 && made > 40 && other == 0, "a view of forty rocks is refused for want of memory, or whole");
+    assert(short > 0 && short < 32, "a map's view is refused, then made");
+    assert(flat > 0 && flat < 32, "... and a cell's");
+    var none = arena_allocator(8);
+    var gone = alloc_via(none, 8);
+    alloc_push(none);
+    var e1 = khanij_column_add_layer(c, "bed", 1.0, "Shale");
+    var e2 = khanij_grid_set(g, 0, 0, g.cells[6]);
+    var e3 = khanij_grid_fill(g, g.cells[6]);
+    var e4, no_grid = khanij_grid_new(2, 2, 1.0);
+    alloc_pop();
+    assert(e1 == KHANIJ_ERR_OUT_OF_MEMORY && vec_len(c.layers) == 16 && khanij_column_thickness(c) == 16.0,
+      "no layer, and the column as it was");
+    assert(e2 == KHANIJ_ERR_OUT_OF_MEMORY && e3 == KHANIJ_ERR_OUT_OF_MEMORY, "no unit");
+    assert(e4 == KHANIJ_ERR_OUT_OF_MEMORY && no_grid == 0, "no map");
+    var few = arena_allocator(40);
+    alloc_push(few);
+    e1 = khanij_column_add_layer(c, "bed", 1.0, "Shale");
+    alloc_pop();
+    assert(e1 == KHANIJ_ERR_OUT_OF_MEMORY && vec_len(c.layers) == 16 && khanij_column_thickness(c) == 16.0,
+      "memory for the layer alone is not enough");
+    var m: *KhanijMillerIndex = khanij_miller_index_new(1, 1, 1);
+    alloc_push(none);
+    e1 = khanij_miller_index_write(m, sb);
+    alloc_pop();
+    assert(e1 == KHANIJ_ERR_OUT_OF_MEMORY && load64(sb + 8) == 60, "no plane's text, and the builder as it was");
+    assert(khanij_miller_index_write(m, sb) == KHANIJ_OK && load64(sb + 8) == 67, "... which goes on with memory");
+    return 0;
+}
+
+# The conversions of bridge.cyr at the ends of what they take.
+fn test_conversions(): i64 {
+    test_group("conversions");
+    nan(khanij_porosity_to_permeability(0.2, -0.0005), "a negative grain");
+    nan(khanij_porosity_to_permeability(-0.1, 0.001), "a negative porosity");
+    nan(khanij_porosity_to_permeability(1.1, 0.001), "more pores than rock");
+    is(khanij_porosity_to_permeability(1.0, 0.001), F64_INFINITY, "nothing but pores lets everything through");
+    nan(khanij_porosity_to_permeability(1.0, 0.0), "... unless the grains are nothing too");
+    is(khanij_porosity_to_permeability(0.0, 0.001), 0.0, "no pores let nothing through");
+    nan(khanij_porosity_to_permeability(0.0, F64_INFINITY), "... unless the grains are endless");
+    nan(khanij_porosity_to_permeability(F64_NAN, 0.0), "a NaN");
+    is(khanij_elastic_to_p_wave_velocity(0.0, 2700.0), 0.0, "no stiffness, no wave");
+    nan(khanij_elastic_to_p_wave_velocity(-1.0, 2700.0), "a negative modulus");
+    nan(khanij_elastic_to_p_wave_velocity(7.0, 0.0), "no density");
+    nan(khanij_elastic_to_p_wave_velocity(-1.0, -1.0), "two negative ones");
+    nan(khanij_elastic_to_p_wave_velocity(F64_INFINITY, F64_INFINITY), "two endless ones");
+    is(khanij_depth_to_temperature(15.0, 2000.0, 25.0), 65.0, "25 degrees a kilometre");
+    is(khanij_depth_to_temperature(15.0, 1000.0, -5.0), 10.0, "a gradient may be negative");
+    nan(khanij_depth_to_temperature(15.0, -1.0, 25.0), "a negative depth");
+    nan(khanij_depth_to_temperature(-273.16, 0.0, 25.0), "a surface below absolute zero");
+    is(khanij_depth_to_temperature(-273.15, 0.0, 25.0), -273.15, "... at it");
+    nan(khanij_depth_to_temperature(15.0, 100000.0, -40.0), "a depth below it");
+    nan(khanij_depth_to_temperature(15.0, F64_INFINITY, 0.0), "no gradient, endlessly");
+    var most: f64 = 0x7FEFFFFFFFFFFFFF;
+    is(khanij_depth_to_temperature(F64_INFINITY, 9329.0, -most), F64_INFINITY, "an endless surface temperature");
+    nan(khanij_depth_to_temperature(F64_INFINITY, 9329.0, -F64_INFINITY), "... against an endless fall");
+    is(khanij_conductivity_to_heat_flow(2.5, 0.025), 0.0625, "a heat flow");
+    is(khanij_conductivity_to_heat_flow(2.0, -0.5), -1.0, "... downward");
+    nan(khanij_conductivity_to_heat_flow(-3.0, 0.025), "a negative conductivity");
+    nan(khanij_conductivity_to_heat_flow(-3.0, -0.025), "... which no gradient makes up for");
+    nan(khanij_conductivity_to_heat_flow(0.0, F64_INFINITY), "nothing times endlessness");
+    var s: f64 = 0.0;
+    var a: f64 = 0.0;
+    s, a = khanij_element_to_oxide(-1.0, 10.0);
+    nan(s, "negative silicon"); assert(a > 18.8 && a < 19.0, "... beside aluminium");
+    s, a = khanij_element_to_oxide(28.085, 100.1);
+    is(s, KHANIJ_MASS_SIO2, "a mole of silicon"); nan(a, "... beside too much aluminium");
+    s, a = khanij_element_to_oxide(100.0, F64_NAN);
+    nan(s, "a NaN beside silicon"); nan(a, "... takes both");
+    s, a = khanij_element_to_oxide(100.0, 0.0);
+    assert(s > 213.9 && s < 214.0 && a == 0.0, "silicon weighs more as its oxide");
+    is(khanij_grade_to_yield(5.0, 0.5), 25.0, "25 kg a tonne");
+    is(khanij_grade_to_yield(100.0, 1.0), 1000.0, "a tonne of metal");
+    nan(khanij_grade_to_yield(150.0, 1.0), "more metal than ore");
+    nan(khanij_grade_to_yield(-1.0, 1.0), "less than none");
+    nan(khanij_grade_to_yield(-1.0, -1.0), "two negative ones");
+    nan(khanij_grade_to_yield(0.0, F64_NAN), "a NaN beside a 0");
+    return 0;
+}
+
+var seen = 0;
+var loud = 0;                                   # warnings for a refusal: 1 with KHANIJ_LOGGING, otherwise 0
+# sakshi's hook: counts the events.
+fn on_event(ts, level, category, msg, n, sixth): i64 { seen = seen + 1; return 0; }
+# One warning since the last call, or none in a build without them.
+fn heard(what: cstring): i64 { assert_eq(seen, loud, what); seen = 0; return 0; }
+
+# Each refusal of the four calls that warn has a warning, and nothing is said without KHANIJ_LOGGING.
+fn test_warnings(): i64 {
+    test_group("a warning for each refusal");
+    #ifdef KHANIJ_LOGGING
+    khanij_log_init();
+    _khanij_log_level = SK_WARN;
+    loud = 1;
+    #endif
+    sakshi_set_level(SK_WARN);
+    sakshi_set_emit_hook(&on_event);
+    var g: *KhanijGeologicGrid = map(2, 2, 1.0, KHANIJ_OK, "a map");
+    var c: *KhanijStratigraphicColumn = khanij_column_new();
+    var u: *KhanijGeologicUnit = unit("A", "Granite", 1.0);
+    assert_eq(seen, 0, "... has none");
+    map(-1, 2, 1.0, KHANIJ_ERR_DOMAIN, "a negative size"); heard("... has one");
+    map(2, 2, -1.0, KHANIJ_ERR_DOMAIN, "a negative cell size"); heard("... has one");
+    khanij_grid_set(g, 2, 0, u); heard("a unit outside the map");
+    khanij_grid_set(g, 0, 0, unit("A", "Granite", -1.0)); heard("a unit of a negative age");
+    khanij_grid_set(g, 0, 0, unit(0, "Granite", 1.0)); heard("... or without a name");
+    khanij_grid_fill(g, unit("A", "Granite", -1.0)); heard("a map full of a negative age");
+    khanij_column_add_layer(c, 0, 1.0, "x"); heard("a layer without a name");
+    khanij_column_add_layer(c, "x", -1.0, "x"); heard("a negative thickness");
+    var none = arena_allocator(8);
+    var gone = alloc_via(none, 8);
+    alloc_push(none);
+    var e1 = khanij_grid_set(g, 0, 0, u);
+    alloc_pop();
+    heard("a unit without memory");
+    alloc_push(none);
+    e1 = khanij_grid_fill(g, u);
+    alloc_pop();
+    heard("... in every cell");
+    alloc_push(none);
+    e1 = khanij_column_add_layer(c, "x", 1.0, "x");
+    alloc_pop();
+    heard("a layer without memory");
+    sakshi_set_emit_hook(0);
+    return 0;
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_systems();
+    test_symmetry();
+    test_cells();
+    test_planes();
+    test_maps();
+    test_changed_maps();
+    test_strikes();
+    test_columns();
+    test_memory();
+    test_conversions();
+    test_warnings();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

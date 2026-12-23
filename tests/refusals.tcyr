@@ -75,10 +75,10 @@ fn test_solids(): i64 {
     assert(e == KHANIJ_OK && x == 10.0, "a rate of 0 only adds up");
     nan(khanij_grade_to_yield(1.0, 1.1), "a recovery above 1");
     nan(khanij_grade_to_yield(1.0, -0.1), "... below 0");
-    is(khanij_mohs_to_vickers(0.0), 0.0, "documented: 0 for a hardness of 0");
+    nan(khanij_mohs_to_vickers(0.0), "a hardness of 0");
     e, x = khanij_fractional_crystallization(1.0, 0.0, 0.5); no(e, x, "no melt left");
     is(khanij_alumina_saturation_index(10.0, 0.0, 0.0, 0.0), F64_INFINITY, "documented: infinite without bases");
-    is(khanij_mg_number(0.0, 0.0), 0.0, "documented: 0 without iron and magnesium");
+    nan(khanij_mg_number(0.0, 0.0), "neither iron nor magnesium");
     return 0;
 }
 
@@ -99,7 +99,7 @@ fn test_heat(): i64 {
     is(khanij_basal_sliding_velocity(1000.0, 0.0), F64_INFINITY, "a floating glacier");
     nan(khanij_basal_sliding_velocity(1000.0, -1.0), "pressure from below");
     nan(khanij_glen_rate_factor(-300.0), "ice below absolute zero");
-    is(khanij_magma_viscosity(50.0, -300.0), F64_INFINITY, "documented: infinite below absolute zero");
+    nan(khanij_magma_viscosity(50.0, -300.0), "magma below absolute zero");
     is(khanij_lava_flow_velocity(0.0, 100.0, 1.0, 2700.0), 0.0, "documented: 0 on the flat");
     is(khanij_eruption_column_height(0.0), 0.0, "documented: 0 without a flux");
     return 0;
@@ -157,7 +157,7 @@ fn test_plates(): i64 {
     assert(strlen(khanij_error_text(99)) > 0, "... and so has one that is none");
     assert_eq(strlen(khanij_eon_name(9)), 0, "a unit that is none has no name");
     var t: KhanijTimeInterval;
-    assert(khanij_eon_interval(-1, &t) != KHANIJ_OK, "... and no interval");
+    assert_eq(khanij_eon_interval(-1, &t), KHANIJ_ERR_NOT_FOUND, "... and no interval");
     return 0;
 }
 

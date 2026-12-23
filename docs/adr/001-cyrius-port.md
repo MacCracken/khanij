@@ -1,7 +1,7 @@
 # 001 — Port to Cyrius: Rust 1.1.1 says what, accuracy says how much
 
-**Status**: Accepted
-**Date**: 2026-12-22
+**Status**: Accepted; the rules on impossible input were made stricter in 2.0.1
+**Date**: 2026-12-22, amended 2026-12-23
 
 ## Context
 
@@ -23,18 +23,30 @@ What Cyrius has no equal for is settled by these rules:
 
 | Rust | khanij in Cyrius |
 |---|---|
-| `Result<T, KhanijError>`, `Option<T>` | `(code, value)`: `KHANIJ_OK` and the value, or a `KHANIJ_ERR_*` and a NaN (0 for a pointer or a count). A NaN never comes with `KHANIJ_OK`. |
-| a struct returned by value | filled through a pointer, `out`, the last argument; left as it was when the call refuses |
+| `Result<T, KhanijError>`, `Option<T>` | `(code, value)`: `KHANIJ_OK` and the value, or a `KHANIJ_ERR_*` and a NaN (0 for a pointer or a count, `KHANIJ_NONE` for an enum). A NaN never comes with `KHANIJ_OK`, but for an element of an array or a field of a record that alone has no value, such as the mean grade above a cutoff with no ore; the function's comment says so. |
+| `Option<&T>` | a pointer alone, 0 for none: `khanij_grid_get`, `khanij_column_layer_at_depth`, `khanij_soil_profile_horizon` |
+| a struct returned by value | filled through a pointer, `out`, the last argument, and left as it was when the call refuses. A constructor, `khanij_*_init`, takes the struct first. The unit cells of the presets are returned as pointers, and the bridge to pravash returns pravash's structs by value |
 | an enum | an `i64` named by `KHANIJ_*`; a classifier that has no class to give gives `KHANIJ_NONE` (−1) |
-| `serde` | `khanij_to_json` and `khanij_from_json`, which write and read 1.1.1's documents |
+| `bool` | 1 or 0, and `KHANIJ_NONE` for a question without an answer. −1 is true in a bare `if`, so such an answer is compared with 1 |
+| `serde` | `khanij_to_json` and `khanij_from_json`, which write and read 1.1.1's documents for every type of data. What could not be read back is refused. An error is a number and has no document |
 | `tracing` behind `logging` | sakshi, compiled in by `-D KHANIJ_LOGGING` |
 
-Three rules decide answers that 1.1.1 did not document:
+These rules decide the answers, also where 1.1.1 documents another one:
 
-1. **A classifier given a NaN, or a negative size, rate, volume or share, gives `KHANIJ_NONE`.** Rust's comparisons fell through to whatever
-   class came last. A pH may be negative.
-2. **An impossible input gives a NaN, not a plausible number.** Where Rust's documentation states an answer, that answer stays.
-3. **A decimal constant is that decimal.** 273.15 or 8.31446261815324 carries its low part where a difference or a quotient would show it.
+1. **A classifier, or a yes-or-no function, given a NaN or something impossible gives `KHANIJ_NONE`**: a negative size, rate, volume or share, a
+   share above 100 %, a temperature below absolute zero. Rust's comparisons fell through to whatever class came last. A pH may be negative.
+2. **An impossible input gives a NaN or a code, not a plausible number.** Two impossible signs do not cancel. A NaN refuses even where another
+   argument would make it irrelevant. A clamp stays only where it is the model's own, on a possible input: a delivery ratio of at most 1, a dip of
+   at most 80°.
+3. **A true limit is an answer.** W(0) is infinite, and so is the alumina saturation of a rock without bases. An infinite argument gives the
+   model's limit where it has one, with `KHANIJ_OK` from a function that has a code. 0/0, 0·∞ and ∞ − ∞ refuse. Two exceptions: dating refuses an
+   infinite ratio, a fraction of 0 and a decay constant of 0 or ∞, since without a parent there is only a least age; and what is stored in a struct
+   is finite, since JSON has no infinity.
+4. **A decimal constant is that decimal.** 273.15 or 8.31446261815324 carries its low part where a difference or a quotient would show it.
+5. **A constant whose source has been replaced takes the new one**, even where 1.1.1 documents the old.
+
+2.0.0 kept every answer that Rust's documentation states. The maintainer settled those conflicts for 2.0.1: accuracy wins there too. The
+[register](003-divergences.md) has all three values.
 
 Names follow the house style: `khanij_*` functions, `Khanij*` types, `KHANIJ_*` constants, `_khanij_*` for what is private.
 
@@ -48,6 +60,6 @@ Names follow the house style: `khanij_*` functions, `Khanij*` types, `KHANIJ_*` 
 
 ## Alternatives considered
 
-- **Reproduce Rust bit for bit.** Rejected by the terms above: 43 of the 144 numerical functions of 1.1.1 miss the limit, most of them on
+- **Reproduce Rust bit for bit.** Rejected by the terms above: by the first count, 43 of the 144 numerical functions of 1.1.1 miss the limit, most of them on
   ordinary inputs.
 - **Compare against Rust within a tolerance.** Rejected: it would certify shared mistakes, and it needs a tolerance for each function.

@@ -29,32 +29,172 @@ fn test_rows(): i64 {
     return assert_eq(at, GOLDEN_WORDS, "every word is read");
 }
 
+# Refused: the code, and a NaN.
+fn no(e, x: f64, code, what: cstring): i64 {
+    assert_eq(e, code, what);
+    return assert(x != x, "... with a NaN");
+}
+
 # kimiya's tables through the bridge, and the code for what they do not have.
 fn test_lookups(): i64 {
     test_group("tables, and what they lack");
     var e = 0;
     var x: f64 = 0.0;
-    e, x = khanij_gibbs_formation("Unobtainium(s)");
-    assert(e == KHANIJ_ERR_NOT_FOUND && x != x, "a formula that kimiya lacks");
+    e, x = khanij_gibbs_formation("Unobtainium(s)"); no(e, x, KHANIJ_ERR_NOT_FOUND, "a formula that kimiya lacks");
+    e, x = khanij_enthalpy_formation(0); no(e, x, KHANIJ_ERR_NOT_FOUND, "no formula");
+    e, x = khanij_standard_entropy(""); no(e, x, KHANIJ_ERR_NOT_FOUND, "an empty one");
     e, x = khanij_ionic_radius("Na", 1);
     assert(e == KHANIJ_OK && x == 102.0, "Na+ has 102 pm (Shannon 1976)");
-    e, x = khanij_ionic_radius("Na", 5);
-    assert(e == KHANIJ_ERR_NOT_FOUND && x != x, "... and there is no Na5+");
-    var p: KhanijSpecies;
-    var q: KhanijSpecies;
-    p.formula = "H2O(l)"; p.amount = 1.0;
-    q.formula = "H2O(g)"; q.amount = 1.0;
-    var f, yes = khanij_is_reaction_spontaneous(&p, 1, &q, 1);
-    assert(f == KHANIJ_OK && yes == 1, "steam condenses at 25 °C");
-    var g, no = khanij_is_reaction_spontaneous(&q, 1, &p, 1);
-    assert(g == KHANIJ_OK && no == 0, "... and water does not boil");
-    e, x = khanij_equilibrium_temperature(&q, 1, &p, 1);
-    assert(e == KHANIJ_OK && x > 368.0 && x < 373.5, "... before 370 K or so, with these constants");
-    e, x = khanij_equilibrium_temperature(&p, 1, &p, 1);
-    assert(e == KHANIJ_ERR_DOMAIN && x != x, "a reaction that does nothing has no temperature");
-    var h, s = khanij_stable_polymorph("C(graphite)", "Nope", 298.15);
-    return assert(h == KHANIJ_ERR_NOT_FOUND && s == 0, "a phase that kimiya lacks");
+    e, x = khanij_ionic_radius("Fe", 2);
+    assert(e == KHANIJ_OK && x == 78.0, "Fe2+ has 78 pm in high spin");
+    e, x = khanij_ionic_radius("Na", 5); no(e, x, KHANIJ_ERR_NOT_FOUND, "there is no Na5+");
+    e, x = khanij_ionic_radius("Sn", 2); no(e, x, KHANIJ_ERR_NOT_FOUND, "Shannon has no Sn2+");
+    e, x = khanij_ionic_radius(0, 1);
+    return no(e, x, KHANIJ_ERR_NOT_FOUND, "nor is there an ion without a name");
 }
+
+# Fills one species.
+fn put(s: *KhanijSpecies, formula: cstring, amount: f64): i64 {
+    s.formula = formula; s.amount = amount;
+    return 0;
+}
+
+var two: i64[4];            # two products, two reactants: _khanij_ptr(&two) is a list of species
+var used: i64[4];
+
+# Holds the four reaction functions and the equilibrium to refuse the first n and m of these lists with `code`.
+fn refuse_lists(p: *KhanijSpecies, n, r: *KhanijSpecies, m, code, what: cstring): i64 {
+    var e = 0;
+    var x: f64 = 0.0;
+    e, x = khanij_reaction_gibbs(p, n, r, m); no(e, x, code, what);
+    e, x = khanij_reaction_enthalpy(p, n, r, m); no(e, x, code, "... of ΔH");
+    e, x = khanij_reaction_entropy(p, n, r, m); no(e, x, code, "... of ΔS");
+    e, x = khanij_equilibrium_temperature(p, n, r, m); no(e, x, code, "... of the temperature");
+    var f, yes = khanij_is_reaction_spontaneous(p, n, r, m);
+    return assert(f == code && yes == KHANIJ_NONE, "... and no answer");
+}
+
+# The same of the two lists above.
+fn refuse(n, m, code, what: cstring): i64 {
+    return refuse_lists(_khanij_ptr(&two), n, _khanij_ptr(&used), m, code, what);
+}
+
+# Reactions: their signs, and the lists that are none.
+fn test_reactions(): i64 {
+    test_group("reactions");
+    var p: *KhanijSpecies = _khanij_ptr(&two);
+    var r: *KhanijSpecies = _khanij_ptr(&used);
+    var e = 0;
+    var yes = 0;
+    var x: f64 = 0.0;
+    put(p, "H2O(l)", 1.0);
+    put(r, "H2O(g)", 1.0);
+    e, yes = khanij_is_reaction_spontaneous(p, 1, r, 1);
+    assert(e == KHANIJ_OK && yes == 1, "steam condenses at 25 °C");
+    e, yes = khanij_is_reaction_spontaneous(r, 1, p, 1);
+    assert(e == KHANIJ_OK && yes == 0, "... and water does not boil");
+    e, x = khanij_equilibrium_temperature(r, 1, p, 1);
+    assert(e == KHANIJ_OK && x > 368.0 && x < 373.5, "... before 370 K or so, with these constants");
+    e, yes = khanij_is_reaction_spontaneous(p, 1, p, 1);
+    assert(e == KHANIJ_OK && yes == 0, "what does nothing does not run");
+    e, x = khanij_equilibrium_temperature(p, 1, p, 1); no(e, x, KHANIJ_ERR_DOMAIN, "... and has no temperature");
+
+    # CaCO3 → CaO + CO2: ΔG° = −604.03 − 394.36 + 1128.8, and signed coefficients on one side
+    put(p, "CaO(s)", 1.0); put(p + 1, "CO2(g)", 1.0);
+    put(r, "CaCO3(s)", 1.0); put(r + 1, "H2O(l)", 0.0);
+    e, x = khanij_reaction_gibbs(p, 2, r, 1);
+    assert(e == KHANIJ_OK && x == 130.41, "130.41 kJ to burn a mole of lime");
+    e, x = khanij_equilibrium_temperature(p, 2, r, 1);
+    assert(e == KHANIJ_OK && x == 1109.9352589641435, "... from 1110 K on");
+    put(p, "CaCO3(s)", -1.0); put(p + 1, "CaO(s)", 1.0); put(r, "CO2(g)", -1.0);
+    e, x = khanij_reaction_gibbs(p, 2, r, 1);
+    assert(e == KHANIJ_OK && x == 130.41, "a negative coefficient counts for the other side");
+    e, x = khanij_reaction_gibbs(p, 0, r, 0);
+    assert(e == KHANIJ_OK && x == 0.0, "nothing from nothing");
+    e, x = khanij_equilibrium_temperature(p, 0, r, 0); no(e, x, KHANIJ_ERR_DOMAIN, "... at no temperature");
+
+    # the doubles decide, not the decimals typed: 0.1 + 0.2 is not 0.3, and 0.25 + 0.5 is 0.75
+    put(p, "NO(g)", 0.1); put(p + 1, "NO(g)", 0.2); put(r, "NO(g)", 0.3);
+    e, x = khanij_equilibrium_temperature(p, 2, r, 1);
+    assert(e == KHANIJ_OK && x == 428.2121844752325, "a residue of 0.1 + 0.2 − 0.3 mol");
+    put(p, "NO(g)", 0.25); put(p + 1, "NO(g)", 0.5); put(r, "NO(g)", 0.75);
+    e, x = khanij_equilibrium_temperature(p, 2, r, 1); no(e, x, KHANIJ_ERR_DOMAIN, "none of 0.25 + 0.5 − 0.75");
+    # greater than what a double-double can hold beside 1 mol
+    put(p, "CaO(s)", 1.0); put(p + 1, "NO(g)", 0.00000000000000000000000000000000000000000001);
+    put(r, "CaO(s)", 1.0);
+    e, x = khanij_equilibrium_temperature(p, 2, r, 1);
+    assert(e == KHANIJ_OK && x == 428.2121844752325, "1e-44 mol beside a mole that does nothing");
+
+    test_group("reactions that are refused");
+    put(p, "CaO(s)", 1.0); put(p + 1, "CO2(g)", 1.0);
+    put(r, "CaCO3(s)", 1.0); put(r + 1, "H2O(l)", 1.0);
+    refuse(2, 0 - 1, KHANIJ_ERR_DOMAIN, "−1 reactants");
+    refuse(0 - 1, 2, KHANIJ_ERR_DOMAIN, "−1 products");
+    refuse(0 - 5, 1, KHANIJ_ERR_DOMAIN, "−5 products");
+    refuse_lists(0, 1, r, 1, KHANIJ_ERR_DOMAIN, "a product without a list");
+    refuse_lists(p, 1, 0, 1, KHANIJ_ERR_DOMAIN, "a reactant without one");
+    put(p + 1, "Nope", 1.0); refuse(2, 2, KHANIJ_ERR_NOT_FOUND, "a product that kimiya lacks");
+    put(p + 1, "CO2(g)", 1.0);
+    put(r + 1, "Nope", 1.0); refuse(2, 2, KHANIJ_ERR_NOT_FOUND, "a reactant that it lacks");
+    put(r + 1, 0, 1.0); refuse(2, 2, KHANIJ_ERR_NOT_FOUND, "one without a formula");
+    put(r + 1, "H2O(l)", F64_NAN); refuse(2, 2, KHANIJ_ERR_DOMAIN, "a NaN of water");
+    put(r + 1, "H2O(l)", F64_INFINITY); put(p + 1, "H2O(l)", F64_INFINITY);
+    refuse(2, 2, KHANIJ_ERR_DOMAIN, "infinite water on both sides");
+    put(p + 1, "CO2(g)", 1.0);
+    e, x = khanij_reaction_gibbs(p, 2, r, 2);
+    assert(e == KHANIJ_OK && x == F64_INFINITY, "... on one side it is the limit");
+    e, yes = khanij_is_reaction_spontaneous(r, 2, p, 2);
+    assert(e == KHANIJ_OK && yes == 1, "... and decides");
+    put(p, "NO(g)", 1.0); put(p + 1, "NO(g)", F64_INFINITY);
+    e, x = khanij_equilibrium_temperature(p, 2, r, 0);
+    assert(e == KHANIJ_OK && x == 428.2121844752325, "one infinite amount leaves its own temperature");
+    put(p, "NO2(g)", F64_INFINITY);
+    e, x = khanij_equilibrium_temperature(p, 2, r, 0); no(e, x, KHANIJ_ERR_DOMAIN, "... and two leave none");
+    put(p, "NO2(g)", 2.0); put(r, "N2(g)", 1.0); put(r + 1, "O2(g)", 2.0);
+    e, x = khanij_equilibrium_temperature(p, 1, r, 2);
+    no(e, x, KHANIJ_ERR_DOMAIN, "N2 + 2 O2 = 2 NO2, which needs heat and loses entropy: no temperature runs it");
+    # 21379·210.76 = 21076·213.79, so ΔS° is 0 and ΔH° is not
+    put(p, "NO(g)", 21379.0); put(r, "CO2(g)", 21076.0);
+    e, x = khanij_equilibrium_temperature(p, 1, r, 1);
+    return no(e, x, KHANIJ_ERR_DOMAIN, "a ΔG that no temperature changes");
+}
+
+# The stabler of two phases, and the pairs and temperatures that decide nothing.
+fn test_polymorphs(): i64 {
+    test_group("stable phases");
+    var water = "H2O(l)";
+    var steam = "H2O(g)";
+    var e = 0;
+    var s = 0;
+    e, s = khanij_stable_polymorph(water, steam, 370.08); assert(e == KHANIJ_OK && s == water, "water at 370.08 K");
+    e, s = khanij_stable_polymorph(water, steam, 370.09); assert(e == KHANIJ_OK && s == steam, "steam at 370.09 K");
+    e, s = khanij_stable_polymorph(steam, water, 370.08); assert(e == KHANIJ_OK && s == water, "in either order");
+    e, s = khanij_stable_polymorph(water, steam, 0.0); assert(e == KHANIJ_OK && s == water, "water at 0 K");
+    e, s = khanij_stable_polymorph(water, steam, F64_INFINITY);
+    assert(e == KHANIJ_OK && s == steam, "the greater entropy without end of heat");
+    var again = _khanij_text_copy(steam, 6);
+    e, s = khanij_stable_polymorph(again, steam, 300.0); assert(e == KHANIJ_OK && s == again, "the first on a tie");
+    e, s = khanij_stable_polymorph(steam, again, F64_INFINITY);
+    assert(e == KHANIJ_OK && s == steam, "... at any temperature");
+    e, s = khanij_stable_polymorph("Nope", water, 298.15);
+    assert(e == KHANIJ_ERR_NOT_FOUND && s == 0, "a first phase that kimiya lacks");
+    e, s = khanij_stable_polymorph("C(graphite)", "Nope", 298.15);
+    assert(e == KHANIJ_ERR_NOT_FOUND && s == 0, "a second one");
+    e, s = khanij_stable_polymorph(water, steam, F64_NAN); assert(e == KHANIJ_ERR_DOMAIN && s == 0, "a NaN");
+    e, s = khanij_stable_polymorph(water, steam, -0.01);
+    assert(e == KHANIJ_ERR_DOMAIN && s == 0, "below absolute zero");
+    e, s = khanij_stable_polymorph("CaCO3(s)", water, 298.15);
+    assert(e == KHANIJ_ERR_DOMAIN && s == 0, "calcite and water are not phases of one substance");
+    e, s = khanij_stable_polymorph("CO(g)", "CO2(g)", 298.15);
+    assert(e == KHANIJ_ERR_DOMAIN && s == 0, "nor are CO and CO2");
+    e, s = khanij_stable_polymorph("C2H2(g)", "C6H6(l)", 298.15);
+    assert(e == KHANIJ_ERR_DOMAIN && s == 0, "nor C2H2 and C6H6, though their ratios agree");
+    var x: f64 = khanij_gibbs_at_temperature(-100.0, 50.0, 298.15);
+    assert(x == -114.9075, "ΔG of −100 kJ and 50 J/K at 25 °C");
+    x = khanij_gibbs_at_temperature(-100.0, 50.0, -298.15);
+    return assert(load64(&x) == load64(&F64_NAN_BITS), "... and a NaN below absolute zero");
+}
+var F64_NAN_BITS: f64 = 0x7FF8000000000000;
 
 # A mineral as kimiya's molecule, and what makes none.
 fn test_molecules(): i64 {
@@ -64,12 +204,94 @@ fn test_molecules(): i64 {
     khanij_mineral_gypsum(&m);
     assert_eq(khanij_mineral_molecule(&m, &k), KHANIJ_OK, "gypsum as a molecule");
     assert_eq(k.total_atoms(), 12, "... has 12 atoms");
+    assert_eq(k.atoms_len(), 4, "... of 4 elements");
+    var kinds: i64[8];
+    kinds[0] = 1; kinds[1] = 4; kinds[2] = 8; kinds[3] = 6; kinds[4] = 16; kinds[5] = 1; kinds[6] = 20; kinds[7] = 1;
+    for (var i = 0; i < 4; i = i + 1) {
+        assert_eq(k.atom_element_number(i), kinds[2 * i], "... H, O, S and Ca");
+        assert_eq(k.atom_count(i), kinds[2 * i + 1], "... H4 O6 S Ca");
+    }
     var f: KhanijFormula;
     var c: *i64 = &f;
+    for (var z = 0; z < 119; z = z + 1) { c[z] = z; }
+    assert_eq(khanij_formula_to_molecule(&f, &k), KHANIJ_OK, "a formula with every element");
+    assert_eq(k.total_atoms(), 118 * 119 / 2, "... keeps every atom");
+    assert_eq(k.atom_element_number(117), 118, "... to the last element");
+    var kept = k.atoms;
     for (var z = 0; z < 119; z = z + 1) { c[z] = 0; }
     assert_eq(khanij_formula_to_molecule(&f, &k), KHANIJ_ERR_DOMAIN, "no atoms, no molecule");
+    c[8] = 1;
+    c[1] = 0 - 2;
+    assert_eq(khanij_formula_to_molecule(&f, &k), KHANIJ_ERR_DOMAIN, "nor from −2 atoms of hydrogen");
+    c[1] = 4294967296;
+    assert_eq(khanij_formula_to_molecule(&f, &k), KHANIJ_ERR_DOMAIN, "nor from more than a u32 has");
+    c[1] = 4294967297;
+    assert_eq(khanij_formula_to_molecule(&f, &k), KHANIJ_ERR_DOMAIN, "... which kimiya would take for one");
+    assert_eq(k.atoms, kept, "... and the molecule given stays as it was");
+    c[1] = 4294967295;
+    assert_eq(khanij_formula_to_molecule(&f, &k), KHANIJ_OK, "as many as a u32 has");
+    assert_eq(k.atom_count(0), 4294967295, "... are kept");
+    khanij_mineral_olivine(&m);
+    assert_eq(khanij_mineral_molecule(&m, &k), KHANIJ_ERR_DOMAIN, "olivine is no one molecule");
+    khanij_formula_parse(m.formula, &f);
+    assert_eq(khanij_formula_to_molecule(&f, &k), KHANIJ_ERR_DOMAIN, "... nor is its formula");
     m.formula = "Nope!";
     return assert_eq(khanij_mineral_molecule(&m, &k), KHANIJ_ERR_INVALID_MINERAL, "nor from what is no formula");
+}
+
+# A molecule under arenas of 0 bytes and up: made, or refused with the code for memory and nothing changed.
+fn test_memory(): i64 {
+    test_group("molecules without memory");
+    var m: KhanijMineral;
+    khanij_mineral_gypsum(&m);
+    var f: KhanijFormula;
+    khanij_formula_parse("CaSO4", &f);
+    var made = 0;
+    var refused = 0;
+    var other = 0;
+    var none = 0;                           # refusals in no room at all
+    for (var room = 0; room <= 1024; room = room + 8) {
+        var arena = arena_allocator(room);
+        var k: KmMolecule;
+        k.atoms = 1;
+        for (var way = 0; way < 2; way = way + 1) {
+            if (alloc_push(arena) != 0) { other = other + 1; break; }
+            var e = 0;
+            if (way == 0) { e = khanij_formula_to_molecule(&f, &k); }
+            else { e = khanij_mineral_molecule(&m, &k); }
+            alloc_pop();
+            if (e == KHANIJ_OK && k.atoms > 1) { made = made + 1; }
+            elif (e == KHANIJ_ERR_OUT_OF_MEMORY && k.atoms == 1) { refused = refused + 1; }
+            else { other = other + 1; }
+            k.atoms = 1;
+            reset_via(arena);
+        }
+        if (room == 0) { none = refused; }
+    }
+    assert_eq(none, 2, "0 bytes hold no molecule");
+    assert(made > 0 && refused > none, "some arenas have the room and some do not");
+    return assert_eq(other, 0, "... and nothing else happens");
+}
+
+# Lattice energies: sodium chloride, and the crystals that are none.
+fn test_lattices(): i64 {
+    test_group("lattice energies");
+    var e = 0;
+    var x: f64 = 0.0;
+    e, x = khanij_lattice_energy(1.747565, 1, 1, 0.000000000282, 8.0);
+    assert(e == KHANIJ_OK && _khanij_abs(x + 753364.893668622) < 0.000000001, "halite, with CODATA 2022's constant");
+    e, x = khanij_lattice_energy(1.747565, 0, 1, 0.000000000282, 8.0); no(e, x, KHANIJ_ERR_DOMAIN, "no charge");
+    e, x = khanij_lattice_energy(1.747565, 1, 0 - 1, 0.000000000282, 8.0);
+    no(e, x, KHANIJ_ERR_DOMAIN, "a charge with its sign");
+    e, x = khanij_lattice_energy(1.747565, 4294967296, 1, 0.000000000282, 8.0);
+    no(e, x, KHANIJ_ERR_DOMAIN, "a cation past a u32");
+    e, x = khanij_lattice_energy(1.747565, 1, 4294967296, 0.000000000282, 8.0);
+    no(e, x, KHANIJ_ERR_DOMAIN, "an anion past one");
+    e, x = khanij_lattice_energy(0.0, 1, 1, 0.000000000282, 8.0); no(e, x, KHANIJ_ERR_DOMAIN, "no crystal");
+    e, x = khanij_lattice_energy(1.747565, 1, 1, 0.0, 8.0); no(e, x, KHANIJ_ERR_DOMAIN, "no distance");
+    e, x = khanij_lattice_energy(1.747565, 1, 1, F64_INFINITY, 8.0); no(e, x, KHANIJ_ERR_DOMAIN, "an endless one");
+    e, x = khanij_lattice_energy(1.747565, 1, 1, 0.000000000282, 1.0);
+    return no(e, x, KHANIJ_ERR_DOMAIN, "a Born exponent of 1");
 }
 
 # Runs the groups and gives the number of failures.
@@ -77,7 +299,11 @@ fn main() {
     alloc_init();
     test_rows();
     test_lookups();
+    test_reactions();
+    test_polymorphs();
     test_molecules();
+    test_memory();
+    test_lattices();
     return assert_summary();
 }
 

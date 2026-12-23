@@ -40,45 +40,40 @@ fn khanij_grain_size_phi(size): f64 {
 #must_use
 fn khanij_classify_grain_size(diameter_mm: f64): i64 {
     if (!(diameter_mm >= 0.0)) { return KHANIJ_NONE; }
-    var k = 0;
-    while (k < KHANIJ_GRAIN_BOULDER) {
-        if (diameter_mm < _khanij_grain_ends[k]) { return k; }
-        k = k + 1;
-    }
-    return KHANIJ_GRAIN_BOULDER;
+    return _khanij_limit_index(&_khanij_grain_ends, KHANIJ_GRAIN_BOULDER, diameter_mm);
 }
 
 # The diameter 2^(−φ), mm.
 #must_use
-fn khanij_phi_to_mm(phi: f64): f64 { return ganita_f64_pow_cr(2.0, -phi); }
+fn khanij_phi_to_mm(phi: f64): f64 { return _khanij_number(ganita_f64_pow_cr(2.0, -phi)); }
 
-# φ = −log₂ d for a diameter in mm.
+# φ = −log₂ d for a diameter in mm: ∞ for 0. A NaN for a negative one.
 #must_use
-fn khanij_mm_to_phi(diameter_mm: f64): f64 { return 0.0 - ganita_f64_log2_cr(diameter_mm); }
+fn khanij_mm_to_phi(diameter_mm: f64): f64 {
+    if (!(diameter_mm >= 0.0)) { return F64_NAN; }
+    return 0.0 - ganita_f64_log2_cr(diameter_mm);
+}
 
-# Folk and Ward's (1957) sorting.
+# Folk's sorting classes (Petrology of Sedimentary Rocks, 1980, p. 42). They split at 0.71 what Folk and Ward (1957)
+# call moderately sorted, 0.50 to 1.00.
 enum KhanijSorting {
     KHANIJ_SORTING_VERY_WELL = 0;               # σ below 0.35 φ
     KHANIJ_SORTING_WELL = 1;                    # to 0.5
     KHANIJ_SORTING_MODERATELY_WELL = 2;         # to 0.71
     KHANIJ_SORTING_MODERATE = 3;                # to 1
     KHANIJ_SORTING_POOR = 4;                    # to 2
-    KHANIJ_SORTING_VERY_POOR = 5;               # to 4
+    KHANIJ_SORTING_VERY_POOR = 5;               # to 4, which is one of them
     KHANIJ_SORTING_EXTREMELY_POOR = 6;
 }
 var _khanij_sorting_ends: f64[6] = {0.35, 0.5, 0.71, 1.0, 2.0, 4.0};
 
-# The sorting of an inclusive graphic standard deviation, (φ84 − φ16)/4 + (φ95 − φ5)/6.6; KHANIJ_NONE for a NaN or a
-# negative one.
+# The sorting of an inclusive graphic standard deviation, (φ84 − φ16)/4 + (φ95 − φ5)/6.6 (Folk and Ward 1957);
+# KHANIJ_NONE for a NaN or a negative one.
 #must_use
 fn khanij_classify_sorting(std_dev_phi: f64): i64 {
     if (!(std_dev_phi >= 0.0)) { return KHANIJ_NONE; }
-    var k = 0;
-    while (k < KHANIJ_SORTING_EXTREMELY_POOR) {
-        if (std_dev_phi < _khanij_sorting_ends[k]) { return k; }
-        k = k + 1;
-    }
-    return KHANIJ_SORTING_EXTREMELY_POOR;
+    if (std_dev_phi == 4.0) { return KHANIJ_SORTING_VERY_POOR; }        # the source: "over 4.00", extremely poorly
+    return _khanij_limit_index(&_khanij_sorting_ends, KHANIJ_SORTING_EXTREMELY_POOR, std_dev_phi);
 }
 
 # Powers' (1953) roundness, most angular first.
@@ -92,8 +87,8 @@ enum KhanijRoundness {
 }
 
 enum KhanijIgneousTexture {
-    KHANIJ_IGNEOUS_PHANERITIC = 0;      # crystals to be seen: granite
-    KHANIJ_IGNEOUS_APHANITIC = 1;       # too fine to see: basalt
+    KHANIJ_IGNEOUS_PHANERITIC = 0;      # crystals seen by eye: granite
+    KHANIJ_IGNEOUS_APHANITIC = 1;       # fine-grained: basalt
     KHANIJ_IGNEOUS_PORPHYRITIC = 2;     # large crystals in a fine matrix
     KHANIJ_IGNEOUS_GLASSY = 3;          # obsidian
     KHANIJ_IGNEOUS_VESICULAR = 4;       # gas bubbles: pumice
@@ -101,14 +96,16 @@ enum KhanijIgneousTexture {
     KHANIJ_IGNEOUS_PEGMATITIC = 6;      # crystals above 3 cm
 }
 
-# The texture of an igneous rock from its mean grain size in mm and two flags, 1 or 0. KHANIJ_NONE when the size decides
-# and is a NaN or negative.
+# The texture of an igneous rock from its mean grain size in mm and two flags, 1 or 0 (simplified): glassy, else
+# porphyritic, else by the size alone, to 1 mm aphanitic, though the eye sees grains well under that, to 30 mm
+# phaneritic, and above it pegmatitic. Vesicular and granoblastic are never its answer. KHANIJ_NONE for a size that is a
+# NaN or negative, whatever the flags.
 #must_use
 #pure
 fn khanij_classify_igneous_texture(avg_grain_size_mm: f64, has_phenocrysts, is_glassy): i64 {
+    if (!(avg_grain_size_mm >= 0.0)) { return KHANIJ_NONE; }
     if (is_glassy != 0) { return KHANIJ_IGNEOUS_GLASSY; }
     if (has_phenocrysts != 0) { return KHANIJ_IGNEOUS_PORPHYRITIC; }
-    if (!(avg_grain_size_mm >= 0.0)) { return KHANIJ_NONE; }
     if (avg_grain_size_mm > 30.0) { return KHANIJ_IGNEOUS_PEGMATITIC; }
     if (avg_grain_size_mm > 1.0) { return KHANIJ_IGNEOUS_PHANERITIC; }
     return KHANIJ_IGNEOUS_APHANITIC;

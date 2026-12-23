@@ -18,7 +18,7 @@ modules = ["dist/kimiya.cyr"]
 
 [deps.khanij]
 git = "https://github.com/MacCracken/khanij.git"
-tag = "2.0.0"
+tag = "2.0.1"
 modules = ["dist/khanij.cyr", "dist/khanij-chemistry.cyr"]
 ```
 
@@ -33,8 +33,15 @@ var e, condenses = khanij_is_reaction_spontaneous(&water, 1, &steam, 1);
 if (e != KHANIJ_OK || condenses != 1) { return 1; }
 ```
 
-It has the energies and entropies of formation, reactions and their equilibrium temperature, the stabler of two phases, a mineral as a kimiya
-molecule, lattice energies and ionic radii. Molar masses need no bridge.
+It has the energies and entropies of formation, reactions and their equilibrium temperature, the stabler of two phases, a mineral or a formula
+as a kimiya molecule (`khanij_mineral_molecule`, `khanij_formula_to_molecule`), lattice energies and ionic radii. Molar masses need no bridge:
+`khanij_mineral_molecular_weight` and `khanij_formula_molecular_weight` are in the core, with weights in full.
+
+- Amounts are signed: a negative one counts on the other side.
+- Which of two phases is stabler is asked of two phases of one composition, at 0 K or above. Anything else is `KHANIJ_ERR_DOMAIN`.
+- Ionic radii are Shannon's effective ones (1976) for six neighbours, and of the high-spin state for Fe²⁺, Fe³⁺, Mn²⁺ and Co²⁺. Sn²⁺ is not in his table
+  and gives `KHANIJ_ERR_NOT_FOUND`.
+- A molecule's list of atoms stays allocated until the arena it was made in is reset ([memory](getting-started.md#memory)).
 
 ## Fluids, on pravash
 
@@ -46,7 +53,7 @@ modules = ["dist/pravash.cyr"]
 
 [deps.khanij]
 git = "https://github.com/MacCracken/khanij.git"
-tag = "2.0.0"
+tag = "2.0.1"
 modules = ["dist/khanij.cyr", "dist/khanij-fluids.cyr"]
 ```
 
@@ -57,4 +64,4 @@ if (khanij_fluid_brine(0.1, &brine) != KHANIJ_OK) { return 1; }
 if (khanij_fluid_material(&brine, &material) != KHANIJ_OK) { return 1; }
 ```
 
-Darcy, Theis, Shields and the settling of grains are in the core.
+`khanij_surface_water_config` sets standard gravity, 9.80665 m/s². Darcy, Theis, Shields and the settling of grains are in the core.
