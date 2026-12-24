@@ -10,7 +10,7 @@ stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "math", "gan
 
 [deps.khanij]
 git = "https://github.com/MacCracken/khanij.git"
-tag = "2.0.1"
+tag = "2.0.2"
 modules = ["dist/khanij.cyr"]
 ```
 

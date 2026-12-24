@@ -3,7 +3,8 @@
 khanij 2.0 is written in Cyrius. Every public item of the crate has a counterpart; what a call looks like has changed, and some results have, where
 1.1.1 was not accurate. The [register of divergences](../adr/003-divergences.md) has each of those with the values side by side.
 
-If you come from khanij 2.0.0, only the results have changed: read [the last section](#from-200-to-201).
+If you come from khanij 2.0.0 or 2.0.1, only the results have changed: read the last sections, [2.0.0 to 2.0.1](#from-200-to-201) and
+[2.0.1 to 2.0.2](#from-201-to-202).
 
 [Getting started](getting-started.md) has the manifest and first calls.
 
@@ -97,3 +98,9 @@ differ is in the [changelog](../../CHANGELOG.md): constants whose source was rep
 `KHANIJ_NONE`. A Cooper–Jacob drawdown past its radius is a NaN, where `khanij_theis_drawdown` answers; ice above 0 °C has no rate factor; and
 K–Ar in microcline and sanidine and Rb–Sr in K-feldspars are `KHANIJ_ERR_NOT_FOUND`, since no source that was read has them, and so is the radius of
 Sn²⁺, which Shannon (1976) refuses to give.
+
+## From 2.0.1 to 2.0.2
+
+Nothing in the interface changes. The chemistry bridge gives other energies and entropies for 35 substances, calcite, lime, magnesite, hematite,
+methane and ammonia among them, and so for every reaction with one. The [changelog](../../CHANGELOG.md) has them side by side. A program that puts
+kimiya's own `lookup_thermochem` and khanij's functions into one sum should take all of its numbers from one of the two.

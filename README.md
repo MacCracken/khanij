@@ -12,7 +12,7 @@ arithmetic, and gives the same bits on every target.
 ```toml
 [deps.khanij]
 git = "https://github.com/MacCracken/khanij.git"
-tag = "2.0.1"
+tag = "2.0.2"
 modules = ["dist/khanij.cyr"]
 ```
 
@@ -51,7 +51,7 @@ if (khanij_rock_cycle_next(KHANIJ_ROCK_IGNEOUS, KHANIJ_PROCESS_WEATHERING) != KH
 - **No plausible nonsense.** A question without an answer gets an error code, a NaN or `KHANIJ_NONE`, never a number. `KHANIJ_NONE` is −1, which a
   bare `if` takes for a yes: compare a yes-or-no answer with 1.
 - **Sources.** Each formula names its own in `src/`, and each constant that is one source's. The presets of rocks and materials, and the Vickers
-  values of the Mohs minerals but fluorite's, are typical round figures and say so. Where the Rust crate or khanij 2.0.0 differed from the
+  values of the Mohs minerals but fluorite's, are typical round figures and say so. Where the Rust crate or an earlier khanij 2.0 differed from the
   sources, the [register](docs/adr/003-divergences.md) shows the values side by side.
 
 What it does not promise: that a simplified model is right about a particular rock. Such models say so in their comments, and the

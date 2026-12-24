@@ -8,7 +8,7 @@
 Accuracy wins over Rust 1.1.1, and each conflict is to be shown with both values ([ADR 001](001-cyrius-port.md)). khanij 2.0.0 kept answers that
 1.1.1 documents though they are wrong or impossible, and followed it in constants whose source had been replaced. The owner of the library has
 settled those conflicts: accuracy wins there too. So the register has three columns of values: Rust 1.1.1, khanij 2.0.0, and the accurate answer,
-which khanij 2.0.1 gives. Magnesite, settled later, has a table of its own at the end of E.
+which khanij 2.0.1 gives. 35 substances of the bridge to kimiya were settled in 2.0.2; they have a table of their own at the end of E.
 
 ## Decision
 
@@ -802,20 +802,23 @@ An index is kimiya's of a substance; the arguments of a reaction are substance a
 leaves its substance out. Those of `equilibrium_of_an_amount` are the amount of CaCO₃ that comes apart, then the amount and the index of a substance
 that stands on both sides.
 
-| Function | Arguments | Rust 1.1.1 | 2.0.0 | Accurate, and khanij 2.0.1 | Why |
+The four rows that burn calcite (28, 10 and 25), the two of NO (19), and those with butane (74) and HBr (65) have the values of 2.0.2. 2.0.1 had the
+same sums right with kimiya's substances: 1109.935 K and 1.144712898e307 kJ; 428.2121844752325 K; 8.916463059458599e-302 K; 9.641179160605838e307 kJ.
+
+| Function | Arguments | Rust 1.1.1 | 2.0.0 | Accurate, and khanij 2.0.2 | Why |
 |---|---|---|---|---|---|
 | `lattice_energy` | `1.74756, 1, 1, 2.82e-10, 8` | -753362.7387120815 | -753362.7387120815 | -753362.7381983142 | kimiya's Coulomb constant is CODATA 2018's; now from CODATA 2022's eps0 = 8.8541878188e-12 |
 | `lattice_energy` | `1.747565, 1, 1, 2.81e-10, 8` | -756045.908040691 | -756045.908040691 | -756045.9075250939 | the same constant |
 | `ionic_radius` | `30` | 122 | 122 | NaN | Sn2+ (kimiya's row 30): not in Table 1 of Shannon 1976, who writes that "it is not meaningful to define an ionic radius" for it (p. 758) |
-| `equilibrium_temperature` | `28, 1e-13, 10, 1e-13, 25, 1e-13, 1, 0` | NaN | NaN | 1109.9352589641433 | CaCO3 to CaO + CO2, 1e-13 mol: refused for a dS below 1e-10 J/K |
-| `equilibrium_temperature` | `19, 0.1, 19, 0.2, 19, 0.3, 1, 0` | NaN | NaN | 428.2121844752325 | 0.1 + 0.2 - 0.3 is 3e-17 as doubles, and the doubles decide |
-| `equilibrium_temperature` | `14, 3.5, 3, 1.611029325848775e305, 74, 5.3, 63, 5.2` | 8.916463059458597e-302 | NaN | 8.916463059458599e-302 | thousandths of a large amount overflowed |
-| `equilibrium_temperature` | `19, ∞, 1, 1, 1, 1, 1, 0` | NaN | NaN | 428.2121844752325 | one infinite amount: the limit is that substance's own dH/S |
-| `equilibrium_of_an_amount` | `1e-10, 1e20, 8` | NaN | 1113.654304955154 | 1109.9352589641435 | water on both sides used up the sum's digits; the sum is now exact |
-| `equilibrium_of_an_amount` | `7.519198971420367e-13, 978026897156.7584, 69` | NaN | 1109.9352599548668 | 1109.9352589641435 | the same |
+| `equilibrium_temperature` | `28, 1e-13, 10, 1e-13, 25, 1e-13, 1, 0` | NaN | NaN | 1116.1121168612274 | CaCO3 to CaO + CO2, 1e-13 mol: refused for a dS below 1e-10 J/K |
+| `equilibrium_temperature` | `19, 0.1, 19, 0.2, 19, 0.3, 1, 0` | NaN | NaN | 432.6810844665446 | 0.1 + 0.2 - 0.3 is 3e-17 as doubles, and the doubles decide |
+| `equilibrium_temperature` | `14, 3.5, 3, 1.611029325848775e305, 74, 5.3, 63, 5.2` | 8.916463059458597e-302 | NaN | 8.905302971710327e-302 | thousandths of a large amount overflowed |
+| `equilibrium_temperature` | `19, ∞, 1, 1, 1, 1, 1, 0` | NaN | NaN | 432.6810844665446 | one infinite amount: the limit is that substance's own dH/S |
+| `equilibrium_of_an_amount` | `1e-10, 1e20, 8` | NaN | 1113.654304955154 | 1116.1121168612274 | water on both sides used up the sum's digits; the sum is now exact |
+| `equilibrium_of_an_amount` | `7.519198971420367e-13, 978026897156.7584, 69` | NaN | 1109.9352599548668 | 1116.1121168612274 | the same |
 | `reaction_entropy` | `11, 5.2775704830728812e303, 52, 3.4, 72, 3.8, 2, 5.4` | 1.0432173573890164e306 | ∞ | 1.0432173573890164e+306 | thousandths of a large amount overflowed |
-| `reaction_enthalpy` | `41, 5, 67, 2, 65, 2.6567040949588971e306, 28, 3` | 9.641179160605836e307 | ∞ | 9.641179160605838e+307 | the same |
-| `reaction_gibbs` | `28, 8.7778e304, 10, 8.7778e304, 25, 8.7778e304, 1, 0` | 1.1447128979999997e307 | NaN | 1.144712898e+307 | the same; 2.0.0 gave the NaN with KHANIJ_OK |
+| `reaction_enthalpy` | `41, 5, 67, 2, 65, 2.6567040949588971e306, 28, 3` | 9.641179160605836e307 | ∞ | 9.481776914908303e+307 | the same |
+| `reaction_gibbs` | `28, 8.7778e304, 10, 8.7778e304, 25, 8.7778e304, 1, 0` | 1.1447128979999997e307 | NaN | 1.150242912e+307 | the same; 2.0.0 gave the NaN with KHANIJ_OK |
 | `reaction_gibbs` | `28, NaN, 10, 1, 25, 1, 1, 0` | NaN | NaN | NaN | the NaN now comes with KHANIJ_ERR_DOMAIN; 2.0.0 gave KHANIJ_OK |
 | `is_reaction_spontaneous` | `28, NaN, 10, 1, 25, 1, 1, 0` | 0 | 0 | -1 | a NaN amount has no answer: KHANIJ_ERR_DOMAIN, and KHANIJ_NONE beside it as beside every error |
 | `gibbs_at_temperature` | `-100, 50, -298.15` | -85.0925 | -85.0925 | NaN | below absolute zero |
@@ -823,30 +826,272 @@ that stands on both sides.
 | `gibbs_at_temperature` | `-1.1096057513810018e308, 5.9975503095530725e-308, 1726.36` | -1.1096057513810018e308 | -∞ | -1.1096057513810018e+308 | 1000·dH overflowed |
 | `stable_polymorph` | `25, 8, 298.15` | 0 | 0 | -1 | CaCO3(s) and H2O(l): Rust documents the comparison as meaningless for two compositions |
 | `stable_polymorph` | `8, 9, -300` | 0 | 0 | -1 | water and steam below absolute zero |
-| `reaction_gibbs` | `28, 1, 10, 1, 25, 1, 1, 0` | 130.40999999999997 | 130.41 | 130.41 | CaCO₃ → CaO + CO₂, kJ: kimiya's entries are decimals and are summed as decimals |
-| `reaction_enthalpy` | `28, 1, 10, 1, 25, 1, 1, 0` | 178.30000000000018 | 178.3 | 178.3 | the same |
-| `equilibrium_temperature` | `28, 1, 10, 1, 25, 1, 1, 0` | 1109.9352589641446 | 1109.9352589641435 | 1109.9352589641435 | the same, K |
 | `stable_polymorph` | `8, 9, nan` | 1 | -1 | -1 | no temperature: KHANIJ_ERR_DOMAIN; Rust named the second phase |
 
-Magnesite was settled after 2.0.1. kimiya's row is NBS's of 1982, which the experiments below contradict by 14 to 16 kJ/mol; khanij has Holland &
-Powell's (1998, J. metamorphic Geol. 16, 309–343, table 5, p. 324).
+35 of kimiya's 76 substances were settled in 2.0.2. A row of kimiya gave way where it misses its own ΔG_f° by more than 0.2 kJ/mol; where a later
+value is about half a kJ/mol or J/(mol·K) away or more, outside its uncertainty, and has the experiments on its side; or where it stands on the same
+ion or element as such a row, or in a measured reaction with it. Methane, tenorite and butane do not meet this fully; their items say why they gave
+way too. Most of the old rows are from NBS's tables of 1982 (Wagman et al., J. Phys. Chem. Ref. Data 11, suppl. 2), whose pages of nitrogen are headed
+"Prepared 1964" and those of carbon 1966. "NEA" is the OECD Nuclear Energy Agency's Chemical Thermodynamics, volume 15 (Rand et al. 2024, No. 7626) or
+14 (Grenthe et al. 2020, No. 7500); "USGS" is Bulletin 2131 (Robie & Hemingway 1995); "ATcT" is the Active Thermochemical Tables 1.228 (Ruscic & Bross
+2026, doi 10.17038/CSE/3703591); "CODATA" is its key values of 1989 as NEA prints them. A row changes as a whole, with its own ΔG_f° = ΔH_f° −
+T·ΔS_f°, worked out here with CODATA's elements where the source has none.
 
-Two other rows were possible. USGS Bulletin 2131 (1995, p. 25) has −1113.3 ± 1.3, −1029.5 ± 1.4 and 65.1: by it magnesite would decompose near 717 °C at
-500 bar and 776 °C at 1000 bar, by Holland & Powell's near 701 and 759 °C, where Johannes & Metz (1968) measured 705 ± 5 and 765 ± 5 °C. NIST-JANAF has
-−1111.689 ± 8, as near to the measurements, but an entropy of 65.854, which later ones refute. Against the choice: the fit has the decomposition and the
-calorimetry below among its own data (pp. 320 and 325), so that only the solubilities are independent of it; the authors' set of 2011 has −1110.93 and
-65.50, and no ΔG_f°; and two later measurements agree with none of these, −1033.60 ± 0.40 from solubilities (Königsberger et al. 1992) and −1007.47 from
-electrochemical cells (Rock et al. 2001, work in progress).
+- **Magnesite** (NEA, p. 46). A fit to the solubility, the calorimetry, the decomposition and the measured entropy together (pp. 233–240). By it
+  magnesite decomposes near 706 °C at 500 bar and 765 °C at 1000 bar, where Johannes & Metz (1968) measured 705 ± 5 and 765 ± 5 °C; by Holland &
+  Powell's row (1998) near 701 and 759, by USGS's near 717 and 776, by kimiya's near 560 and 610. Against it: these temperatures are among its data,
+  and two measurements of ΔG_f° agree with none of the rows, −1033.60 ± 0.40 from solubilities (Königsberger et al. 1992) and −1007.47 from
+  electrochemical cells (Rock et al. 2001, work in progress).
+- **Na₂CO₃ and nahcolite** (NEA, p. 47). kimiya's rows miss their own ΔG_f° by 2.55 and 1.92 kJ/mol; NBS marks them "G-H-S constraint has been
+  relaxed". The new ones follow from Berg & Vanderzee's heats of solution (1978) with CODATA's ions; those of Rupert et al. (1965) agree within 0.05
+  kJ/mol. USGS's are at most 0.15 kJ/mol away. The heat of decomposition does not decide, since it holds both pairs. (NEA, p. 550, has ΔH_f° = −949.07
+  from it; its own numbers, 67.36 kJ at 473 K and a correction of 58 J, give −949.59.) Against them: the pressure of CO₂ and steam over nahcolite that
+  Caven & Sand (1911) measured is twice what the new rows give, worked out here; kimiya's are further from it. Lescoeur's (1892), which Caven & Sand
+  took for no true equilibrium, are 0.6 to 1.0 times the new rows' and a little nearer to kimiya's. NEA finds a factor of about 3 for Caven & Sand and
+  suspects an impurity (p. 419), but it sets the pressure of both gases against that of each: its line in figure A-1 is half of what its own values
+  give. That Na₂CO₃·3NaHCO₃ forms first could explain the rest.
+- **K₂O** (NEA 14, p. 612). kimiya joins NBS's ΔH_f° to JANAF's ΔG_f° and S°, 1.39 kJ/mol apart. The tables that name a measurement rest on Rengade's
+  calorimetry of 1907 and 1908, and every S° is an estimate, so this row is a repair and not a better measurement. USGS and JANAF have −363.2, which
+  still carries the heat of formation of water of that time.
+- **Potassium, KCl and KNO₃.** S° of potassium is CODATA's 64.68 ± 0.20 (NEA 15, p. 70); Hultgren and Gurvich have the same, JANAF 64.67, and NBS
+  alone 64.18. The two salts are NEA's (14, p. 610) and fit it, as K₂O does. By the measured potential of K⁺/K, −2.9284 V (Giordano et al. 1977),
+  ΔG_f° of KCl is −408.58; kimiya's would need −2.934 V. KNO₃ stands on CODATA's nitrate ion, NO₃⁻ −206.850 ± 0.400, where NBS had −207.36: with
+  Parker's heat of solution (1965, NSRDS-NBS 2, p. 66) the ions give ΔH_f° = −493.88, and its solubility ΔG_f° = −393.90, worked out here. Against
+  them: the heat of potassium in water puts ΔH_f° of KCl at −436.63, between the two rows, so that its Gibbs energy decides; and NEA took KNO₃ from
+  Glushko's tables "not reviewed", ± 0.5.
+- **Na₂O and NaOH** (NEA 14, p. 611; Gurvich et al. 1996, J. Phys. Chem. Ref. Data 25, p. 1260, where the minus sign of ΔG_f° is missing) stand on the
+  same sodium ion as the new Na₂CO₃. 2 NaOH + CO₂ → Na₂CO₃ + H₂O takes −169.97 kJ with them, and −169.86 ± 0.4 by the heats of solution from which the
+  two were made; with kimiya's NaOH beside the new carbonate −170.35. O'Hare's hydrolysis of Na₂O (1972, read in the abstract) gave −414.82 ± 0.28.
+  Against them: the changes are about as small as the uncertainties. NaCl stays kimiya's, though it stands on the old ion: NEA's row (15, p. 70:
+  −384.221, −411.260, 72.150) is only 0.08 and 0.11 kJ/mol away, and the measurements disagree. NaOH + HCl → NaCl + H₂O takes −179.05 kJ by the heats
+  of solution; kimiya's rows gave −179.06, the new NaOH gives −178.87, and NEA's NaCl would give −178.98. But the solubility of NaCl with CODATA's
+  ions gives ΔG_f° = −384.14, kimiya's value, worked out here.
+- **Calcite, lime and calcium** (USGS, pp. 25, 15 and 6). The three go together, since the energies are printed for calcium's entropy of 42.90,
+  measured from 8 K up by Hemingway, Robie & Chase (1997). What refutes the old rows is the entropies: 92.9 for calcite against 91.7 ± 0.2, and 39.75
+  for lime against 38.1 ± 0.4. The pressure of CO₂ does not decide: calcite burns at 1 atm at 890 °C by the new rows and at 883 by kimiya's, and the
+  sixteen studies of it that Ko, Ahmad & Chang (1982, pp. 4 and 5) accept of twenty-four have a mean of 890 and reach from 872 to 909, worked out here
+  from their heats. Against them: CODATA (1989) and NEA (2024) keep 41.59 ± 0.40 for calcium, from heat capacities of 1930; from the newer measurement
+  as it stood before 1997 Alcock, Chase & Itkin (1993, J. Phys. Chem. Ref. Data 22, p. 44) have 42.54 ± 0.3, and an integration of its points here
+  gives 42.5, or 42.8 without four that stand off the curve, which would move ΔG_f° of both by 0.1 kJ/mol; and the solution calorimetry of the
+  burning, 178.42 ± 0.10 kJ, is nearer to kimiya's 178.30 than to the new 178.79. On CODATA's scale NEA has −1128.983, −1207.500 and 91.710 for
+  calcite, −603.296, −634.920 and 38.100 for lime: the same but for 0.1 to 0.2 kJ/mol, once calcium's entropy is made equal.
+- **Hematite** (Hemingway 1990, Am. Mineral. 75, 781–790, table 6, p. 788). It rests on O'Neill's (1988) cells of magnetite and hematite. NEA's review
+  of iron (Lemire et al. 2013, No. 6355, p. 44) prefers these to eleven other studies and has −744.448, −826.290 and 87.400. Against it: most other
+  cells would make ΔH_f° about 1 kJ/mol less negative; the calorimetry of Laberty & Navrotsky (1998) gives −823.4 ± 1.2 with Hemingway's magnetite,
+  which NEA sets aside for a possible oxidation of the samples' surface (p. 169); and NEA gives its row ± 2.63, which holds kimiya's value too.
+- **Witherite** (Parker 1995, J. Phys. Chem. Ref. Data 24, 1023–1036, table 11, p. 1033) **and barite** go together, since both follow from Ba²⁺,
+  which NBS has 3.2 kJ/mol too low by the newer calorimetry of barium. No source was found that prints a whole row for barite on the new ion, so it is
+  worked out: Parker's Ba²⁺ (−557.60) and CODATA's SO₄²⁻, less the solubility, log K = −9.98 (Blount 1977, p. 950); USGS's S° (p. 28); and ΔH_f° from
+  the two. Gurvich et al. (1996, by NASA/TP-2002-211556, p. 33) have −1470.0 and 132.1 for barite and −1214.0 and 112.1 for witherite, without Gibbs
+  energies. BaSO₄ + CO₃²⁻ → BaCO₃ + SO₄²⁻ then takes 8.10 kJ, where Meyerhoffer's equilibrium (1905) gives 8.1 to 8.35, worked out here with Pitzer's
+  equations; one new row with one old would give 4.9 or 11.7. kimiya's two old rows give 8.5, so this ties the two together and does not choose
+  between the pairs; only the level of Ba²⁺ does. Against them: the level of Ba²⁺ hangs on one calorimetry (Fitzgibbon et al. 1973), two older ones
+  stand nearer to NBS's, and a third lies 11 kJ/mol to the other side. Parker's witherite is itself adjusted: calorimetry by way of BaO gives −1210.79
+  ± 2.0 (p. 1028), and he moved it by 2.24 to fit the other data. The latest papers on barite prefer Nordstrom & Munoz's row (1994: −1356.3, −1468.3,
+  128.6), which has another Ba²⁺ and an entropy below the measured one. One of them (Majzlan, Navrotsky & Neil 2002, p. 1845) measured ΔH_f° of
+  natural barite as −1464.2 and −1464.9 ± 3.7, by way of USGS's witherite; by way of the new witherite that is −1466.3 and −1467.0, which holds the
+  new row.
+- **Tenorite, zincite and sulfur.** CuO is JANAF's (p. 1019), from eleven studies of its equilibria with a mean of −37.32 kcal/mol; O'Neill's cells
+  (1988), which it could not use, miss kimiya's row by 1.0 to 1.2 kJ/mol between 800 and 1200 K and this one by 0.1 to 0.25. kimiya's also misses
+  itself by 0.16. Against it: JANAF gives its ΔH_f° ± 2.1, which holds kimiya's value too, so it is the later cells that decide. Zincite keeps
+  CODATA's ΔH_f° and takes the S° of an adiabatic calorimeter, 43.16 ± 0.09 from 9 K up (Robie, Haselton & Hemingway 1989, J. Chem. Thermodyn. 21,
+  743), with which Ma et al. (2013) agree, 43.1 ± 0.4; the old 43.64 rests on heat capacities of the 1920s. Against it: NEA still prints 43.65 ± 0.40
+  (15, p. 64). Sulfur has CODATA's S° (NEA 15, p. 56), on which barite above stands; JANAF has 32.056 from the same measurements. kimiya's SO₂, SO₃
+  and H₂SO₄ were made with 31.80 and now miss themselves by 0.08 or 0.09, which is left, being below the limit above; the ΔG_f° that would fit are
+  −300.11, −370.97 and −689.92.
+- **The gases and liquids of carbon**: acetylene, methane, ethane, propane, butane, formaldehyde, methanol, ethanol, acetic acid. ΔH_f° is ATcT's. S°
+  is of NBS for acetylene (p. 2-92); of Gurvich, Veyts & Alcock (1991, by NASA/TP-2002-211556, p. 14) for methane, where NBS's 186.264 is 0.11 too low
+  and does not go with the enthalpy function in ATcT's ΔH_f°; of Chao, Wilhoit & Zwolinski (1973, J. Phys. Chem. Ref. Data 2, pp. 433 and 436: 54.76
+  and 64.58 cal/(mol·K) at 1 atm, here at 1 bar) for ethane and propane; of Chen, Wilhoit & Zwolinski (1975, the same journal 4, p. 863: 74.07) for
+  butane; of Chao et al. (1986, 15, p. 1395) for formaldehyde; of Carlson & Westrum (1971), Haida, Suga & Seki (1977) and Martin & Andon (1982), by
+  Domalski & Hearing (1996, pp. 24, 52 and 45), for the three liquids. The old values of acetylene, ethane and propane go back to combustions of 1934
+  to 1945.
+  - Ethane is decided by C₂H₄ + H₂ → C₂H₆, −136.3 ± 0.3 kJ by its heat (Kistiakowsky et al. 1935) and −136.2 and −136.3 by its equilibrium (1951): the
+    new row gives −136.28, the old −136.94.
+  - Methane differs by only 0.31, and goes with ethane: C₂H₆ + H₂ → 2 CH₄ takes −64.98 kJ by the two new rows and −64.94 by the two old, but −65.60
+    with the new ethane beside the old methane. The reaction itself was not measured; that both pairs agree on it ties the two together and does not
+    choose between the pairs. What sets the level is the equilibrium of graphite, hydrogen and methane, ΔG° = 37.521 ± 0.068 kJ at 1165 K (Smith 1946,
+    by ATcT), which gives ΔH_f° = −74.56 ± 0.07, worked out here with the functions of the same NASA report. Burning it was measured as −890.578 ±
+    0.078 kJ (Schley et al. 2010): −890.67 with the new row, −890.36 with the old. Against it: the same calorimeter, rebuilt, later gave 890.202 ±
+    0.053 kJ for the real gas, about 890.19 for the ideal one (Kurzeja & Span 2019, J. Phys. Chem. Ref. Data 48, 043103, read in the abstract). That
+    is the most precise of all and nearer to the old row; it asks for −74.98, or −74.87 with ATcT's CO₂ and H₂O. ATcT does not name it among its
+    twenty main contributors.
+  - Formaldehyde: the light that breaks HCHO and HCO apart gives CO + H₂ → HCHO as 1.30 ± 0.15 kJ, worked out here; the new row 1.30, the old 1.96.
+    Against it: the one good combustion (Fletcher & Pilcher 1970) is the old row's.
+  - Methanol: kimiya joins a ΔH_f° to NBS's other two numbers and misses by 0.28. Ethanol: its entropy was measured again from 14 K up; the heats of
+    combustion do not choose. Against it: Green (1961) has 161.21 from Kelley's data of 1929, on the other side of the old 160.7.
+  - Butane, the normal one, is the weakest, since the experiments do not choose: burning it was measured as −2877.52 ± 0.63 kJ (Pittam & Pilcher 1972)
+    and −2876.2 ± 0.63 (Prosen et al. 1951), where the new row gives −2877.69 and the old −2877.04. It gave way so that it is on one scale with ethane
+    and propane, and because the later of the two is on its side. Five other evaluations since 1974 lie between the two rows, −125.7 to −125.9.
+    Against it: one of 1972 that was never published has −126.69; ATcT itself moved it from −125.94 ± 0.27 in version 1.122 to −125.50 ± 0.18; and
+    0.32 of the change is only ATcT's CO₂ and H₂O, as said below.
+  - Acetic acid: the mean of three combustions, weighted by their uncertainties, hangs on Lebedeva's (1964). As the NIST WebBook gives it, −874.2 ±
+    0.2 kJ, the mean is −484.24, nearer to the old value, and the three do not agree; as ATcT lists it, −874.98 ± 0.23, the mean is −483.79, nearer to
+    the new one, and they agree. The original was not read.
+  - ΔH_f° and S° are from two sources each. ATcT's CO₂ and H₂O are 0.033 and 0.037 kJ/mol above the table's, so a combustion comes out more negative
+    than ATcT means, by 0.32 kJ for butane.
+- **NO and NO₂** (ATcT; S° of JANAF, p. 1603, and of Gurvich et al. 1989, by JPL Publication 25-1, p. 7-3). The old level is a flow calorimetry of
+  1962. The dissociation limit of NO, 52400 ± 10 cm⁻¹ (Callear & Pilling 1970 and others), with the bond energies of N₂ and O₂ puts it at 91.18,
+  worked out here; two others that ATcT lists, 52408 ± 10 and 52420 ± 12, put it at 91.09 and 90.94; the old row would need 52478. Gurvich et al.
+  (1989, by NASA/TP-2002-211556) have 91.271, and NASA's panel (2025) 91.090. NO₂ is NO and an oxygen atom less a sharp threshold of light, 25128.57
+  cm⁻¹, so the two move together. Against them: that calorimetry was given ± 0.17, and nothing that was read says what was wrong with it; and ATcT
+  itself moved NO by 0.07 since version 1.122.
+- **Ammonia and NH₄Cl.** Ammonia is ATcT's, with CODATA's S°. The equilibrium of its synthesis decides: the constants of Larson & Dodge (1923) at 325
+  to 500 °C, taken to no pressure, are met at 1.00 on the average by the new row, at 1.07 by kimiya's and at 1.08 by CODATA's −45.940 ± 0.350, which
+  NEA keeps. Against it: ATcT rests on the same constants; calorimetry of the synthesis gives −45.9 to −46.4, and JANAF chose −45.898. The salt goes
+  with it: NH₃ + HCl → NH₄Cl takes −177.08 to −177.21 ± 0.3 kJ by the heats of solution, −177.02 by the new rows, −176.58 with kimiya's salt. No
+  source prints the row. It is worked out from ATcT's ions and the heat of solution, 14.82 kJ; the table's HCl and KCl stand on CODATA's chloride ion,
+  which is 0.09 lower. ATcT's own −314.700 would need 14.65, where the four calorimetries that it lists give 14.78 to 14.98; it follows the
+  solubility, ΔG = −7.092 ± 0.020. On the row's ions that gives ΔG_f° = −203.23, worked out here, 0.10 from the row and within the uncertainty of the
+  ions' entropies. ATcT 1.122 had −314.886; NEA has −315.120 ± 0.500, JANAF −314.553, USGS −314.4. Against it: the pressure over the salt measures the
+  same reaction. Six studies of 1914 to 1962 give −176.36 ± 0.42 kJ by the third law (JANAF, p. 765), nearer to kimiya's salt. That needs the salt's
+  entropy, which JANAF gives ± 4.2, so the heats of solution were preferred.
+- **Nitric acid** is worked out as well, from CODATA's nitrate ion and Parker's heat of solution, −33.28 kJ; so it stands on one ion with KNO₃. Beside
+  the new NO and NO₂ kimiya's would make 3 NO₂ + H₂O → 2 HNO₃ + NO take −73.54 kJ, where −71.5 ± 1.1 was measured; the new row gives −72.48. ATcT's
+  −173.20 ± 0.18 was not taken: 39 % of it is one calorimetry of NH₄NO₃ (Becker & Roth 1934), and its list lacks a later one (Cox, Harrop & Head
+  1979), whose nitrate ion is −206.81 ± 0.41, read in an extract of the abstract. Against the row: in the reaction above ATcT's value gives −71.74,
+  nearer to the measurement; and the same equilibria of the gases, measured from 1937 to 1943, give −173.2 to −173.4 ± 0.25 for the liquid without the
+  calorimetry of 1934, worked out here. The row's ± 0.41 holds both. With the heat of solution, 25.544 kJ, Cox's ion gives **NH₄NO₃** as −365.61 on
+  CODATA's ammonium ion and −365.41 on ATcT's, within about ± 0.4, so it stays kimiya's, −365.56; ATcT has −365.09 ± 0.18.
+- **HF** (ATcT; S° of CODATA). CODATA's −273.300 ± 0.700 is as good as the calorimetry of fluorine was. The bond energies of HF and F₂, measured since
+  from their ion pairs, give −272.58 to −272.72, worked out here; Ruscic, Feller & Peterson (2014, Theor. Chem. Acc. 133, table 2) print −272.691.
+- **HBr** is the least certain of all. The ΔH_f° is Paulechka & Kazakov's (2024, J. Phys. Chem. A 128, table 4), who took ATcT 1.130's. What moved it
+  is the light that breaks HBr⁺ apart, which asks for −35.26 ± 0.24, and outdated heats of dilution in the loop through SO₂ on which CODATA rests.
+  Dixon-Lewis et al. (2012) have −35.85 ± 0.15. Against it: without HBr⁺ Paulechka & Kazakov's fit gives −35.85 ± 0.28, and −36.12 if neither of the
+  two heats of solution of bromine is refused; the bromination of hydrogen (Lacher et al. 1956) gives −36.47 ± 0.45 and a loop through As₂O₃ −36.17 ±
+  0.33. ATcT's latest, −35.32 ± 0.12, was not taken, since it rests on a heat of solution of SO₂ that is 3 kJ/mol from calorimetry. The three
+  measurements, −35.26, −36.47 and −36.17, have a weighted mean of −35.72, worked out here, but do not agree with one another. The other choice is
+  CODATA's own row, −53.361, −36.290 and 198.700 (NEA 15, p. 55); kimiya's joins NBS's ΔG_f° to CODATA's ΔH_f°.
+- **Glucose**, the α-D form (Goldberg et al. 2015, J. Chem. Thermodyn. 81, 184–226, p. 221): one paragraph with the three numbers. No equilibrium was
+  found that tests its ΔG_f°.
 
-| Function | Arguments | Rust 1.1.1 | 2.0.0 and 2.0.1 | Accurate, and khanij | Why |
+These were weighed and stay kimiya's:
+
+- **Quartz**, −910.7 (CODATA ± 1.0; NEA 2024 looked again and kept it, 15, pp. 44, 128 and 129). ATcT has −911.65 ± 0.62, from the same experiments
+  and from loops through aqueous HF. The two overlap. The new HF supports part of those loops, so quartz is the first to look at again.
+- **Octane**, −250.1. ATcT's −249.32 ± 0.51 rests on the same old combustions, and 0.60 of the difference is only its CO₂ and H₂O: with the table's,
+  the row gives −5470.45 kJ where the three combustions have a mean of −5470.40 ± 0.75. The row misses its own ΔG_f° by 0.16. Butane's difference
+  shrinks in the same way, but octane has no neighbour in the table that moved.
+- **PCl₅**, 15 kJ/mol from JANAF, whose value does not follow from its own text. Gurvich et al. (1989, by NASA/TP-2002-211556, p. 26) have −376.0, 1.1
+  away, but an S° of 367.2, 2.6 from kimiya's. **PCl₃**: 1.70 from JANAF's, which has ± 5.4, and 2.5 from Gurvich's −289.5, which has ± 2.0 by
+  Burcat's tables, so that kimiya's lies outside. The original was not read, and no measurement was found that decides. PCl₅ → PCl₃ + Cl₂ takes 87.90
+  kJ with kimiya's pair and 87.38 by its equilibrium (JANAF), so one of the two cannot move alone. **TiO₂, NaCl, HCl, HI, AgCl** and sodium's entropy
+  lie within 0.3 of the later values, or no measurement chooses between them. TiO₂ misses itself by 0.12, because its S° is 50.33 where CODATA, whose
+  ΔH_f° it has, has 50.62; PCl₃ by 0.14.
+
+| Function | Arguments | Rust 1.1.1 | 2.0.0 and 2.0.1 | Accurate, and khanij 2.0.2 | Why |
 |---|---|---|---|---|---|
-| `gibbs_formation` | `54` | -1012.1 | -1012.1 | -1027.74 | MgCO3(s), kJ/mol; solubilities give -1026.0 ± 2.1 and -1026.5 ± 2 (Kittrick & Peryea 1986; Bénézeth et al. 2011) |
-| `enthalpy_formation` | `54` | -1095.8 | -1095.8 | -1111.59 | kJ/mol, ± 0.7 at 95 %; the measured decomposition gives -1111.68 (Koziol & Newton 1995) |
-| `standard_entropy` | `54` | 65.7 | 65.7 | 65.1 | J/(mol·K); measured from 13 K up as 65.09 ± 0.13 (Hemingway et al. 1977) |
-| `reaction_gibbs` | `47, 1, 10, 1, 54, 1, 1, 0` | 48.430000000000064 | 48.43 | 64.07 | MgCO₃ → MgO + CO₂, kJ |
-| `reaction_enthalpy` | `47, 1, 10, 1, 54, 1, 1, 0` | 100.68999999999994 | 100.69 | 116.48 | the same; 116.68 ± 0.47 from the measured decomposition, 116.8 with a σ of 1.0 by calorimetry (Chai & Navrotsky 1993, as listed by Holland & Powell, p. 320) |
+| `gibbs_formation` | `54` | -1012.1 | -1012.1 | -1028.409 | MgCO3(s), magnesite, kJ/mol: ± 1.313 |
+| `enthalpy_formation` | `54` | -1095.8 | -1095.8 | -1112.2 | the same: ± 1.3 |
+| `standard_entropy` | `54` | 65.7 | 65.7 | 65.1 | J/(mol·K): measured from 13 K up as 65.09 ± 0.13 (Hemingway et al. 1977) |
+| `gibbs_formation` | `60` | -1044.4 | -1044.4 | -1045.45 | Na2CO3(s): ± 0.345 |
+| `enthalpy_formation` | `60` | -1130.7 | -1130.7 | -1129.25 | the same: ± 0.3 |
+| `gibbs_formation` | `59` | -851 | -851 | -851.175 | NaHCO3(s), nahcolite: ± 0.365 |
+| `enthalpy_formation` | `59` | -950.81 | -950.81 | -949 | the same: ± 0.2 |
+| `standard_entropy` | `59` | 101.7 | 101.7 | 102 | the same: ± 1 |
+| `gibbs_formation` | `49` | -322.09 | -322.09 | -321.171 | K2O(s): ± 4.383 |
+| `enthalpy_formation` | `49` | -361.5 | -361.5 | -361.7 | the same: ± 4 |
+| `standard_entropy` | `49` | 94.1 | 94.1 | 96 | the same: an estimate, ± 6 |
+| `gibbs_formation` | `25` | -1128.8 | -1128.8 | -1128.5 | CaCO3(s), calcite: ± 1.4 |
+| `enthalpy_formation` | `25` | -1206.9 | -1206.9 | -1207.4 | the same: ± 1.3 |
+| `standard_entropy` | `25` | 92.9 | 92.9 | 91.7 | the same: ± 0.2 (Staveley & Linford 1969) |
+| `gibbs_formation` | `28` | -604.03 | -604.03 | -603.1 | CaO(s), lime: ± 0.9 |
+| `enthalpy_formation` | `28` | -635.09 | -635.09 | -635.1 | the same: ± 0.9 |
+| `standard_entropy` | `28` | 39.75 | 39.75 | 38.1 | the same: ± 0.4, from heat capacities of 1969; 39.75 is from those of 1926 and before |
+| `standard_entropy` | `38` | 41.42 | 41.42 | 42.9 | Ca(s): ± 0.1 |
+| `gibbs_formation` | `26` | -742.2 | -742.2 | -744.273 | Fe2O3(s), hematite: ± 1.25 |
+| `enthalpy_formation` | `26` | -824.2 | -824.2 | -826.23 | the same: ± 1.25 |
+| `gibbs_formation` | `55` | -1137.6 | -1137.6 | -1134.37 | BaCO3(s), witherite |
+| `enthalpy_formation` | `55` | -1216.3 | -1216.3 | -1213.03 | the same: ± 2 |
+| `gibbs_formation` | `57` | -1362.2 | -1362.2 | -1358.57 | BaSO4(s), barite: about ± 1.9; worked out |
+| `enthalpy_formation` | `57` | -1473.2 | -1473.2 | -1469.67 | the same |
+| `gibbs_formation` | `15` | 209.2 | 209.2 | 210.7 | C2H2(g), acetylene: worked out from ΔH_f° and S° |
+| `enthalpy_formation` | `15` | 226.73 | 226.73 | 228.23 | the same: ± 0.12 |
+| `gibbs_formation` | `73` | -23.4 | -23.4 | -24.59 | C3H8(g), propane: worked out from ΔH_f° and S° |
+| `enthalpy_formation` | `73` | -103.85 | -103.85 | -104.98 | the same: ± 0.14 |
+| `standard_entropy` | `73` | 270.02 | 270.02 | 270.31 | the same |
+| `gibbs_formation` | `71` | -389.9 | -389.9 | -388.17 | CH3COOH(l), acetic acid: worked out from ΔH_f° and S° |
+| `enthalpy_formation` | `71` | -484.5 | -484.5 | -483.58 | the same: ± 0.18 |
+| `standard_entropy` | `71` | 159.8 | 159.8 | 158 | the same; 159.8 is from heat capacities of 1929, extrapolated below 90 K |
+| `gibbs_formation` | `16` | -910.3 | -910.3 | -907.87 | C6H12O6(s), α-D-glucose: ± 0.88 |
+| `enthalpy_formation` | `16` | -1274.4 | -1274.4 | -1273.04 | the same: ± 0.87 |
+| `standard_entropy` | `16` | 212.1 | 212.1 | 209.2 | the same: ± 0.4 (Boerio-Goates 1991) |
+| `gibbs_formation` | `58` | -409.14 | -409.14 | -408.539 | KCl(s), sylvite: ± 0.151 |
+| `enthalpy_formation` | `58` | -436.75 | -436.75 | -436.461 | the same: ± 0.129 |
+| `standard_entropy` | `58` | 82.59 | 82.59 | 82.57 | the same: ± 0.17 |
+| `gibbs_formation` | `61` | -394.86 | -394.86 | -394.027 | KNO3(s), niter: ± 0.517 |
+| `enthalpy_formation` | `61` | -494.63 | -494.63 | -494 | the same: ± 0.5 |
+| `standard_entropy` | `61` | 133.1 | 133.1 | 132.9 | the same: ± 0.4 |
+| `standard_entropy` | `37` | 64.18 | 64.18 | 64.68 | K(s): ± 0.2 |
+| `gibbs_formation` | `48` | -375.46 | -375.46 | -375.77 | Na2O(s): ± 0.344 |
+| `enthalpy_formation` | `48` | -414.22 | -414.22 | -414.57 | the same: ± 0.3 |
+| `standard_entropy` | `48` | 75.06 | 75.06 | 75.04 | the same: ± 0.4 |
+| `gibbs_formation` | `31` | -379.49 | -379.49 | -379.651 | NaOH(s): ± 0.2 |
+| `enthalpy_formation` | `31` | -425.61 | -425.61 | -425.8 | the same: ± 0.2 |
+| `standard_entropy` | `31` | 64.46 | 64.46 | 64.43 | the same: ± 0.2 |
+| `gibbs_formation` | `51` | -129.7 | -129.7 | -128.292 | CuO(s), tenorite |
+| `enthalpy_formation` | `51` | -157.3 | -157.3 | -156.063 | the same: ± 2.1 |
+| `standard_entropy` | `51` | 42.63 | 42.63 | 42.594 | the same: ± 0.4 |
+| `gibbs_formation` | `50` | -320.48 | -320.48 | -320.33 | ZnO(s), zincite: worked out from ΔH_f° and S° |
+| `standard_entropy` | `50` | 43.64 | 43.64 | 43.16 | the same: ± 0.09, measured from 9 K up |
+| `standard_entropy` | `32` | 31.8 | 31.8 | 32.054 | S(rhombic): ± 0.05 |
+| `gibbs_formation` | `12` | -50.72 | -50.72 | -50.431 | CH4(g), methane: worked out from ΔH_f° and S° |
+| `enthalpy_formation` | `12` | -74.81 | -74.81 | -74.5 | the same: ± 0.042 |
+| `standard_entropy` | `12` | 186.26 | 186.26 | 186.371 | the same; the older functions of NBS have 186.264 |
+| `gibbs_formation` | `13` | -32.82 | -32.82 | -32.06 | C2H6(g), ethane: worked out from ΔH_f° and S° |
+| `enthalpy_formation` | `13` | -84.68 | -84.68 | -84.02 | the same: ± 0.11 |
+| `standard_entropy` | `13` | 229.6 | 229.6 | 229.23 | the same; printed as 54.76 cal/(mol·K) at 1 atm |
+| `gibbs_formation` | `74` | -17.03 | -17.03 | -16.28 | C4H10(g), n-butane: worked out from ΔH_f° and S° |
+| `enthalpy_formation` | `74` | -126.15 | -126.15 | -125.5 | the same: ± 0.18 |
+| `standard_entropy` | `74` | 310.23 | 310.23 | 310.02 | the same; printed as 74.07 cal/(mol·K) at 1 atm |
+| `gibbs_formation` | `76` | -102.53 | -102.53 | -103.193 | HCHO(g), formaldehyde: worked out from ΔH_f° and S° |
+| `enthalpy_formation` | `76` | -108.57 | -108.57 | -109.226 | the same: ± 0.078 |
+| `standard_entropy` | `76` | 218.77 | 218.77 | 218.76 | the same: ± 0.04 |
+| `gibbs_formation` | `70` | -166.27 | -166.27 | -166.25 | CH3OH(l), methanol: worked out from ΔH_f° and S° |
+| `enthalpy_formation` | `70` | -238.4 | -238.4 | -238.55 | the same: ± 0.15 |
+| `standard_entropy` | `70` | 126.8 | 126.8 | 127.19 | the same; 126.8 is from heat capacities of 1929 |
+| `gibbs_formation` | `17` | -174.78 | -174.78 | -174.12 | C2H5OH(l), ethanol: worked out from ΔH_f° and S° |
+| `enthalpy_formation` | `17` | -277.69 | -277.69 | -277.35 | the same: ± 0.2 |
+| `standard_entropy` | `17` | 160.7 | 160.7 | 159.86 | the same; 160.7 is from heat capacities of 1929 |
+| `gibbs_formation` | `19` | 86.55 | 86.55 | 87.501 | NO(g): worked out from ΔH_f° and S° |
+| `enthalpy_formation` | `19` | 90.25 | 90.25 | 91.191 | the same: ± 0.062 |
+| `standard_entropy` | `19` | 210.76 | 210.76 | 210.758 | the same; 210.76 is this number rounded |
+| `gibbs_formation` | `20` | 51.31 | 51.31 | 52.242 | NO2(g): worked out from ΔH_f° and S° |
+| `enthalpy_formation` | `20` | 33.18 | 33.18 | 34.119 | the same: ± 0.062 |
+| `standard_entropy` | `20` | 240.06 | 240.06 | 240.17 | the same |
+| `gibbs_formation` | `18` | -16.45 | -16.45 | -16.004 | NH3(g), ammonia: worked out from ΔH_f° and S° |
+| `enthalpy_formation` | `18` | -46.11 | -46.11 | -45.537 | the same: ± 0.029 |
+| `standard_entropy` | `18` | 192.45 | 192.45 | 192.77 | the same: ± 0.05 |
+| `gibbs_formation` | `30` | -80.71 | -80.71 | -80.17 | HNO3(l), nitric acid: worked out from ΔH_f° and S° |
+| `enthalpy_formation` | `30` | -174.1 | -174.1 | -173.57 | the same: about ± 0.41, worked out |
+| `gibbs_formation` | `62` | -202.87 | -202.87 | -203.33 | NH4Cl(s), salammoniac: worked out from ΔH_f° and S° |
+| `enthalpy_formation` | `62` | -314.43 | -314.43 | -314.87 | the same: about ± 0.1, worked out |
+| `gibbs_formation` | `64` | -275.4 | -275.4 | -274.795 | HF(g): worked out from ΔH_f° and S° |
+| `enthalpy_formation` | `64` | -273.3 | -273.3 | -272.695 | the same: ± 0.027 by its source, about ± 0.12 by the bond energies of F2 |
+| `standard_entropy` | `64` | 173.78 | 173.78 | 173.779 | the same: ± 0.003 |
+| `gibbs_formation` | `65` | -53.45 | -53.45 | -52.76 | HBr(g): worked out from ΔH_f° and S° |
+| `enthalpy_formation` | `65` | -36.29 | -36.29 | -35.69 | the same: ± 0.13 by its source, about ± 0.4 by the spread of the measurements |
+| `reaction_gibbs` | `28, 1, 10, 1, 25, 1, 1, 0` | 130.40999999999997 | 130.41 | 131.04 | CaCO₃ → CaO + CO₂, kJ. Rust's last digits are its rounding: kimiya's entries are decimals and are summed as decimals |
+| `reaction_enthalpy` | `28, 1, 10, 1, 25, 1, 1, 0` | 178.30000000000018 | 178.3 | 178.79 | the same; 178.86 ± 1.63 is the mean of sixteen studies of the CO₂ pressure, 178.42 ± 0.10 by solution calorimetry (Ko, Ahmad & Chang 1982) |
+| `reaction_entropy` | `28, 1, 10, 1, 25, 1, 1, 0` | 160.64 | 160.64 | 160.19 | the same, J/K |
+| `equilibrium_temperature` | `28, 1, 10, 1, 25, 1, 1, 0` | 1109.9352589641446 | 1109.9352589641435 | 1116.1121168612274 | the same, K, with ΔH° and ΔS° of 25 °C |
+| `reaction_gibbs` | `47, 1, 10, 1, 54, 1, 1, 0` | 48.430000000000064 | 48.43 | 64.739 | MgCO₃ → MgO + CO₂, kJ |
+| `reaction_enthalpy` | `47, 1, 10, 1, 54, 1, 1, 0` | 100.68999999999994 | 100.69 | 117.09 | the same; 116.68 ± 0.47 from the decomposition at 715 °C (Koziol & Newton 1995) |
 | `reaction_entropy` | `47, 1, 10, 1, 54, 1, 1, 0` | 175.03999999999996 | 175.04 | 175.64 | the same, J/K |
-| `equilibrium_temperature` | `47, 1, 10, 1, 54, 1, 1, 0` | 575.2399451553929 | 575.239945155393 | 663.1746754725575 | the same, K, with ΔH° and ΔS° of 25 °C |
+| `equilibrium_temperature` | `47, 1, 10, 1, 54, 1, 1, 0` | 575.2399451553929 | 575.239945155393 | 666.6476884536552 | the same, K |
+| `reaction_enthalpy` | `60, 1, 10, 1, 59, 2, 9, -1` | 135.58999999999992 | 135.59 | 133.42 | 2 NaHCO₃ → Na₂CO₃ + CO₂ + H₂O(g), kJ; 134.60 ± 1.34 from the heat measured at 473 K (Thomasson & Cunningham 1964), which holds the old value too |
+| `reaction_enthalpy` | `14, 1, 1, 0, 15, 1, 1, 1` | -174.47 | -174.47 | -175.97 | C₂H₂ + H₂ → C₂H₄, kJ; −175.7 ± 0.7 by hydrogenation (Conn et al. 1939; Kistiakowsky et al. 1935) |
+| `reaction_enthalpy` | `13, 1, 1, 0, 14, 1, 1, 1` | -136.94 | -136.94 | -136.28 | C₂H₄ + H₂ → C₂H₆, kJ; −136.3 ± 0.3 by the heat of hydrogenation (Kistiakowsky et al. 1935) |
+| `reaction_enthalpy` | `13, 1, 1, 0, 15, 1, 1, 2` | -311.40999999999997 | -311.41 | -312.25 | C₂H₂ + 2 H₂ → C₂H₆; −312.0 ± 0.63 (Conn et al. 1939) |
+| `reaction_enthalpy` | `10, 1, 8, 2, 12, 1, 2, 2` | -890.3599999999999 | -890.36 | -890.67 | CH₄ + 2 O₂ → CO₂ + 2 H₂O; −890.578 ± 0.078 (Schley et al. 2010), about −890.19 ± 0.05 (Kurzeja & Span 2019) |
+| `reaction_enthalpy` | `76, 1, 1, 0, 11, 1, 1, 1` | 1.960000000000008 | 1.96 | 1.304 | CO + H₂ → HCHO; 1.30 ± 0.15 from the thresholds of photodissociation |
+| `reaction_enthalpy` | `19, 2, 1, 0, 3, 1, 2, 1` | 180.5 | 180.5 | 182.382 | N₂ + O₂ → 2 NO; 182.36 ± 0.25 from the dissociation limit of NO |
+| `reaction_enthalpy` | `30, 2, 19, 1, 20, 3, 8, 1` | -71.66 | -71.66 | -72.476 | 3 NO₂ + H₂O → 2 HNO₃ + NO; −71.5 ± 1.1 from the equilibrium of the gases and the heats of evaporation, which holds the old value too |
+| `reaction_enthalpy` | `62, 1, 1, 0, 18, 1, 23, 1` | -176.01 | -176.01 | -177.023 | NH₃ + HCl → NH₄Cl; −177.08 to −177.21 ± 0.3 from the heats of solution, −176.36 ± 0.42 from the pressure over the salt (JANAF) |
+| `reaction_enthalpy` | `63, 1, 1, 0, 18, 1, 30, 1` | -145.35000000000002 | -145.35 | -146.453 | NH₃ + HNO₃ → NH₄NO₃; −146.26 to −146.39 ± 0.3 from the heats of solution |
+| `reaction_enthalpy` | `60, 1, 8, 1, 31, 2, 10, 1` | -171.79999999999995 | -171.8 | -169.97 | 2 NaOH + CO₂ → Na₂CO₃ + H₂O; −169.86 ± 0.4 from the heats of solution, of which the two new rows are made |
+| `reaction_enthalpy` | `24, 1, 8, 1, 31, 1, 23, 1` | -179.05999999999995 | -179.06 | -178.87 | NaOH + HCl → NaCl + H₂O; −179.05 from the heats of solution, nearer to the old value: NaCl stays kimiya's |
+| `reaction_enthalpy` | `23, 2, 34, 1, 33, 1, 65, 2` | -112.04 | -112.04 | -113.24 | Cl₂ + 2 HBr → 2 HCl + Br₂; −111.9 to −112.1 ± 0.7 through As₂O₃, which is nearer to the old value, and −113.8 to −114.6 through SO₂ |
 
 ### F. Behaviour
 
@@ -887,6 +1132,6 @@ electrochemical cells (Rock et al. 2001, work in progress).
 
 ## Consequences
 
-- **Positive** — whoever moves from 1.1.1 or from 2.0.0 finds each number that changes, and why.
+- **Positive** — whoever moves from 1.1.1, 2.0.0 or 2.0.1 finds each number that changes, and why.
 - **Negative** — the register is kept by hand. A new conflict needs a row, and the rows of C, D and F are held by the suites, not by the
   register's check.

@@ -2,14 +2,62 @@
 
 All notable changes to khanij are documented in this file.
 
-## [Unreleased]
+## [2.0.2] - 2026-12-23
+
+The bridge to kimiya has its own numbers for 35 of the 76 substances, where kimiya's are of old evaluations. Nothing else changes a result but one
+rounding, below. The [register](docs/adr/003-divergences.md#e-the-bridge-to-kimiya) has the sources, what speaks against each, and the values side by
+side.
 
 ### Changed
 
-- **Magnesite** (bridge). `MgCO3(s)` has the energies of Holland & Powell (1998): ΔG_f° −1027.74 kJ/mol, was −1012.1; ΔH_f° −1111.59, was −1095.8;
-  S° 65.10 J/(mol·K), was 65.7. The old ones are kimiya's, from NBS's tables of 1982, and lie 16 kJ/mol from calorimetry and the measured
-  decomposition, and 14 from two studies of the solubility. MgCO₃ → MgO + CO₂ now has ΔG° 64.07 kJ, was 48.43, ΔH° 116.48, was 100.69, and an
-  equilibrium temperature of 663.2 K, was 575.2. No other substance changes. The values side by side are in the [register](docs/adr/003-divergences.md#e-the-bridge-to-kimiya).
+- **Energies and entropies of formation** (bridge), ΔG_f° and ΔH_f° in kJ/mol, S° in J/(mol·K):
+
+  | | 2.0.1 | 2.0.2 | Source |
+  |---|---|---|---|
+  | `MgCO3(s)`, magnesite | −1012.1, −1095.8, 65.7 | −1028.409, −1112.2, 65.1 | OECD Nuclear Energy Agency 2024 |
+  | `CaCO3(s)`, calcite | −1128.8, −1206.9, 92.9 | −1128.5, −1207.4, 91.7 | U.S. Geological Survey 1995 |
+  | `CaO(s)`, lime | −604.03, −635.09, 39.75 | −603.1, −635.1, 38.1 | the same |
+  | `Ca(s)` | 0, 0, 41.42 | 0, 0, 42.9 | the same |
+  | `Na2CO3(s)` | −1044.4, −1130.7, 135 | −1045.45, −1129.25, 135 | OECD Nuclear Energy Agency 2024 |
+  | `NaHCO3(s)`, nahcolite | −851, −950.81, 101.7 | −851.175, −949, 102 | the same |
+  | `K2O(s)` | −322.09, −361.5, 94.1 | −321.171, −361.7, 96 | OECD Nuclear Energy Agency 2020 |
+  | `Fe2O3(s)`, hematite | −742.2, −824.2, 87.4 | −744.273, −826.23, 87.4 | Hemingway 1990 |
+  | `BaCO3(s)`, witherite | −1137.6, −1216.3, 112.1 | −1134.37, −1213.03, 112.1 | Parker 1995 |
+  | `BaSO4(s)`, barite | −1362.2, −1473.2, 132.2 | −1358.57, −1469.67, 132.2 | worked out from its solubility, on Parker's Ba²⁺ |
+  | `C2H2(g)`, acetylene | 209.2, 226.73, 200.94 | 210.7, 228.23, 200.94 | ΔH_f° of the Active Thermochemical Tables 2026, S° of NBS 1982, ΔG_f° worked out |
+  | `C3H8(g)`, propane | −23.4, −103.85, 270.02 | −24.59, −104.98, 270.31 | the same, with S° of Chao et al. 1973 |
+  | `CH3COOH(l)`, acetic acid | −389.9, −484.5, 159.8 | −388.17, −483.58, 158 | the same, with S° of Martin & Andon 1982 |
+  | `C6H12O6(s)`, glucose | −910.3, −1274.4, 212.1 | −907.87, −1273.04, 209.2 | Goldberg et al. 2015 |
+  | `CH4(g)`, methane | −50.72, −74.81, 186.26 | −50.431, −74.5, 186.371 | the Active Thermochemical Tables, S° of Gurvich et al. 1991 |
+  | `C2H6(g)`, ethane | −32.82, −84.68, 229.6 | −32.06, −84.02, 229.23 | the same, with S° of Chao et al. 1973 |
+  | `C4H10(g)`, n-butane | −17.03, −126.15, 310.23 | −16.28, −125.5, 310.02 | the same, with S° of Chen et al. 1975 |
+  | `HCHO(g)`, formaldehyde | −102.53, −108.57, 218.77 | −103.193, −109.226, 218.76 | the same, with S° of Chao et al. 1986 |
+  | `CH3OH(l)`, methanol | −166.27, −238.4, 126.8 | −166.25, −238.55, 127.19 | the same, with S° of Carlson & Westrum 1971 |
+  | `C2H5OH(l)`, ethanol | −174.78, −277.69, 160.7 | −174.12, −277.35, 159.86 | the same, with S° of Haida et al. 1977 |
+  | `NO(g)` | 86.55, 90.25, 210.76 | 87.501, 91.191, 210.758 | the same, with S° of NIST-JANAF 1998 |
+  | `NO2(g)` | 51.31, 33.18, 240.06 | 52.242, 34.119, 240.17 | the same, with S° of Gurvich et al. 1989 |
+  | `NH3(g)`, ammonia | −16.45, −46.11, 192.45 | −16.004, −45.537, 192.77 | the same, with S° of CODATA 1989 |
+  | `HF(g)` | −275.4, −273.3, 173.78 | −274.795, −272.695, 173.779 | the same |
+  | `HBr(g)` | −53.45, −36.29, 198.7 | −52.76, −35.69, 198.7 | Paulechka & Kazakov 2024, S° of CODATA |
+  | `HNO3(l)`, nitric acid | −80.71, −174.1, 155.6 | −80.17, −173.57, 155.6 | worked out from CODATA's nitrate ion and Parker 1965, S° of NBS |
+  | `NH4Cl(s)` | −202.87, −314.43, 94.6 | −203.33, −314.87, 94.6 | worked out from the Active Thermochemical Tables' ions, S° of NBS |
+  | `K(s)` | 0, 0, 64.18 | 0, 0, 64.68 | CODATA 1989 |
+  | `KCl(s)`, sylvite | −409.14, −436.75, 82.59 | −408.539, −436.461, 82.57 | OECD Nuclear Energy Agency 2020 |
+  | `KNO3(s)`, niter | −394.86, −494.63, 133.1 | −394.027, −494, 132.9 | the same |
+  | `Na2O(s)` | −375.46, −414.22, 75.06 | −375.77, −414.57, 75.04 | the same |
+  | `NaOH(s)` | −379.49, −425.61, 64.46 | −379.651, −425.8, 64.43 | Gurvich et al. 1996 |
+  | `CuO(s)`, tenorite | −129.7, −157.3, 42.63 | −128.292, −156.063, 42.594 | NIST-JANAF 1998 |
+  | `ZnO(s)`, zincite | −320.48, −350.46, 43.64 | −320.33, −350.46, 43.16 | CODATA 1989, S° of Robie et al. 1989 |
+  | `S(rhombic)` | 0, 0, 31.8 | 0, 0, 32.054 | CODATA 1989 |
+
+- **Reactions** with these change too. Burning limestone, CaCO₃ → CaO + CO₂, takes 178.79 kJ, was 178.30, and has an equilibrium temperature of 1116.1
+  K, was 1109.9; for magnesite these are 117.09, was 100.69, and 666.6 K, was 575.2. Burning methane gives 890.67 kJ, was 890.36, and the synthesis of
+  ammonia, N₂ + 3 H₂ → 2 NH₃, 91.07, was 92.22.
+- Every row of the table now agrees with itself, ΔG_f° = ΔH_f° − T·ΔS_f°, within 0.2 kJ/mol. Na₂CO₃ was 2.55 off, NaHCO₃ 1.92 and K₂O 1.39.
+- Looked at and left as kimiya has them: quartz, octane, NH₄NO₃, NaCl, HCl, HI, AgCl, TiO₂, PCl₃ and PCl₅. The register says why.
+- `khanij_equilibrium_temperature` no longer rounds 1000·ΔH° before it divides, which could move the last place by one.
+- A reaction's sum takes about a sixth longer, since each formula is first looked for among khanij's own rows: ΔH° of burning calcite 0.94 µs, was
+  0.83, and of burning methane 0.99 µs, was 0.85 (x86_64, the least of eight runs of each, by turns). The core is unchanged.
 
 ## [2.0.1] - 2026-12-23
 

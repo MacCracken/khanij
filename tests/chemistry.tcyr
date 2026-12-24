@@ -61,6 +61,7 @@ fn put(s: *KhanijSpecies, formula: cstring, amount: f64): i64 {
 
 var two: i64[4];            # two products, two reactants: _khanij_ptr(&two) is a list of species
 var used: i64[4];
+var three: i64[6];          # three products
 
 # Holds the four reaction functions and the equilibrium to refuse the first n and m of these lists with `code`.
 fn refuse_lists(p: *KhanijSpecies, n, r: *KhanijSpecies, m, code, what: cstring): i64 {
@@ -99,16 +100,16 @@ fn test_reactions(): i64 {
     assert(e == KHANIJ_OK && yes == 0, "what does nothing does not run");
     e, x = khanij_equilibrium_temperature(p, 1, p, 1); no(e, x, KHANIJ_ERR_DOMAIN, "... and has no temperature");
 
-    # CaCO3 → CaO + CO2: ΔG° = −604.03 − 394.36 + 1128.8, and signed coefficients on one side
+    # CaCO3 → CaO + CO2: ΔG° = −603.1 − 394.36 + 1128.5, and signed coefficients on one side
     put(p, "CaO(s)", 1.0); put(p + 1, "CO2(g)", 1.0);
     put(r, "CaCO3(s)", 1.0); put(r + 1, "H2O(l)", 0.0);
     e, x = khanij_reaction_gibbs(p, 2, r, 1);
-    assert(e == KHANIJ_OK && x == 130.41, "130.41 kJ to burn a mole of lime");
+    assert(e == KHANIJ_OK && x == 131.04, "131.04 kJ to burn a mole of lime");
     e, x = khanij_equilibrium_temperature(p, 2, r, 1);
-    assert(e == KHANIJ_OK && x == 1109.9352589641435, "... from 1110 K on");
+    assert(e == KHANIJ_OK && x == 1116.1121168612274, "... from 1116 K on");
     put(p, "CaCO3(s)", -1.0); put(p + 1, "CaO(s)", 1.0); put(r, "CO2(g)", -1.0);
     e, x = khanij_reaction_gibbs(p, 2, r, 1);
-    assert(e == KHANIJ_OK && x == 130.41, "a negative coefficient counts for the other side");
+    assert(e == KHANIJ_OK && x == 131.04, "a negative coefficient counts for the other side");
     e, x = khanij_reaction_gibbs(p, 0, r, 0);
     assert(e == KHANIJ_OK && x == 0.0, "nothing from nothing");
     e, x = khanij_equilibrium_temperature(p, 0, r, 0); no(e, x, KHANIJ_ERR_DOMAIN, "... at no temperature");
@@ -116,14 +117,14 @@ fn test_reactions(): i64 {
     # the doubles decide, not the decimals typed: 0.1 + 0.2 is not 0.3, and 0.25 + 0.5 is 0.75
     put(p, "NO(g)", 0.1); put(p + 1, "NO(g)", 0.2); put(r, "NO(g)", 0.3);
     e, x = khanij_equilibrium_temperature(p, 2, r, 1);
-    assert(e == KHANIJ_OK && x == 428.2121844752325, "a residue of 0.1 + 0.2 − 0.3 mol");
+    assert(e == KHANIJ_OK && x == 432.6810844665446, "a residue of 0.1 + 0.2 − 0.3 mol");
     put(p, "NO(g)", 0.25); put(p + 1, "NO(g)", 0.5); put(r, "NO(g)", 0.75);
     e, x = khanij_equilibrium_temperature(p, 2, r, 1); no(e, x, KHANIJ_ERR_DOMAIN, "none of 0.25 + 0.5 − 0.75");
     # greater than what a double-double can hold beside 1 mol
     put(p, "CaO(s)", 1.0); put(p + 1, "NO(g)", 0.00000000000000000000000000000000000000000001);
     put(r, "CaO(s)", 1.0);
     e, x = khanij_equilibrium_temperature(p, 2, r, 1);
-    assert(e == KHANIJ_OK && x == 428.2121844752325, "1e-44 mol beside a mole that does nothing");
+    assert(e == KHANIJ_OK && x == 432.6810844665446, "1e-44 mol beside a mole that does nothing");
 
     test_group("reactions that are refused");
     put(p, "CaO(s)", 1.0); put(p + 1, "CO2(g)", 1.0);
@@ -147,61 +148,187 @@ fn test_reactions(): i64 {
     assert(e == KHANIJ_OK && yes == 1, "... and decides");
     put(p, "NO(g)", 1.0); put(p + 1, "NO(g)", F64_INFINITY);
     e, x = khanij_equilibrium_temperature(p, 2, r, 0);
-    assert(e == KHANIJ_OK && x == 428.2121844752325, "one infinite amount leaves its own temperature");
+    assert(e == KHANIJ_OK && x == 432.6810844665446, "one infinite amount leaves its own temperature");
     put(p, "NO2(g)", F64_INFINITY);
     e, x = khanij_equilibrium_temperature(p, 2, r, 0); no(e, x, KHANIJ_ERR_DOMAIN, "... and two leave none");
     put(p, "NO2(g)", 2.0); put(r, "N2(g)", 1.0); put(r + 1, "O2(g)", 2.0);
     e, x = khanij_equilibrium_temperature(p, 1, r, 2);
     no(e, x, KHANIJ_ERR_DOMAIN, "N2 + 2 O2 = 2 NO2, which needs heat and loses entropy: no temperature runs it");
-    # 21379·210.76 = 21076·213.79, so ΔS° is 0 and ΔH° is not
-    put(p, "NO(g)", 21379.0); put(r, "CO2(g)", 21076.0);
+    # 106895·210.758 = 105379·213.79, so ΔS° is 0 and ΔH° is not
+    put(p, "NO(g)", 106895.0); put(r, "CO2(g)", 105379.0);
     e, x = khanij_equilibrium_temperature(p, 1, r, 1);
     return no(e, x, KHANIJ_ERR_DOMAIN, "a ΔG that no temperature changes");
 }
 
-# Magnesite is Holland & Powell's (1998), not kimiya's row of NBS 1982, in every function that asks for it.
-fn test_magnesite(): i64 {
-    test_group("magnesite");
-    var p: *KhanijSpecies = _khanij_ptr(&two);
-    var r: *KhanijSpecies = _khanij_ptr(&used);
-    var name = _khanij_text_copy("MgCO3(s)", 8);
+# One of khanij's own rows, by a copy of its formula: the text decides, not its address.
+fn own(formula: cstring, g: f64, h: f64, s: f64): i64 {
+    var name = _khanij_text_copy(formula, strlen(formula));
     var e = 0;
-    var yes = 0;
     var x: f64 = 0.0;
-    e, x = khanij_gibbs_formation(name); assert(e == KHANIJ_OK && x == -1027.74, "ΔG_f°, kJ/mol");
-    e, x = khanij_enthalpy_formation(name); assert(e == KHANIJ_OK && x == -1111.59, "ΔH_f°, kJ/mol");
-    e, x = khanij_standard_entropy(name); assert(e == KHANIJ_OK && x == 65.1, "S°, J/(mol·K)");
+    e, x = khanij_gibbs_formation(name); assert(e == KHANIJ_OK && x == g, formula);
+    e, x = khanij_enthalpy_formation(name); assert(e == KHANIJ_OK && x == h, "... ΔH_f°");
+    e, x = khanij_standard_entropy(name);
+    return assert(e == KHANIJ_OK && x == s, "... S°");
+}
+
+# The 35 rows that are not kimiya's. scripts/oracle/cases_chemistry.py names the page of each.
+fn test_own_rows(): i64 {
+    test_group("khanij's own rows: ΔG_f°, ΔH_f° and S°");
+    own("MgCO3(s)", -1028.409, -1112.2, 65.1);
+    own("Na2CO3(s)", -1045.45, -1129.25, 135.0);
+    own("NaHCO3(s)", -851.175, -949.0, 102.0);
+    own("K2O(s)", -321.171, -361.7, 96.0);
+    own("CaCO3(s)", -1128.5, -1207.4, 91.7);
+    own("CaO(s)", -603.1, -635.1, 38.1);
+    own("Ca(s)", 0.0, 0.0, 42.9);
+    own("Fe2O3(s)", -744.273, -826.23, 87.4);
+    own("BaCO3(s)", -1134.37, -1213.03, 112.1);
+    own("BaSO4(s)", -1358.57, -1469.67, 132.2);
+    own("C2H2(g)", 210.7, 228.23, 200.94);
+    own("C3H8(g)", -24.59, -104.98, 270.31);
+    own("CH3COOH(l)", -388.17, -483.58, 158.0);
+    own("C6H12O6(s)", -907.87, -1273.04, 209.2);
+    own("KCl(s)", -408.539, -436.461, 82.57);
+    own("KNO3(s)", -394.027, -494.0, 132.9);
+    own("Na2O(s)", -375.77, -414.57, 75.04);
+    own("NaOH(s)", -379.651, -425.8, 64.43);
+    own("K(s)", 0.0, 0.0, 64.68);
+    own("S(rhombic)", 0.0, 0.0, 32.054);
+    own("CuO(s)", -128.292, -156.063, 42.594);
+    own("ZnO(s)", -320.33, -350.46, 43.16);
+    own("CH4(g)", -50.431, -74.5, 186.371);
+    own("C2H6(g)", -32.06, -84.02, 229.23);
+    own("C4H10(g)", -16.28, -125.5, 310.02);
+    own("HCHO(g)", -103.193, -109.226, 218.76);
+    own("CH3OH(l)", -166.25, -238.55, 127.19);
+    own("C2H5OH(l)", -174.12, -277.35, 159.86);
+    own("NO(g)", 87.501, 91.191, 210.758);
+    own("NO2(g)", 52.242, 34.119, 240.17);
+    own("NH3(g)", -16.004, -45.537, 192.77);
+    own("HF(g)", -274.795, -272.695, 173.779);
+    own("HBr(g)", -52.76, -35.69, 198.7);
+    own("HNO3(l)", -80.17, -173.57, 155.6);
+    own("NH4Cl(s)", -203.33, -314.87, 94.6);
+    own("MgO(s)", -569.31, -601.6, 26.95);          # kimiya's, as are the other 40
+    own("SiO2(s)", -856.3, -910.7, 41.46);          # these two were weighed and kept
+    own("C8H18(l)", 6.4, -250.1, 361.2);
+    var e = 0;
+    var x: f64 = 0.0;
     e, x = khanij_gibbs_formation("MgCO3"); no(e, x, KHANIJ_ERR_NOT_FOUND, "a formula without its phase");
     e, x = khanij_gibbs_formation("MgCO3(s) "); no(e, x, KHANIJ_ERR_NOT_FOUND, "... or with more than that");
-    e, x = khanij_gibbs_formation("MgO(s)"); assert(e == KHANIJ_OK && x == -569.31, "periclase is kimiya's");
+    var f, stable = khanij_stable_polymorph("CaCO3(s)", "CaCO3(s)", 298.15);
+    return assert(f == KHANIJ_OK && streq(stable, "CaCO3(s)") == 1, "a phase ties with itself");
+}
 
-    # MgO + CO2 → MgCO3, −116.68 ± 0.47 kJ from its decomposition at 715 °C (Koziol & Newton 1995); kimiya's rows give
-    # −100.69
-    put(p, name, 1.0);
-    put(r, "MgO(s)", 1.0); put(r + 1, "CO2(g)", 1.0);
+# An element of kimiya's table by its atomic number, and the atoms in its formula: (formula, atoms), or (0, 0).
+fn element(z): (cstring, i64) {
+    if (z == 1) { return ("H2(g)", 2); }
+    if (z == 6) { return ("C(graphite)", 1); }
+    if (z == 7) { return ("N2(g)", 2); }
+    if (z == 8) { return ("O2(g)", 2); }
+    if (z == 9) { return ("F2(g)", 2); }
+    if (z == 11) { return ("Na(s)", 1); }
+    if (z == 12) { return ("Mg(s)", 1); }
+    if (z == 13) { return ("Al(s)", 1); }
+    if (z == 14) { return ("Si(s)", 1); }
+    if (z == 15) { return ("P(white)", 1); }
+    if (z == 16) { return ("S(rhombic)", 1); }
+    if (z == 17) { return ("Cl2(g)", 2); }
+    if (z == 19) { return ("K(s)", 1); }
+    if (z == 20) { return ("Ca(s)", 1); }
+    if (z == 22) { return ("Ti(s)", 1); }
+    if (z == 26) { return ("Fe(s)", 1); }
+    if (z == 29) { return ("Cu(s)", 1); }
+    if (z == 30) { return ("Zn(s)", 1); }
+    if (z == 35) { return ("Br2(l)", 2); }
+    if (z == 47) { return ("Ag(s)", 1); }
+    if (z == 53) { return ("I2(s)", 2); }
+    if (z == 56) { return ("Ba(s)", 1); }
+    return (0, 0);
+}
+
+# Each row's ΔG_f° is its ΔH_f° − T·ΔS_f° with the elements' entropies. With kimiya's rows Na2CO3 was 2.55 kJ/mol off;
+# the greatest now is octane's 0.16.
+fn test_rows_agree(): i64 {
+    test_group("every row agrees with itself within 0.2 kJ/mol");
+    var atoms: i64[119];
+    for (var i = 1; i <= KM_THERMOCHEM_COUNT; i = i + 1) {
+        var name = thermochem_data_formula(i);
+        assert(_khanij_composition(name, &atoms) == 1, name);
+        var e, g = khanij_gibbs_formation(name);
+        var f, h = khanij_enthalpy_formation(name);
+        var c, s = khanij_standard_entropy(name);
+        for (var z = 1; z < 119; z = z + 1) {
+            if (atoms[z] == 0) { continue; }
+            var from, n = element(z);
+            var d, each = khanij_standard_entropy(from);
+            assert(d == KHANIJ_OK, "an element of the table");
+            s = s - f64_from(atoms[z]) * each / f64_from(n);
+        }
+        assert(e == KHANIJ_OK && f == KHANIJ_OK && c == KHANIJ_OK, name);
+        assert(_khanij_abs(g - (h - 0.29815 * s)) < 0.2, name);
+    }
+    return assert_eq(KM_THERMOCHEM_COUNT, 76, "the whole table");
+}
+
+# Reactions of khanij's own rows against what was measured. kimiya's rows miss all but three of them: lime's,
+# nahcolite's, and ethane's from acetylene, whose two errors cancel.
+fn test_measured(): i64 {
+    test_group("reactions as they were measured");
+    var p: *KhanijSpecies = _khanij_ptr(&three);
+    var r: *KhanijSpecies = _khanij_ptr(&used);
+    var e = 0;
+    var x: f64 = 0.0;
+    # from the decomposition at 715 °C: −116.68 ± 0.47 kJ (Koziol & Newton 1995)
+    put(p, "MgCO3(s)", 1.0); put(r, "MgO(s)", 1.0); put(r + 1, "CO2(g)", 1.0);
     e, x = khanij_reaction_enthalpy(p, 1, r, 2);
-    assert(e == KHANIJ_OK && x == -116.48 && _khanij_abs(x + 116.68) <= 0.47,
-        "its heat from the oxides is the measured one");
-    e, x = khanij_reaction_gibbs(p, 1, r, 2);
-    assert(e == KHANIJ_OK && x == -64.07, "... ΔG°");
-    e, x = khanij_reaction_entropy(p, 1, r, 2);
-    assert(e == KHANIJ_OK && x == -175.64, "... ΔS°");
+    assert(e == KHANIJ_OK && x == -117.09 && _khanij_abs(x + 116.68) <= 0.47, "MgO + CO2 → MgCO3, ΔH°");
     e, x = khanij_equilibrium_temperature(p, 1, r, 2);
-    assert(e == KHANIJ_OK && _khanij_abs(x - 663.1746754725575) < 0.000000001, "... and it comes apart from 663 K on");
-    e, yes = khanij_is_reaction_spontaneous(p, 1, r, 2);
-    assert(e == KHANIJ_OK && yes == 1, "periclase takes up CO2 at 25 °C");
-
-    # the row agrees with itself through the elements' entropies: Mg + C + 3/2 O2
-    var from: i64[6];
-    var elements: *KhanijSpecies = _khanij_ptr(&from);
-    put(elements, "Mg(s)", 1.0); put(elements + 1, "C(graphite)", 1.0); put(elements + 2, "O2(g)", 1.5);
-    var f, s = khanij_reaction_entropy(p, 1, elements, 3);
-    e, x = khanij_reaction_gibbs(p, 1, elements, 3);
-    assert(e == KHANIJ_OK && x == -1027.74, "ΔG° from the elements");
-    x = x - khanij_gibbs_at_temperature(-1111.59, s, 298.15);
-    assert(f == KHANIJ_OK && _khanij_abs(x) < 0.06, "... is ΔH° − T·ΔS° within 0.06 kJ");
-    var g, stable = khanij_stable_polymorph(name, "MgCO3(s)", 298.15);
-    return assert(g == KHANIJ_OK && stable == name, "two of it tie");
+    assert(e == KHANIJ_OK && _khanij_abs(x - 666.6476884536552) < 0.000000001, "... which turns at 667 K");
+    # the mean of sixteen studies of the CO2 pressure: 178.86 ± 1.63 kJ (Ko, Ahmad & Chang 1982)
+    put(p, "CaO(s)", 1.0); put(p + 1, "CO2(g)", 1.0); put(r, "CaCO3(s)", 1.0);
+    e, x = khanij_reaction_enthalpy(p, 2, r, 1);
+    assert(e == KHANIJ_OK && x == 178.79 && _khanij_abs(x - 178.86) <= 1.63, "CaCO3 → CaO + CO2, ΔH°");
+    # the heat of decomposition: 67.36 ± 0.67 kJ at 473 K (Thomasson & Cunningham 1964), 67.30 at 25 °C
+    put(p, "Na2CO3(s)", 0.5); put(p + 1, "CO2(g)", 0.5); put(p + 2, "H2O(g)", 0.5); put(r, "NaHCO3(s)", 1.0);
+    e, x = khanij_reaction_enthalpy(p, 3, r, 1);
+    assert(e == KHANIJ_OK && x == 66.71 && _khanij_abs(x - 67.30) <= 0.67, "NaHCO3 → ½ (Na2CO3 + CO2 + H2O), ΔH°");
+    # by hydrogenation: −312.0 ± 0.63 kJ to ethane (Conn et al. 1939), less ethene's −136.3 ± 0.3 (Kistiakowsky et al.
+    # 1935)
+    put(p, "C2H4(g)", 1.0); put(r, "C2H2(g)", 1.0); put(r + 1, "H2(g)", 1.0);
+    e, x = khanij_reaction_enthalpy(p, 1, r, 2);
+    assert(e == KHANIJ_OK && x == -175.97 && _khanij_abs(x + 175.7) <= 0.7, "C2H2 + H2 → C2H4, ΔH°");
+    put(p, "C2H6(g)", 1.0); put(r + 1, "H2(g)", 2.0);
+    e, x = khanij_reaction_enthalpy(p, 1, r, 2);
+    assert(e == KHANIJ_OK && x == -312.25 && _khanij_abs(x + 312.0) <= 0.63, "C2H2 + 2 H2 → C2H6, ΔH°");
+    put(r, "C2H4(g)", 1.0); put(r + 1, "H2(g)", 1.0);
+    e, x = khanij_reaction_enthalpy(p, 1, r, 2);
+    assert(e == KHANIJ_OK && x == -136.28 && _khanij_abs(x + 136.3) <= 0.3, "C2H4 + H2 → C2H6, ΔH°");
+    # −890.578 ± 0.078 kJ (Schley et al. 2010), and CODATA's 0.13 of CO2 and 0.08 of the water. The same calorimeter
+    # rebuilt gave about −890.19 ± 0.05 (Kurzeja & Span 2019), which this row does not meet: see ADR 003
+    put(p, "CO2(g)", 1.0); put(p + 1, "H2O(l)", 2.0); put(r, "CH4(g)", 1.0); put(r + 1, "O2(g)", 2.0);
+    e, x = khanij_reaction_enthalpy(p, 2, r, 2);
+    assert(e == KHANIJ_OK && x == -890.67 && _khanij_abs(x + 890.578) <= 0.17, "CH4 + 2 O2 → CO2 + 2 H2O, ΔH°");
+    # from the light that breaks HCHO and HCO apart: 1.30 ± 0.15 kJ (Terentis et al. 1996 and 1998, Sun et al. 2024)
+    put(p, "HCHO(g)", 1.0); put(r, "CO(g)", 1.0); put(r + 1, "H2(g)", 1.0);
+    e, x = khanij_reaction_enthalpy(p, 1, r, 2);
+    assert(e == KHANIJ_OK && x == 1.304 && _khanij_abs(x - 1.30) <= 0.15, "CO + H2 → HCHO, ΔH°");
+    # from the dissociation limit of NO, 52400 ± 10 cm⁻¹ (Callear & Pilling 1970): 182.36 ± 0.25 kJ
+    put(p, "NO(g)", 2.0); put(r, "N2(g)", 1.0); put(r + 1, "O2(g)", 1.0);
+    e, x = khanij_reaction_enthalpy(p, 1, r, 2);
+    assert(e == KHANIJ_OK && x == 182.382 && _khanij_abs(x - 182.36) <= 0.25, "N2 + O2 → 2 NO, ΔH°");
+    # by the heats of solution: −177.08 to −177.21 ± 0.3 kJ. The pressure over the salt gives −176.36 ± 0.42 (JANAF)
+    put(p, "NH4Cl(s)", 1.0); put(r, "NH3(g)", 1.0); put(r + 1, "HCl(g)", 1.0);
+    e, x = khanij_reaction_enthalpy(p, 1, r, 2);
+    assert(e == KHANIJ_OK && x == -177.023 && _khanij_abs(x + 177.15) <= 0.3, "NH3 + HCl → NH4Cl, ΔH°");
+    # the same: −146.26 to −146.39 ± 0.3 kJ, to kimiya's own salt
+    put(p, "NH4NO3(s)", 1.0); put(r + 1, "HNO3(l)", 1.0);
+    e, x = khanij_reaction_enthalpy(p, 1, r, 2);
+    assert(e == KHANIJ_OK && x == -146.453 && _khanij_abs(x + 146.33) <= 0.3, "NH3 + HNO3 → NH4NO3, ΔH°");
+    # the same, without a sodium ion in it: −169.86 ± 0.4 kJ
+    put(p, "Na2CO3(s)", 1.0); put(p + 1, "H2O(l)", 1.0); put(r, "NaOH(s)", 2.0); put(r + 1, "CO2(g)", 1.0);
+    e, x = khanij_reaction_enthalpy(p, 2, r, 2);
+    return assert(e == KHANIJ_OK && x == -169.97 && _khanij_abs(x + 169.86) <= 0.4, "2 NaOH + CO2 → Na2CO3 + H2O, ΔH°");
 }
 
 # The stabler of two phases, and the pairs and temperatures that decide nothing.
@@ -345,7 +472,9 @@ fn main() {
     test_rows();
     test_lookups();
     test_reactions();
-    test_magnesite();
+    test_own_rows();
+    test_rows_agree();
+    test_measured();
     test_polymorphs();
     test_molecules();
     test_memory();
