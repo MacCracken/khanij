@@ -40,6 +40,8 @@ value, or the abridged one where the weight is an interval.
 
 - Amounts are signed: a negative one counts on the other side.
 - Which of two phases is stabler is asked of two phases of one composition, at 0 K or above. Anything else is `KHANIJ_ERR_DOMAIN`.
+- The energies and entropies are kimiya's, but for magnesite's: `MgCO3(s)` has Holland & Powell's (1998), since kimiya's are 16 kJ/mol from the
+  experiments. Only khanij's functions have them; `lookup_thermochem` and kimiya's own reactions keep the old ones.
 - Ionic radii are Shannon's effective ones (1976) for six neighbours, and of the high-spin state for Fe²⁺, Fe³⁺, Mn²⁺ and Co²⁺. Sn²⁺ is not in his table
   and gives `KHANIJ_ERR_NOT_FOUND`.
 - A molecule's list of atoms stays allocated until the arena it was made in is reset ([memory](getting-started.md#memory)).

@@ -1,7 +1,8 @@
 """What the bridge to kimiya should return, in the form of cases.py.
 
 kimiya's tables are the inputs of the reactions, so they are read from the vendored lib/kimiya.cyr as the decimals that its source writes: the
-gate checks khanij's arithmetic on them, not the tables themselves. The constants and the ionic radii are written here from their sources.
+gate checks khanij's arithmetic on them, not the tables themselves. The rows that khanij replaces, the constants and the ionic radii are written
+here from their sources.
 """
 import collections
 import pathlib
@@ -18,9 +19,15 @@ def column(name):
     return [re.match(r"\s*(-?[\d.]+),\s*# (\S+)", line).groups() for line in body.splitlines()]
 
 
+# Rows that khanij has from another source than kimiya: Gibbs energy and enthalpy of formation, kJ/mol, and entropy, J/(mol K), at 298.15 K.
+# Magnesite: Holland & Powell 1998, J. metamorphic Geol. 16, 309-343, table 5, p. 324; the enthalpy +- 0.7 at 95 % (table 3, p. 319)
+OWN = {"MgCO3(s)": {"DELTA_GF_KJ": "-1027.74", "DELTA_HF_KJ": "-1111.59", "S_STANDARD_J": "65.10"}}
+
+
 def thousandths(name):
     """A column of decimals of at most three places, in thousandths: whole numbers, so that the sums below are exact."""
-    return [int(M(x) * 1000 + M("0.5") * (-1 if x[0] == "-" else 1)) for x, _ in column("KM_THERMOCHEM_" + name)]
+    rows = [OWN[f][name] if f in OWN else x for x, f in column("KM_THERMOCHEM_" + name)]
+    return [int(M(x) * 1000 + M("0.5") * (-1 if x[0] == "-" else 1)) for x in rows]
 
 
 def atoms(formula):

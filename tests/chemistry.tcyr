@@ -159,6 +159,51 @@ fn test_reactions(): i64 {
     return no(e, x, KHANIJ_ERR_DOMAIN, "a ΔG that no temperature changes");
 }
 
+# Magnesite is Holland & Powell's (1998), not kimiya's row of NBS 1982, in every function that asks for it.
+fn test_magnesite(): i64 {
+    test_group("magnesite");
+    var p: *KhanijSpecies = _khanij_ptr(&two);
+    var r: *KhanijSpecies = _khanij_ptr(&used);
+    var name = _khanij_text_copy("MgCO3(s)", 8);
+    var e = 0;
+    var yes = 0;
+    var x: f64 = 0.0;
+    e, x = khanij_gibbs_formation(name); assert(e == KHANIJ_OK && x == -1027.74, "ΔG_f°, kJ/mol");
+    e, x = khanij_enthalpy_formation(name); assert(e == KHANIJ_OK && x == -1111.59, "ΔH_f°, kJ/mol");
+    e, x = khanij_standard_entropy(name); assert(e == KHANIJ_OK && x == 65.1, "S°, J/(mol·K)");
+    e, x = khanij_gibbs_formation("MgCO3"); no(e, x, KHANIJ_ERR_NOT_FOUND, "a formula without its phase");
+    e, x = khanij_gibbs_formation("MgCO3(s) "); no(e, x, KHANIJ_ERR_NOT_FOUND, "... or with more than that");
+    e, x = khanij_gibbs_formation("MgO(s)"); assert(e == KHANIJ_OK && x == -569.31, "periclase is kimiya's");
+
+    # MgO + CO2 → MgCO3, −116.68 ± 0.47 kJ from its decomposition at 715 °C (Koziol & Newton 1995); kimiya's rows give
+    # −100.69
+    put(p, name, 1.0);
+    put(r, "MgO(s)", 1.0); put(r + 1, "CO2(g)", 1.0);
+    e, x = khanij_reaction_enthalpy(p, 1, r, 2);
+    assert(e == KHANIJ_OK && x == -116.48 && _khanij_abs(x + 116.68) <= 0.47,
+        "its heat from the oxides is the measured one");
+    e, x = khanij_reaction_gibbs(p, 1, r, 2);
+    assert(e == KHANIJ_OK && x == -64.07, "... ΔG°");
+    e, x = khanij_reaction_entropy(p, 1, r, 2);
+    assert(e == KHANIJ_OK && x == -175.64, "... ΔS°");
+    e, x = khanij_equilibrium_temperature(p, 1, r, 2);
+    assert(e == KHANIJ_OK && _khanij_abs(x - 663.1746754725575) < 0.000000001, "... and it comes apart from 663 K on");
+    e, yes = khanij_is_reaction_spontaneous(p, 1, r, 2);
+    assert(e == KHANIJ_OK && yes == 1, "periclase takes up CO2 at 25 °C");
+
+    # the row agrees with itself through the elements' entropies: Mg + C + 3/2 O2
+    var from: i64[6];
+    var elements: *KhanijSpecies = _khanij_ptr(&from);
+    put(elements, "Mg(s)", 1.0); put(elements + 1, "C(graphite)", 1.0); put(elements + 2, "O2(g)", 1.5);
+    var f, s = khanij_reaction_entropy(p, 1, elements, 3);
+    e, x = khanij_reaction_gibbs(p, 1, elements, 3);
+    assert(e == KHANIJ_OK && x == -1027.74, "ΔG° from the elements");
+    x = x - khanij_gibbs_at_temperature(-1111.59, s, 298.15);
+    assert(f == KHANIJ_OK && _khanij_abs(x) < 0.06, "... is ΔH° − T·ΔS° within 0.06 kJ");
+    var g, stable = khanij_stable_polymorph(name, "MgCO3(s)", 298.15);
+    return assert(g == KHANIJ_OK && stable == name, "two of it tie");
+}
+
 # The stabler of two phases, and the pairs and temperatures that decide nothing.
 fn test_polymorphs(): i64 {
     test_group("stable phases");
@@ -178,8 +223,8 @@ fn test_polymorphs(): i64 {
     assert(e == KHANIJ_OK && s == steam, "... at any temperature");
     e, s = khanij_stable_polymorph("Nope", water, 298.15);
     assert(e == KHANIJ_ERR_NOT_FOUND && s == 0, "a first phase that kimiya lacks");
-    e, s = khanij_stable_polymorph("C(graphite)", "Nope", 298.15);
-    assert(e == KHANIJ_ERR_NOT_FOUND && s == 0, "a second one");
+    e, s = khanij_stable_polymorph("C(graphite)", "Nope", F64_NAN);
+    assert(e == KHANIJ_ERR_NOT_FOUND && s == 0, "a second one, before the temperature");
     e, s = khanij_stable_polymorph(water, steam, F64_NAN); assert(e == KHANIJ_ERR_DOMAIN && s == 0, "a NaN");
     e, s = khanij_stable_polymorph(water, steam, -0.01);
     assert(e == KHANIJ_ERR_DOMAIN && s == 0, "below absolute zero");
@@ -300,6 +345,7 @@ fn main() {
     test_rows();
     test_lookups();
     test_reactions();
+    test_magnesite();
     test_polymorphs();
     test_molecules();
     test_memory();

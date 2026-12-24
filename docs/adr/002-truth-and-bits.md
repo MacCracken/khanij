@@ -19,8 +19,8 @@ less. K was fixed before the first measurement, holds for every function, and is
 An integer result, such as a class, must be T, or T at an input moved half an ulp.
 
 The exact values come from `scripts/oracle/cases.py` and `cases_chemistry.py`: each formula written again from its source and evaluated in MPFR with
-800 bits, or 2400 for rows from all of binary64, whose sums cancel further. No Rust and no Cyrius takes part, but for one table: kimiya's 76
-substances are taken as given, as the decimals that its source writes. An infinity or a NaN must be one.
+800 bits, or 2400 for rows from all of binary64, whose sums cancel further. No Rust and no Cyrius takes part, but for one table: 75 of kimiya's 76
+substances are taken as given, as the decimals that its source writes; magnesite's numbers are written from their own source. An infinity or a NaN must be one.
 
 The gate asks each case three kinds of question:
 

@@ -5,7 +5,9 @@
 # decimals and lose nothing, so that a reaction's ΔG does not carry the rounding of each entry into a difference that
 # cancels.
 #
-# Three of its rows give a ΔG_f° that does not follow from their own ΔH_f° and S° with the elements' entropies:
+# One row is khanij's own, magnesite's, since kimiya's is 16 kJ/mol from the experiments (_KHANIJ_MAGNESITE).
+#
+# Three of kimiya's rows give a ΔG_f° that does not follow from their own ΔH_f° and S° with the elements' entropies:
 # Na2CO3(s) by 2.55 kJ/mol, NaHCO3(s) by 1.92 and K2O(s) by −1.39, where the others agree within 0.3. A reaction with
 # one of them has a ΔG° that differs by as much from its ΔH° − T·ΔS°.
 
@@ -19,11 +21,19 @@ enum KhanijThermoProperty {
     KHANIJ_THERMO_ENTROPY = 2;      # S°, J/(mol·K)
 }
 
-# A property of a formula in kimiya's table: (code, value). KHANIJ_ERR_NOT_FOUND for one it does not have.
+# Magnesite, MgCO3(s), by KhanijThermoProperty, from Holland & Powell (1998), J. metamorphic Geol. 16, 309–343, table 5,
+# p. 324; ΔH_f° ± 0.7 kJ/mol at 95 % (p. 319). Their fit has the decomposition into MgO and CO2 measured at 500 to 1000
+# bar by Johannes & Metz (1968) and Koziol & Newton (1995). UPSTREAM(L5): kimiya's −1012.1, −1095.8 and 65.7 are NBS's
+# of 1982, by which magnesite would decompose some 150 K below the measured temperatures.
+var _KHANIJ_MAGNESITE: f64[3] = {-1027.74, -1111.59, 65.1};
+
+# A property of a formula in kimiya's table, or of magnesite: (code, value). KHANIJ_ERR_NOT_FOUND for one that kimiya
+# does not have. Every function here takes a substance's numbers from this one.
 #must_use
 fn _khanij_thermo(property, formula: cstring): (i64, f64) {
     var h = lookup_thermochem(formula);
     if (h == 0) { return (KHANIJ_ERR_NOT_FOUND, F64_NAN); }
+    if (streq(formula, "MgCO3(s)") == 1) { return (KHANIJ_OK, _KHANIJ_MAGNESITE[property]); }
     var x: f64 = thermochem_data_delta_gf_kj(h);
     if (property == KHANIJ_THERMO_ENTHALPY) { x = thermochem_data_delta_hf_kj(h); }
     if (property == KHANIJ_THERMO_ENTROPY) { x = thermochem_data_s_standard_j(h); }
@@ -101,17 +111,17 @@ fn _khanij_composition(formula: cstring, into: *i64): i64 {
 # decides nothing since the elements' entropies are left out, and for a temperature below absolute zero.
 #must_use
 fn khanij_stable_polymorph(phase_a: cstring, phase_b: cstring, temperature_k: f64): (i64, cstring) {
-    var a = lookup_thermochem(phase_a);
-    var b = lookup_thermochem(phase_b);
-    if (a == 0 || b == 0) { return (KHANIJ_ERR_NOT_FOUND, 0); }
+    var e, ha = _khanij_thermo(KHANIJ_THERMO_ENTHALPY, phase_a);
+    var f, hb = _khanij_thermo(KHANIJ_THERMO_ENTHALPY, phase_b);
+    if (e != KHANIJ_OK || f != KHANIJ_OK) { return (KHANIJ_ERR_NOT_FOUND, 0); }
     if (!(temperature_k >= 0.0)) { return (KHANIJ_ERR_DOMAIN, 0); }
     if (_khanij_same_composition(phase_a, phase_b) == 0) { return (KHANIJ_ERR_DOMAIN, 0); }
+    var c, sa = _khanij_thermo(KHANIJ_THERMO_ENTROPY, phase_a);
+    var d, sb = _khanij_thermo(KHANIJ_THERMO_ENTROPY, phase_b);
     # 1000·G_b − 1000·G_a in thousandths: exact decimals, compared exactly
-    var ha: f64 = _khanij_thousandths(thermochem_data_delta_hf_kj(a));
-    var hb: f64 = _khanij_thousandths(thermochem_data_delta_hf_kj(b));
-    var sa: f64 = _khanij_thousandths(thermochem_data_s_standard_j(a));
-    var sb: f64 = _khanij_thousandths(thermochem_data_s_standard_j(b));
-    var dh: f64 = 1000.0 * (hb - ha);
+    sa = _khanij_thousandths(sa);
+    sb = _khanij_thousandths(sb);
+    var dh: f64 = 1000.0 * (_khanij_thousandths(hb) - _khanij_thousandths(ha));
     if (sb != sa) {                         # equal entropies leave ΔH alone, at an infinite T too
         var qh, ql = _khanij_two_prod(temperature_k, sb - sa);
         var h, l = _khanij_dd_sub(dh, 0.0, qh, ql);

@@ -70,13 +70,15 @@ What is copied or stood in for here until a library has it ([ADR 004](../adr/004
 - [ ] **L3** a bridge to badal, in Cyrius from 2.0.0: `BadalAtmosphericState` has the fields of `KhanijAtmosphere`.
 - [ ] **L4** pravash: a named standard gravity for its four literals of 9.81, the 2-D water preset's among them. Nothing here waits for it: khanij sets
       the preset's field itself. Filed in pravash as `docs/development/issues/2026-12-23-no-standard-gravity-constant.md`.
-- [ ] **L5** kimiya, four issues in its `docs/development/issues/`:
+- [ ] **L5** kimiya, five issues in its `docs/development/issues/`:
       - `2026-12-23-coulomb-constant-from-codata-2022.md`: 8987551786.2 for its 8987551792.3. Once a release has it, khanij's own constant can go,
         with its truth case on the same rounded value;
       - `2026-12-23-atomic-weights-in-full.md`: the standard weights with all their digits, where kimiya has three decimals;
       - `2026-12-23-shannon-1976-has-no-radius-for-sn2.md`: kimiya's 122 pm for Sn²⁺ is credited to a paper that refuses such a radius;
-      - `2026-12-23-three-formation-rows-do-not-agree-with-themselves.md`: Na₂CO₃, NaHCO₃ and K₂O, each from one source; and
-        a look at MgCO₃, 16 to 18 kJ/mol above both later evaluations.
+      - `2026-12-23-three-formation-rows-do-not-agree-with-themselves.md`: Na₂CO₃, NaHCO₃ and K₂O, each from one source;
+      - `2026-12-23-magnesite-is-16-kj-from-the-experiments.md`: a source for MgCO₃ that agrees with them. Once a release has it, khanij's own row goes,
+        with `OWN` in `scripts/oracle/cases_chemistry.py`. The issue also lists nine other rows where a later value looks better, by 1 to 3 kJ/mol or 1 to
+        2 J/(mol·K); khanij still passes those on.
 - [ ] cyrius: `distlib --all` should not end with 1 for a bundle that says which others it needs.
 
 ## 5. Backlog

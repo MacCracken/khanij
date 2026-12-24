@@ -8,7 +8,7 @@
 Accuracy wins over Rust 1.1.1, and each conflict is to be shown with both values ([ADR 001](001-cyrius-port.md)). khanij 2.0.0 kept answers that
 1.1.1 documents though they are wrong or impossible, and followed it in constants whose source had been replaced. The owner of the library has
 settled those conflicts: accuracy wins there too. So the register has three columns of values: Rust 1.1.1, khanij 2.0.0, and the accurate answer,
-which khanij 2.0.1 gives.
+which khanij 2.0.1 gives. Magnesite, settled later, has a table of its own at the end of E.
 
 ## Decision
 
@@ -798,8 +798,9 @@ way. The values of the Vickers and Knoop tables, of the soils' available water a
 
 ### E. The bridge to kimiya
 
-An index is kimiya's of a substance; the arguments of a reaction are substance and amount by turns, then how many of the four are reactants, less
-one, and which number is asked for.
+An index is kimiya's of a substance; the arguments of a reaction are substance and amount by turns, two products and then two reactants. An amount of 0
+leaves its substance out. Those of `equilibrium_of_an_amount` are the amount of CaCO₃ that comes apart, then the amount and the index of a substance
+that stands on both sides.
 
 | Function | Arguments | Rust 1.1.1 | 2.0.0 | Accurate, and khanij 2.0.1 | Why |
 |---|---|---|---|---|---|
@@ -826,6 +827,26 @@ one, and which number is asked for.
 | `reaction_enthalpy` | `28, 1, 10, 1, 25, 1, 1, 0` | 178.30000000000018 | 178.3 | 178.3 | the same |
 | `equilibrium_temperature` | `28, 1, 10, 1, 25, 1, 1, 0` | 1109.9352589641446 | 1109.9352589641435 | 1109.9352589641435 | the same, K |
 | `stable_polymorph` | `8, 9, nan` | 1 | -1 | -1 | no temperature: KHANIJ_ERR_DOMAIN; Rust named the second phase |
+
+Magnesite was settled after 2.0.1. kimiya's row is NBS's of 1982, which the experiments below contradict by 14 to 16 kJ/mol; khanij has Holland &
+Powell's (1998, J. metamorphic Geol. 16, 309–343, table 5, p. 324).
+
+Two other rows were possible. USGS Bulletin 2131 (1995, p. 25) has −1113.3 ± 1.3, −1029.5 ± 1.4 and 65.1: by it magnesite would decompose near 717 °C at
+500 bar and 776 °C at 1000 bar, by Holland & Powell's near 701 and 759 °C, where Johannes & Metz (1968) measured 705 ± 5 and 765 ± 5 °C. NIST-JANAF has
+−1111.689 ± 8, as near to the measurements, but an entropy of 65.854, which later ones refute. Against the choice: the fit has the decomposition and the
+calorimetry below among its own data (pp. 320 and 325), so that only the solubilities are independent of it; the authors' set of 2011 has −1110.93 and
+65.50, and no ΔG_f°; and two later measurements agree with none of these, −1033.60 ± 0.40 from solubilities (Königsberger et al. 1992) and −1007.47 from
+electrochemical cells (Rock et al. 2001, work in progress).
+
+| Function | Arguments | Rust 1.1.1 | 2.0.0 and 2.0.1 | Accurate, and khanij | Why |
+|---|---|---|---|---|---|
+| `gibbs_formation` | `54` | -1012.1 | -1012.1 | -1027.74 | MgCO3(s), kJ/mol; solubilities give -1026.0 ± 2.1 and -1026.5 ± 2 (Kittrick & Peryea 1986; Bénézeth et al. 2011) |
+| `enthalpy_formation` | `54` | -1095.8 | -1095.8 | -1111.59 | kJ/mol, ± 0.7 at 95 %; the measured decomposition gives -1111.68 (Koziol & Newton 1995) |
+| `standard_entropy` | `54` | 65.7 | 65.7 | 65.1 | J/(mol·K); measured from 13 K up as 65.09 ± 0.13 (Hemingway et al. 1977) |
+| `reaction_gibbs` | `47, 1, 10, 1, 54, 1, 1, 0` | 48.430000000000064 | 48.43 | 64.07 | MgCO₃ → MgO + CO₂, kJ |
+| `reaction_enthalpy` | `47, 1, 10, 1, 54, 1, 1, 0` | 100.68999999999994 | 100.69 | 116.48 | the same; 116.68 ± 0.47 from the measured decomposition, 116.8 with a σ of 1.0 by calorimetry (Chai & Navrotsky 1993, as listed by Holland & Powell, p. 320) |
+| `reaction_entropy` | `47, 1, 10, 1, 54, 1, 1, 0` | 175.03999999999996 | 175.04 | 175.64 | the same, J/K |
+| `equilibrium_temperature` | `47, 1, 10, 1, 54, 1, 1, 0` | 575.2399451553929 | 575.239945155393 | 663.1746754725575 | the same, K, with ΔH° and ΔS° of 25 °C |
 
 ### F. Behaviour
 

@@ -4,6 +4,13 @@ All notable changes to khanij are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Magnesite** (bridge). `MgCO3(s)` has the energies of Holland & Powell (1998): ΔG_f° −1027.74 kJ/mol, was −1012.1; ΔH_f° −1111.59, was −1095.8;
+  S° 65.10 J/(mol·K), was 65.7. The old ones are kimiya's, from NBS's tables of 1982, and lie 16 kJ/mol from calorimetry and the measured
+  decomposition, and 14 from two studies of the solubility. MgCO₃ → MgO + CO₂ now has ΔG° 64.07 kJ, was 48.43, ΔH° 116.48, was 100.69, and an
+  equilibrium temperature of 663.2 K, was 575.2. No other substance changes. The values side by side are in the [register](docs/adr/003-divergences.md#e-the-bridge-to-kimiya).
+
 ## [2.0.1] - 2026-12-23
 
 The conflicts that 2.0.0 left open are settled: accuracy wins also where Rust 1.1.1 documents another answer. With that came an audit of the whole
