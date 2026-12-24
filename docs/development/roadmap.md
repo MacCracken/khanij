@@ -8,63 +8,135 @@ economics, sediment, tectonics, geothermal heat. It does not own:
 - **Math** → hisab, ganita (elementary functions), pramana (distributions, special functions)
 - **Chemistry** → kimiya · **Fluid dynamics** → pravash · **Solid mechanics** → dravya · **Heat transfer** → ushma · **Weather** → badal
 
-## 2. Completed
+What is done is in the [changelog](../../CHANGELOG.md).
 
-| Version | What |
-|---|---|
-| 0.1.0 | 24 modules in Rust |
-| 1.1.1 | the audit against sources (P(-1)); 147 benches, 838 tests |
-| 2.0.0 | the port to Cyrius under one error limit, with the same bits on three targets |
-| 2.0.1 | the conflicts with Rust's documentation settled for accuracy; the [audit](../audit/2026-12-23-audit.md); every function right over all of binary64 |
-| 2.0.2 | the bridge to kimiya: energies and entropies of its own for 35 of 76 substances, from later evaluations |
-| 2.1.0 | bridges to dravya (materials and stresses) and badal (the state of the air), which were L2 and L3 of section 4 |
+## 2. Releases
 
-2.0.0 also closed these items of 1.1.1's backlog: a "none" for every classifier; W(u) by series and continued fraction; private or checked access to
-grids; JSON both ways for every type; the crystal system as an enum; the honest name of the ice surface velocity; fuzzing of the formula parser.
+One field a minor release, in the order planned. 2.x only adds: a better model is a new function beside the old one, and a type that has to change gets
+a new one beside it. Each has its source, its truth case and its line in the changelog. Repairs go into patch releases (2.x.y) as they come.
 
-## 3. Better models
+Names and years in the last columns are leads: read the paper before writing the function.
 
-The port took each simplified model as it is documented. These would describe rocks better. Each is a new function beside the old one, with its
-source, its truth case and its row in the changelog.
+### 2.2.0 — Rock strength and slopes
+
+| Model today | Its limit | Better |
+|---|---|---|
+| `khanij_mohr_coulomb_failure` | no limit in tension | a tension cut-off (Paul 1961) |
+| `khanij_infinite_slope_safety_factor` | a dry slope | pore pressure, or seepage parallel to the slope |
+| `khanij_brittle_ductile_depth` | one yield strength | a yield envelope: Byerlee friction against creep of quartz or feldspar on a geotherm |
+| `khanij_velocity_depth_profile`, `khanij_p_wave_at_temperature` | temperature alone | the closing of cracks under pressure; dynamic moduli |
+| `khanij_weathered_material`, `khanij_time_to_weathering_failure` | linear loss of strength | the weathering grades of ISRM with measured strengths |
+
+- [ ] The elastic moduli of the 15 minerals, each from its source: then a rock's stiffness and velocities follow from its minerals by the bounds of
+      Hashin and Shtrikman, which dravya has (`dravya_mixture_hashin_shtrikman`)
+- [ ] The elastic presets against one handbook: sandstone's ν of 0.2 and marble's of 0.25 lie outside some published ranges
+
+### 2.3.0 — Dating and the time scale
+
+| Model today | Its limit | Better |
+|---|---|---|
+| `khanij_isochron_age` | ordinary least squares, no uncertainties; refuses a negative ratio | York et al. (2004) regression with errors in both ratios, MSWD, age error; what a slightly negative ratio after a blank correction does, and a line that is level within its errors |
+| `khanij_closure_temperature` | one figure a pair, for one grain size and cooling rate | Dodson (1973) from activation energy, D₀, geometry, grain size and cooling rate; tests/ages.tcyr has the equation and ten pairs to test it with |
+
+- [ ] The rest of the ICS chart: the eras and periods before the Cambrian, the Paleozoic and Mesozoic epochs
+- [ ] Closure temperatures that need a source read first: Rb–Sr in K-feldspar, K–Ar in microcline and sanidine
+- [ ] U–Pb in titanite: a value for the lower bound of 750 °C, once the new diffusion experiments (Konrad-Schmolke et al. 2025, an abstract) are a paper
+
+### 2.4.0 — Igneous rocks
 
 | Model today | Its limit | Better |
 |---|---|---|
 | `khanij_magma_viscosity` | an uncalibrated index of SiO₂ and T | Giordano, Russell & Dingwell (2008): ten oxides, H₂O and F |
-| `khanij_isochron_age` | ordinary least squares, no uncertainties; refuses a negative ratio | York et al. (2004) regression with errors in both ratios, MSWD, age error; what a slightly negative ratio after a blank correction does, and a line that is level within its errors |
-| `khanij_closure_temperature` | one figure a pair, for one grain size and cooling rate | Dodson (1973) from activation energy, D₀, geometry, grain size and cooling rate; tests/ages.tcyr has the equation and ten pairs to test it with |
+
+- [ ] TAS names for komatiite, meimechite and boninite, which `khanij_oxides_tas` recognises and has no value for; carbonatites under 20 % SiO₂;
+      trachyte or trachydacite, and tephrite or basanite, by the norm
+- [ ] Rock cycle: sediment that weathers, metamorphic rock that is metamorphosed again, igneous rock that melts give none today
+- [ ] Vesicular and granoblastic textures, which are never given
+
+### 2.5.0 — Minerals and crystals
+
+| Model today | Its limit | Better |
+|---|---|---|
+| `khanij_mohs_to_vickers`, `khanij_mohs_to_knoop` | interpolated between the scale's minerals, each from its own table: ten for Vickers, most of them typical values, and nine for Knoop | one published set for all ten (Broz, Cook & Whitney 2006, for example), with the spread; a Knoop value for talc |
+
+- [ ] A molar mass for solid solutions, from site fractions
+- [ ] An ionic radius by coordination number and spin state
+- [ ] Quartz in the bridge to kimiya, −910.7 ± 1.0 kJ/mol: the Active Thermochemical Tables have −911.65, by way of aqueous HF, whose gas khanij has
+      from them since 2.0.2. HBr, once its measurements agree better than to 0.4 kJ/mol. PCl₃, −287.0: Gurvich et al. (1989) have −289.5 ± 2.0, and
+      their reasons were not read
+- [ ] More minerals (15 → 50) and rocks (13 → 30)
+- [ ] A public test of whether a unit cell can exist; atom positions in the crystal view
+- [ ] Mohs number → yield strength; oxide analysis → formula
+
+### 2.6.0 — Ores and metamorphism
+
+| Model today | Its limit | Better |
+|---|---|---|
 | `khanij_classify_alteration` | temperature alone | zoning by temperature, pH and K⁺/H⁺, fluid to rock ratio |
 | `khanij_metal_solubility`, `khanij_estimated_ore_grade` | relative indices; eight round precipitation temperatures without one source | complexes of chloride and bisulphide with their constants; temperatures as ranges by metal and deposit |
 | `khanij_classify_facies` | boxes in pressure and temperature | fields bounded by reactions, then pseudosections |
+| `khanij_ore_stripping_ratio` | from the depth alone | a pit's geometry and slope |
+| `khanij_is_economically_viable` | revenue against cost, once | recovery and discounting |
+
+### 2.7.0 — Weathering and soils
+
+| Model today | Its limit | Better |
+|---|---|---|
+| `khanij_mineral_weathering_rate` | the neutral mechanism; gypsum at 25 °C only | Palandri & Kharaka (2004) with the acid, base and carbonate mechanisms by pH; an activation energy for gypsum |
+| `khanij_physical_weathering_from_climate`, `khanij_chemical_weathering_from_climate`, `khanij_freeze_thaw_cycles`, `khanij_weathering_intensity` | proxies from one state of the air | rates over a year's record |
 | `khanij_erosion_rate` | a relative index | RUSLE's R, K, LS, C and P |
-| `khanij_estimated_slab_dip` | a heuristic; dip hardly follows age | the observed dips of each trench (Slab2) |
-| `khanij_lithosphere_thickness` | 10·√age, no limit | the plate model that the ocean depth already uses |
-| `khanij_velocity_depth_profile`, `khanij_p_wave_at_temperature` | temperature alone | the closing of cracks under pressure; dynamic moduli |
-| `khanij_brittle_ductile_depth` | one yield strength | a yield envelope: Byerlee friction against creep of quartz or feldspar on a geotherm |
-| `khanij_infinite_slope_safety_factor` | a dry slope | pore pressure, or seepage parallel to the slope |
-| `khanij_mohr_coulomb_failure` | no limit in tension | a tension cut-off (Paul 1961) |
+| `khanij_soil_profile_classify` | a short key, without a way to an Andisol or a Gelisol | the USDA key to orders in full |
+| `khanij_cation_exchange_capacity` | clay and humus by fixed factors | by clay mineral and pH |
+| `khanij_available_water_capacity` | twelve textures | the finer sand classes, and organic matter |
+
+- [ ] Horizons L, V, M and W of the Soil Survey Manual (2017)
+
+### 2.8.0 — Sediment and water
+
+| Model today | Its limit | Better |
+|---|---|---|
+| `khanij_hjulstrom_erosion_velocity`, `khanij_hjulstrom_deposition_velocity` | a line through a band of ±50 %; settling in still water | Shields's threshold at a depth, from the critical number already here; Hjulström's own deposition curve |
+| `khanij_transport_capacity` | stream power with fixed exponents | Engelund & Hansen, Meyer-Peter & Müller |
+| `khanij_compute_budget` | reads no grain classes, though the sources hold them | a budget by grain class |
+| `khanij_classify_systems_tract` | quarters of a sine | tracts from accommodation and supply together |
+| `khanij_fluid_brine`, `khanij_fluid_sediment_laden` | linear in the solute, one temperature; the surface tension and the speed of sound of water | Batzle & Wang (1992) for brines |
+
+- [ ] Sediment transport coupled with pravash's SPH solver
+
+### 2.9.0 — Ice, plates and heat
+
+| Model today | Its limit | Better |
+|---|---|---|
 | `khanij_basal_sliding_velocity` | one coefficient for every bed | the coefficient and the exponents as arguments; published ones run from about 5e-16 to 5e-14 m s⁻¹ Pa⁻² |
 | `khanij_glen_rate_factor` | the temperature relative to the pressure melting point is the caller's to find | that temperature from the ice's own and the pressure |
-| `khanij_mineral_weathering_rate` | the neutral mechanism; gypsum at 25 °C only | Palandri & Kharaka (2004) with the acid, base and carbonate mechanisms by pH; an activation energy for gypsum |
-| `khanij_hjulstrom_erosion_velocity`, `khanij_hjulstrom_deposition_velocity` | a line through a band of ±50 %; settling in still water | Shields's threshold at a depth, from the critical number already here; Hjulström's own deposition curve |
-| `khanij_fluid_brine`, `khanij_fluid_sediment_laden` | linear in the solute, one temperature; the surface tension and the speed of sound of water | Batzle & Wang (1992) for brines |
-| `khanij_cation_exchange_capacity` | clay and humus by fixed factors | by clay mineral and pH |
 | `khanij_equilibrium_line_altitude` | a linear rule | accumulation-area and balance ratios |
-| `khanij_ore_stripping_ratio` | from the depth alone | a pit's geometry and slope |
-| `khanij_mohs_to_vickers`, `khanij_mohs_to_knoop` | interpolated between the scale's minerals, each from its own table: ten for Vickers, most of them typical values, and nine for Knoop | one published set for all ten (Broz, Cook & Whitney 2006, for example), with the spread; a Knoop value for talc |
-| `khanij_weathered_material`, `khanij_time_to_weathering_failure` | linear loss of strength | the weathering grades of ISRM with measured strengths |
-| `khanij_soil_profile_classify` | a short key, without a way to an Andisol or a Gelisol | the USDA key to orders in full |
-| `khanij_available_water_capacity` | twelve textures | the finer sand classes, and organic matter |
-| `khanij_compute_budget` | reads no grain classes, though the sources hold them | a budget by grain class |
-| `khanij_is_economically_viable` | revenue against cost, once | recovery and discounting |
-| `khanij_transport_capacity` | stream power with fixed exponents | Engelund & Hansen, Meyer-Peter & Müller |
-| `khanij_classify_systems_tract` | quarters of a sine | tracts from accommodation and supply together |
-| `khanij_physical_weathering_from_climate`, `khanij_chemical_weathering_from_climate`, `khanij_freeze_thaw_cycles`, `khanij_weathering_intensity` | proxies from one state of the air | rates over a year's record |
+| `khanij_estimated_slab_dip` | a heuristic; dip hardly follows age | the observed dips of each trench (Slab2) |
+| `khanij_lithosphere_thickness` | 10·√age, no limit | the plate model that the ocean depth already uses |
 
-Names and years in the last column are leads: read the paper before writing the function.
+- [ ] Specific heat by temperature: granite takes up about 950 J/(kg·K) at 200 °C
 
-## 4. Upstream
+### 2.10.0 — Maps, columns and documents
 
-What is copied or stood in for here until a library has it ([ADR 004](../adr/004-bridges.md)):
+- [ ] JSON: a NaN for the age of an empty cell in a map's view, and for a tonnage–grade point without a mean grade; lists of a weathering reaction
+      as vecs, so that a name may have a comma
+- [ ] kiran: terrain from geological models; joshua: scenarios
+- [ ] Maps and columns that own copies of their strings; a column view from a column with ages
+- [ ] CI: a gate on test coverage (80 %), and one on benchmark regressions
+
+### 2.11.0 and later — new fields
+
+| Release | Field |
+|---|---|
+| 2.11.0 | structural geology: faults, folds, stereonets |
+| 2.12.0 | petrology: reactions, phase diagrams |
+| 2.13.0 | geophysics: gravity, magnetics, resistivity |
+| 2.14.0 | fossils and biostratigraphy, geostatistics |
+| 2.15.0 | 3-D models, forward modelling of strata and basins |
+| 2.16.0 | reactive transport with kimiya and pravash |
+
+## 3. Upstream
+
+What is copied or stood in for here until a library has it ([ADR 004](../adr/004-bridges.md)). Each goes in the first release after the library's own:
 
 - [ ] **L1** ganita: correctly rounded erf and erfc. Then `src/special.cyr` and `src/special_data.cyr` go.
 - [ ] **L4** pravash: a named standard gravity for its four literals of 9.81, the 2-D water preset's among them. Nothing here waits for it: khanij sets
@@ -78,40 +150,7 @@ What is copied or stood in for here until a library has it ([ADR 004](../adr/004
         line of `OWN` in `scripts/oracle/cases_chemistry.py`.
 - [ ] cyrius: `distlib --all` should not end with 1 for a bundle that says which others it needs.
 
-## 5. Backlog
-
-**P1**
-- [ ] The rest of the ICS chart: the eras and periods before the Cambrian, the Paleozoic and Mesozoic epochs
-- [ ] Rock cycle: sediment that weathers, metamorphic rock that is metamorphosed again, igneous rock that melts give none today
-- [ ] TAS names for komatiite, meimechite and boninite, which `khanij_oxides_tas` recognises and has no value for; carbonatites under 20 % SiO₂;
-      trachyte or trachydacite, and tephrite or basanite, by the norm
-- [ ] A molar mass for solid solutions, from site fractions
-- [ ] Closure temperatures that need a source read first: Rb–Sr in K-feldspar, K–Ar in microcline and sanidine
-- [ ] U–Pb in titanite: a value for the lower bound of 750 °C, once the new diffusion experiments (Konrad-Schmolke et al. 2025, an abstract) are a paper
-- [ ] JSON: a NaN for the age of an empty cell in a map's view, and for a tonnage–grade point without a mean grade; lists of a weathering reaction
-      as vecs, so that a name may have a comma
-- [ ] A public test of whether a unit cell can exist; maps and columns that own copies of their strings
-- [ ] Horizons L, V, M and W of the Soil Survey Manual (2017); vesicular and granoblastic textures, which are never given
-- [ ] An ionic radius by coordination number and spin state
-- [ ] Quartz in the bridge to kimiya, −910.7 ± 1.0 kJ/mol: the Active Thermochemical Tables have −911.65, by way of aqueous HF, whose gas khanij has
-      from them since 2.0.2. HBr, once its measurements agree better than to 0.4 kJ/mol. PCl₃, −287.0: Gurvich et al. (1989) have −289.5 ± 2.0, and
-      their reasons were not read
-- [ ] The elastic moduli of the 15 minerals, each from its source: then a rock's stiffness and velocities follow from its minerals by the bounds of
-      Hashin and Shtrikman, which dravya has (`dravya_mixture_hashin_shtrikman`)
-- [ ] Specific heat by temperature: granite takes up about 950 J/(kg·K) at 200 °C
-- [ ] The elastic presets against one handbook: sandstone's ν of 0.2 and marble's of 0.25 lie outside some published ranges
-- [ ] More minerals (15 → 50) and rocks (13 → 30)
-- [ ] Atom positions in the crystal view; a column view from a column with ages
-- [ ] kiran: terrain from geological models; joshua: scenarios
-- [ ] Sediment transport coupled with pravash's SPH solver
-- [ ] CI: a gate on test coverage (80 %), and one on benchmark regressions
-
-**P2** — petrology (reactions, phase diagrams), structural geology (faults, folds, stereonets), geophysics (gravity, magnetics, resistivity),
-fossils and biostratigraphy, geostatistics. Mohs number → yield strength; oxide analysis → formula.
-
-**P3** — 3-D models, forward modelling of strata and basins, reactive transport with kimiya and pravash.
-
-## 6. Who uses it
+## 4. Who uses it
 
 | Consumer | What |
 |---|---|

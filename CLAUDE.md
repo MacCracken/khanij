@@ -144,7 +144,7 @@ Root files (required):
 
 docs/:
   architecture/overview.md — module map, how a number is computed, consumers
-  development/roadmap.md — completed, better models, upstream, backlog
+  development/roadmap.md — the open work by release, upstream, consumers
   development/state.md — live state, refreshed every release
   adr/NNN-title.md — architectural decision records; 003 is the register of conflicts with Rust
   audit/YYYY-MM-DD-audit.md — what an audit found, and what became of it

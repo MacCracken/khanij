@@ -26,4 +26,4 @@ qemu and wine are not an ARM board or a Windows machine: the library has not bee
 
 ## Next
 
-The [roadmap](roadmap.md): better models first.
+The [roadmap](roadmap.md), by release: 2.2.0 is rock strength and slopes.
