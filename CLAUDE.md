@@ -15,8 +15,8 @@
 
 AGNOS science stack, kiran (game engine), joshua (simulation), any app needing geological/mineral data.
 
-**Depends on**: the Cyrius standard library only, for the core. The two bridges stand on kimiya (with hisab) and pravash, and are bundles of
-their own ([ADR 004](docs/adr/004-bridges.md)).
+**Depends on**: the Cyrius standard library only, for the core. The bridges stand on kimiya (with hisab), pravash, dravya and
+badal (with hisab), and are bundles of their own ([ADR 004](docs/adr/004-bridges.md)).
 
 ## Accuracy
 
@@ -33,7 +33,7 @@ The goal of this library is accuracy. These terms were set for the port and hold
 ## Commands
 
 ```sh
-cyrius deps --features chemistry,fluids    # lib/, with the bridges' libraries
+cyrius deps --features chemistry,fluids,mechanics,weather    # lib/, with the bridges' libraries
 cyrius test                                # the suites
 ./scripts/bench-history.sh "label"         # the benches, with a history on this computer
 bash scripts/gates.sh                      # everything CI runs; parts: files truth suites foreign last

@@ -14,8 +14,8 @@
 # manual (its table of rocks' strength in simple tension), then those of Penn State's GEOL 615 handout "Some Useful
 # Numbers on the Engineering Properties of Materials".
 #
-# UPSTREAM(L2): dravya's Material and StressTensor, in Cyrius from 2.0.0. Its material refuses a tensile strength below
-# the yield strength, so a bridge must convert.
+# khanij_material_to_dravya, in the bridge to dravya, makes a DravyaMaterial of one, which has no place for the
+# compressive strength.
 struct KhanijMaterial { name: cstring; youngs_modulus: f64; poisson_ratio: f64; yield_strength: f64;
     ultimate_tensile_strength: f64;
     density: f64; thermal_expansion: f64; }
@@ -179,7 +179,7 @@ fn khanij_mohr_coulomb_strength(cohesion: f64, friction_angle_rad: f64, normal_s
     return _khanij_number(f64_fma(normal_stress, ganita_f64_tan_cr(friction_angle_rad), cohesion));
 }
 
-# A stress state, Pa, tension positive.
+# A stress state, Pa, tension positive: dravya's DravyaStress, whose xz is zx here (khanij_stress_from_dravya).
 struct KhanijStress { xx: f64; yy: f64; zz: f64; xy: f64; yz: f64; zx: f64; }
 
 # ── whole numbers of any size ───────────────────────────────────────────────────────────────────────────────────────

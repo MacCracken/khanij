@@ -1,0 +1,272 @@
+# dravya.tcyr — the bridge to dravya, as a program has it: dravya's bundle, khanij's, then the bridge.
+
+include "lib/dravya.cyr"
+include "dist/khanij.cyr"
+include "src/mechanics.cyr"
+
+# 1 for two doubles of the same bits.
+fn same(x: f64, y: f64): i64 { return load64(&x) == load64(&y); }
+# An answer, to the bit.
+fn is(x: f64, want: f64, what: cstring): i64 { return assert(same(x, want) == 1, what); }
+
+# Granite that a test then changes in one place.
+fn granite(m: *KhanijMaterial): i64 { return khanij_material_granite(m); }
+
+# A rock that dravya refuses, and what it leaves.
+fn no_solid(m: *KhanijMaterial, what: cstring): i64 {
+    var out: DravyaMaterial;
+    dravya_material_glass(&out);
+    assert_eq(khanij_material_to_dravya(m, &out), KHANIJ_ERR_DOMAIN, what);
+    var glass: DravyaMaterial;
+    dravya_material_glass(&glass);
+    return assert_eq(dravya_material_eq(&out, &glass), 1, "... and leaves the material as it was");
+}
+
+# Rock as dravya's material.
+fn test_to_material(): i64 {
+    test_group("khanij's rocks as dravya's materials");
+    var m: KhanijMaterial;
+    var d: DravyaMaterial;
+    granite(&m);
+    assert_eq(khanij_material_to_dravya(&m, &d), KHANIJ_OK, "granite");
+    assert_streq(d.name, "Granite", "... keeps its name");
+    assert(d.name_len == 7 && d.name_owned == 0, "... which stays khanij's");
+    assert(d.youngs_modulus == 50000000000.0 && d.poisson_ratio == 0.25 && d.density == 2700.0
+        && d.thermal_expansion == 0.000008, "... and its numbers");
+    is(d.yield_strength, 12000000.0, "it breaks at its tensile strength, 12 MPa, without a yield");
+    is(d.ultimate_tensile_strength, 12000000.0, "... and not at the 150 MPa that it bears in compression");
+    is(dravya_material_shear_modulus(&d), 20000000000.0, "its shear modulus, E/(2(1 + ν))");
+    is(dravya_material_thermal_stress(&d, 200.0), 80000000.0, "E·α·ΔT for 200 K");
+
+    var rocks: i64[8];
+    rocks[0] = &khanij_material_granite; rocks[1] = &khanij_material_basalt; rocks[2] = &khanij_material_limestone;
+    rocks[3] = &khanij_material_sandstone; rocks[4] = &khanij_material_marble; rocks[5] = &khanij_material_shale;
+    rocks[6] = &khanij_material_quartzite; rocks[7] = &khanij_material_gneiss;
+    for (var i = 0; i < 8; i = i + 1) {
+        fncall1(rocks[i], &m);
+        assert_eq(khanij_material_to_dravya(&m, &d), KHANIJ_OK, m.name);
+        assert(d.youngs_modulus == m.youngs_modulus && d.poisson_ratio == m.poisson_ratio && d.density == m.density
+            && d.thermal_expansion == m.thermal_expansion && d.yield_strength == m.ultimate_tensile_strength
+            && d.ultimate_tensile_strength == m.ultimate_tensile_strength, "... number by number");
+        var back: KhanijMaterial;
+        assert_eq(khanij_material_from_dravya(&d, m.yield_strength, &back), KHANIJ_OK, "... and back");
+        assert(streq(back.name, m.name) == 1 && back.youngs_modulus == m.youngs_modulus
+            && back.poisson_ratio == m.poisson_ratio && back.yield_strength == m.yield_strength
+            && back.ultimate_tensile_strength == m.ultimate_tensile_strength && back.density == m.density
+            && back.thermal_expansion == m.thermal_expansion, "... as it was");
+    }
+
+    test_group("what dravya's material cannot be");
+    granite(&m); m.name = 0; no_solid(&m, "no name");
+    granite(&m); m.youngs_modulus = 0.0; no_solid(&m, "no stiffness");
+    granite(&m); m.youngs_modulus = -1.0; no_solid(&m, "less than none");
+    granite(&m); m.youngs_modulus = F64_NAN; no_solid(&m, "a NaN of it");
+    granite(&m); m.youngs_modulus = F64_INFINITY; no_solid(&m, "endless stiffness");
+    granite(&m); m.poisson_ratio = 0.5; no_solid(&m, "ν of 0.5, a liquid's");
+    granite(&m); m.poisson_ratio = -1.0; no_solid(&m, "ν of −1");
+    granite(&m); m.poisson_ratio = F64_NAN; no_solid(&m, "a NaN of ν");
+    granite(&m); m.ultimate_tensile_strength = -1.0; no_solid(&m, "a negative tensile strength");
+    granite(&m); m.ultimate_tensile_strength = F64_NAN; no_solid(&m, "a NaN of it");
+    granite(&m); m.ultimate_tensile_strength = F64_INFINITY; no_solid(&m, "a rock that nothing tears");
+    granite(&m); m.density = 0.0; no_solid(&m, "no density");
+    granite(&m); m.density = F64_NAN; no_solid(&m, "a NaN of it");
+    granite(&m); m.density = F64_INFINITY; no_solid(&m, "an endless one");
+    granite(&m); m.thermal_expansion = F64_NAN; no_solid(&m, "a NaN of expansion");
+    granite(&m); m.thermal_expansion = F64_INFINITY; no_solid(&m, "an endless one");
+    granite(&m); m.ultimate_tensile_strength = 0.0; m.thermal_expansion = -0.000001;
+    assert_eq(khanij_material_to_dravya(&m, &d), KHANIJ_OK, "a rock without tensile strength that shrinks is one");
+    granite(&m); m.yield_strength = F64_NAN;
+    assert_eq(khanij_material_to_dravya(&m, &d), KHANIJ_OK, "the compressive strength is not asked for");
+    return 0;
+}
+
+# A material of dravya's that khanij refuses, and what it leaves.
+fn no_rock(d: *DravyaMaterial, compressive: f64, what: cstring): i64 {
+    var out: KhanijMaterial;
+    khanij_material_marble(&out);
+    assert_eq(khanij_material_from_dravya(d, compressive, &out), KHANIJ_ERR_DOMAIN, what);
+    var marble: KhanijMaterial;
+    khanij_material_marble(&marble);
+    return assert(memeq(&out, &marble, 56) == 1, "... and leaves the rock as it was");
+}
+
+# dravya's material as rock.
+fn test_from_material(): i64 {
+    test_group("dravya's materials as khanij's");
+    var d: DravyaMaterial;
+    var m: KhanijMaterial;
+    dravya_material_concrete(&d);
+    assert_eq(khanij_material_from_dravya(&d, 38000000.0, &m), KHANIJ_OK, "concrete");
+    assert(streq(m.name, "Concrete") == 1 && m.youngs_modulus == 33000000000.0 && m.poisson_ratio == 0.2
+        && m.density == 2350.0 && m.thermal_expansion == 0.00001, "... keeps its numbers");
+    is(m.yield_strength, 38000000.0, "... has the compressive strength that is given");
+    is(m.ultimate_tensile_strength, 2900000.0, "... and dravya's tensile one");
+    dravya_material_steel(&d);
+    assert_eq(khanij_material_from_dravya(&d, 250000000.0, &m), KHANIJ_OK, "steel");
+    is(m.ultimate_tensile_strength, 400000000.0, "... whose ultimate strength is not its yield strength");
+
+    var odd: f64 = 0xFFF8000000000001;                          # a NaN of other bits
+    assert_eq(khanij_material_from_dravya(&d, odd, &m), KHANIJ_OK, "a NaN: the compressive strength is not known");
+    is(m.yield_strength, F64_NAN, "... and stays so, as F64_NAN");
+    assert(khanij_s_wave_velocity(&m) > 3000.0, "... which waves do not need");
+    is(khanij_brittle_ductile_depth(&m, 10000000.0, 0.5, 9.80665), F64_NAN, "... and a depth of failure does");
+
+    var own: DravyaMaterial;
+    assert_eq(dravya_material_clone(&d, &own), DRAVYA_ERR_NONE, "a material that owns its name");
+    assert_eq(khanij_material_from_dravya(&own, 1.0, &m), KHANIJ_OK, "... is a rock too");
+    assert(m.name == own.name && streq(m.name, "Steel") == 1, "... that borrows it");
+    dravya_material_drop(&own);
+    khanij_material_granite(&m); m.name = "";
+    assert_eq(khanij_material_to_dravya(&m, &own), KHANIJ_OK, "an empty name is one");
+    assert_eq(khanij_material_from_dravya(&own, 1.0, &m), KHANIJ_OK, "... both ways");
+
+    test_group("what is no rock");
+    no_rock(&d, -1.0, "a negative compressive strength");
+    no_rock(&d, F64_INFINITY, "an endless one");
+    dravya_material_steel(&d); d.name = 0; no_rock(&d, 1.0, "no name");
+    dravya_material_steel(&d); d.name_len = 3; no_rock(&d, 1.0, "a name that goes on past its length");
+    dravya_material_steel(&d); d.name = "Ste\0l"; no_rock(&d, 1.0, "a name with a 0 in it");
+    dravya_material_steel(&d); d.name = "\0teel"; no_rock(&d, 1.0, "... at its beginning");
+    dravya_material_steel(&d); d.name = "Stee\0"; no_rock(&d, 1.0, "... at its end");
+    dravya_material_steel(&d); d.name_len = -1; no_rock(&d, 1.0, "a length below 0");
+    dravya_material_steel(&d); d.youngs_modulus = 0.0; no_rock(&d, 1.0, "no stiffness");
+    dravya_material_steel(&d); d.poisson_ratio = 0.5; no_rock(&d, 1.0, "ν of 0.5");
+    dravya_material_steel(&d); d.yield_strength = F64_NAN; no_rock(&d, 1.0, "a NaN of yield strength");
+    dravya_material_steel(&d); d.ultimate_tensile_strength = 1.0; no_rock(&d, 1.0, "an ultimate one below it");
+    dravya_material_steel(&d); d.density = -7850.0; no_rock(&d, 1.0, "a negative density");
+    dravya_material_steel(&d); d.thermal_expansion = F64_NAN; no_rock(&d, 1.0, "a NaN of expansion");
+
+    test_group("a table over temperature, for the waves of hot rock");
+    khanij_material_granite(&m);
+    var points: i64[18];                                        # two materials, one after the other
+    var cold: *DravyaMaterial = &points;
+    var hot: *DravyaMaterial = cold + 1;
+    khanij_material_to_dravya(&m, cold);
+    m.youngs_modulus = 30000000000.0;
+    khanij_material_to_dravya(&m, hot);
+    var at: f64[2];
+    at[0] = 300.0; at[1] = 700.0;
+    var table: DravyaTempMaterial;
+    assert_eq(dravya_temp_material_new(&table, "Granite", &at, &points, 2, 0), DRAVYA_ERR_NONE, "300 K and 700 K");
+    dravya_temp_material_at(&table, 500.0, &d);
+    assert_eq(khanij_material_from_dravya(&d, 150000000.0, &m), KHANIJ_OK, "... give one at 500 K");
+    is(m.youngs_modulus, 40000000000.0, "... halfway between");
+    is(khanij_s_wave_velocity(&m), 2434.3224778007384, "... with its S-wave, √(E/(2ρ(1 + ν)))");
+    dravya_temp_material_drop(&table);
+    return 0;
+}
+
+# A stress, both ways.
+fn test_stress(): i64 {
+    test_group("stresses");
+    var s: KhanijStress;
+    var d: DravyaStress;
+    s.xx = 1.0; s.yy = 2.0; s.zz = 3.0; s.xy = 4.0; s.yz = 5.0; s.zx = 6.0;
+    assert_eq(khanij_stress_to_dravya(&s, &d), KHANIJ_OK, "six components");
+    assert(d.xx == 1.0 && d.yy == 2.0 && d.zz == 3.0 && d.xy == 4.0 && d.yz == 5.0 && d.xz == 6.0, "... each in place");
+    is(dravya_stress_i3(&d), 101.0, "their determinant, which 5 and 6 the other way round would make 112");
+    var back: KhanijStress;
+    assert_eq(khanij_stress_from_dravya(&d, &back), KHANIJ_OK, "and back");
+    assert(back.xx == 1.0 && back.yy == 2.0 && back.zz == 3.0 && back.xy == 4.0 && back.yz == 5.0 && back.zx == 6.0,
+        "... each in place");
+    var odd: f64 = 0xFFF8000000000001;                          # a NaN of other bits
+    s.yz = odd; s.zx = -F64_INFINITY;
+    khanij_stress_to_dravya(&s, &d);
+    is(d.yz, F64_NAN, "a NaN is F64_NAN");
+    is(d.xz, -F64_INFINITY, "an infinity stays one");
+    d.xy = odd;
+    khanij_stress_from_dravya(&d, &back);
+    is(back.xy, F64_NAN, "... and back");
+    s.xx = -0.0;
+    khanij_stress_to_dravya(&s, &d);
+    is(d.xx, -0.0, "−0 stays −0");
+    return 0;
+}
+
+# When a rock breaks. Pressed from one end, c = 10 MPa and φ = 30° hold 2c·cos φ/(1 − sin φ) = 20·√3 = 34.6410161… MPa.
+fn test_failure(): i64 {
+    test_group("one rock, by Mohr–Coulomb and by dravya's Drucker–Prager");
+    var phi: f64 = 0.5235987755982988;
+    var alpha, k = khanij_mohr_coulomb_to_drucker_prager(phi, 10000000.0);
+    var s: KhanijStress;
+    var d: DravyaStress;
+    dravya_stress_uniaxial(&d, -34641000.0);
+    khanij_stress_from_dravya(&d, &s);
+    assert_eq(khanij_mohr_coulomb_failure(&s, 10000000.0, phi), 0, "34.6410 MPa hold");
+    assert_eq(dravya_drucker_prager_check(&d, alpha, k), 0, "... by both");
+    dravya_stress_uniaxial(&d, -34641100.0);
+    khanij_stress_from_dravya(&d, &s);
+    assert_eq(khanij_mohr_coulomb_failure(&s, 10000000.0, phi), 1, "34.6411 MPa do not");
+    assert_eq(dravya_drucker_prager_check(&d, alpha, k), 1, "... by either");
+
+    dravya_stress_new(&d, -64640000.0, -10000000.0, -10000000.0, 0.0, 0.0, 0.0);
+    khanij_stress_from_dravya(&d, &s);
+    assert_eq(khanij_mohr_coulomb_failure(&s, 10000000.0, phi), 0, "10 MPa around it: 3·10 + 20·√3 = 64.641 MPa hold");
+    assert_eq(dravya_drucker_prager_check(&d, alpha, k), 0, "... by both");
+    d.xx = -64650000.0;
+    khanij_stress_from_dravya(&d, &s);
+    assert_eq(khanij_mohr_coulomb_failure(&s, 10000000.0, phi), 1, "... and no more");
+    assert_eq(dravya_drucker_prager_check(&d, alpha, k), 1, "... by either");
+
+    # pressed equally from two sides the cone holds 6c·cos φ/(3 − 5 sin φ) = 60·√3 MPa: three times what the rock does
+    dravya_stress_new(&d, -103923000.0, -103923000.0, 0.0, 0.0, 0.0, 0.0);
+    khanij_stress_from_dravya(&d, &s);
+    assert_eq(khanij_mohr_coulomb_failure(&s, 10000000.0, phi), 1, "103.923 MPa from two sides break the rock");
+    assert_eq(dravya_drucker_prager_check(&d, alpha, k), 0, "... which Drucker–Prager takes to hold");
+    d.xx = -103923100.0; d.yy = d.xx;
+    assert_eq(dravya_drucker_prager_check(&d, alpha, k), 1, "... up to there");
+    d.xx = -1000000000000.0; d.yy = d.xx;
+    khanij_stress_from_dravya(&d, &s);
+    var steep: f64 = 0.6981317007977318;                        # 40°
+    alpha, k = khanij_mohr_coulomb_to_drucker_prager(steep, 10000000.0);
+    assert_eq(khanij_mohr_coulomb_failure(&s, 10000000.0, steep), 1, "1 TPa from two sides, at 40°");
+    assert_eq(dravya_drucker_prager_check(&d, alpha, k), 0, "... holds by Drucker–Prager, as anything does");
+
+    test_group("pressed on one side and pulled on another");
+    dravya_stress_new(&d, -60000000.0, 0.0, 20000000.0, 0.0, 0.0, 0.0);
+    khanij_stress_from_dravya(&d, &s);
+    var ends: f64[3];
+    khanij_principal_stresses(&s, &ends);
+    assert_eq(khanij_mohr_coulomb_failure(&s, 43300000.0, phi), 0, "intact granite holds: 60 + 3·20 < 150 MPa");
+    is(ends[0], 20000000.0, "... though 20 MPa pull at it, and it bears 12");
+    dravya_stress_uniaxial(&d, 8000000.0);
+    khanij_stress_from_dravya(&d, &s);
+    khanij_principal_stresses(&s, &ends);
+    is(ends[0], 8000000.0, "8 MPa, below 12");
+    assert_eq(khanij_mohr_coulomb_failure(&s, 5000000.0, phi), 1, "... tear a jointed one, which bears 10/√3");
+
+    test_group("granite between two walls, heated by 200 K");
+    var m: KhanijMaterial;
+    var rock: DravyaMaterial;
+    khanij_material_granite(&m);
+    khanij_material_to_dravya(&m, &rock);
+    dravya_stress_uniaxial(&d, -dravya_material_thermal_stress(&rock, 200.0));
+    khanij_stress_from_dravya(&d, &s);
+    is(s.xx, -80000000.0, "80 MPa, compression below 0");
+    assert_eq(khanij_mohr_coulomb_failure(&s, 10000000.0, phi), 1, "... break it");
+    assert_eq(khanij_mohr_coulomb_failure(&s, 30000000.0, phi), 0, "... but not one of 30 MPa of cohesion");
+
+    test_group("granite held all round, 100 K colder");
+    var pull: f64 = dravya_material_thermal_stress(&rock, 100.0) / (1.0 - 2.0 * rock.poisson_ratio);
+    dravya_stress_hydrostatic_state(&d, pull);
+    khanij_stress_from_dravya(&d, &s);
+    var principal: f64[3];
+    assert_eq(khanij_principal_stresses(&s, &principal), KHANIJ_OK, "its principal stresses");
+    is(principal[0], 80000000.0, "E·α·ΔT/(1 − 2ν): 80 MPa of tension, where it bears 12");
+    assert_eq(dravya_von_mises_check(&d, rock.yield_strength), 0, "... which von Mises does not see");
+    return 0;
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_to_material();
+    test_from_material();
+    test_stress();
+    test_failure();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

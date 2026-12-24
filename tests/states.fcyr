@@ -1,0 +1,183 @@
+# states.fcyr — the bridges to dravya and badal on any bits in any number: air, a stress or a material goes over with
+# the same numbers, either way, or is refused and leaves what was there. A name is always a string, since its bits are
+# an address. bridge.fcyr has the bridge to kimiya.
+
+include "lib/hisab.cyr"
+include "lib/dravya.cyr"
+include "lib/badal.cyr"
+include "dist/khanij.cyr"
+include "src/mechanics.cyr"
+include "src/weather.cyr"
+
+const ROUNDS = 40000;
+const MARK = 0x4045000000000000;                # 42.0, what every field holds before a call
+
+var state = 88172645463325252;
+
+# xorshift64: the next pseudorandom word.
+fn next(): i64 {
+    state = state ^ (state << 13);
+    state = state ^ (state >> 7);
+    state = state ^ (state << 17);
+    return state;
+}
+
+# Fills word i at `p`: any bits, a special double, `most`, or half of the time and more one between 0 and `most`.
+fn draw(p: *i64, i, most: f64): i64 {
+    var k = (next() >> 1) % 16;
+    if (k == 0) { p[i] = next(); return 0; }
+    if (k == 1) {
+        var s: i64[7]; s[0] = 0x7FF0000000000000; s[1] = 0xFFF0000000000000; s[2] = 0x7FF8000000000000; s[3] = 1;
+        s[4] = 0; s[5] = 0x8000000000000000; s[6] = 0xFFF8000000000001;             # the last is a NaN of other bits
+        p[i] = s[(next() >> 1) % 7];
+        return 0;
+    }
+    if (k == 2) { p[i] = load64(&most); return 0; }
+    var x: f64 = most * (f64_from(next() >> 12) / 4503599627370496.0);
+    p[i] = load64(&x);
+    return 0;
+}
+
+# n words of MARK.
+fn mark(p: *i64, n): i64 {
+    for (var i = 0; i < n; i = i + 1) { p[i] = MARK; }
+    return 0;
+}
+
+# 1 where the n words at `p` are all MARK.
+fn untouched(p: *i64, n): i64 {
+    for (var i = 0; i < n; i = i + 1) { if (p[i] != MARK) { return 0; } }
+    return 1;
+}
+
+# A double's bits as they leave khanij: those of any NaN are F64_NAN's.
+fn settled(w): i64 {
+    if ((w & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000) { return 0x7FF8000000000000; }
+    return w;
+}
+
+# 1 where the n words at `p` are those at `q`, settled.
+fn alike(p: *i64, q: *i64, n): i64 {
+    for (var i = 0; i < n; i = i + 1) { if (p[i] != settled(q[i])) { return 0; } }
+    return 1;
+}
+
+# Air: 1 for a state that went over and back, 0 for one that both libraries refuse, −1 for anything else.
+fn air(): i64 {
+    var a: i64[4];
+    var b: i64[4];
+    var c: i64[4];
+    draw(&a, 0, 400.0); draw(&a, 1, 110000.0); draw(&a, 2, 100.0); draw(&a, 3, 9000.0);
+    mark(&b, 4); mark(&c, 4);
+    var over = khanij_atmosphere_to_badal(&a, &b);
+    var made = khanij_atmosphere_from_badal(&a, &c);        # the two structs have the same fields
+    if (over != made) { return -1; }
+    if (over == KHANIJ_OK) {
+        if (alike(&b, &a, 4) == 0 || alike(&c, &a, 4) == 0) { return -1; }
+        return 1;
+    }
+    if (over != KHANIJ_ERR_DOMAIN || untouched(&b, 4) == 0 || untouched(&c, 4) == 0) { return -1; }
+    return 0;
+}
+
+# A stress of any numbers goes over, either way.
+fn stress(): i64 {
+    var a: i64[6];
+    var b: i64[6];
+    var c: i64[6];
+    for (var i = 0; i < 6; i = i + 1) { draw(&a, i, 1000000000.0); }
+    mark(&b, 6); mark(&c, 6);
+    if (khanij_stress_to_dravya(&a, &b) != KHANIJ_OK || khanij_stress_from_dravya(&a, &c) != KHANIJ_OK) { return -1; }
+    if (alike(&b, &a, 6) == 0 || alike(&c, &a, 6) == 0) { return -1; }
+    return 1;
+}
+
+# 1 for a double that is above 0 and finite.
+fn positive(x: f64): i64 { return x > 0.0 && x < F64_INFINITY; }
+
+# A rock: as air().
+fn rock(): i64 {
+    var a: i64[7];                              # a name and six numbers
+    var b: i64[9];                              # a name, its length and owner, and six numbers
+    var c: i64[7];
+    a[0] = "rock";
+    draw(&a, 1, 100000000000.0); draw(&a, 2, 0.5); draw(&a, 3, 200000000.0); draw(&a, 4, 20000000.0);
+    draw(&a, 5, 3000.0); draw(&a, 6, 0.00001);
+    mark(&b, 9); mark(&c, 7);
+    var m: *KhanijMaterial = &a;
+    var nu: f64 = m.poisson_ratio;
+    var tension: f64 = m.ultimate_tensile_strength;
+    var grows: f64 = m.thermal_expansion;
+    var can = positive(m.youngs_modulus) == 1 && positive(m.density) == 1 && nu > -1.0 && nu < 0.5 && tension >= 0.0
+    && tension < F64_INFINITY && grows > -F64_INFINITY && grows < F64_INFINITY;
+    var e = khanij_material_to_dravya(m, &b);
+    if (can == 0) {
+        if (e != KHANIJ_ERR_DOMAIN || untouched(&b, 9) == 0) { return -1; }
+        return 0;
+    }
+    if (e != KHANIJ_OK) { return -1; }
+    var press: f64 = m.yield_strength;
+    e = khanij_material_from_dravya(&b, press, &c);
+    if (press < 0.0 || press == F64_INFINITY) {
+        if (e != KHANIJ_ERR_DOMAIN || untouched(&c, 7) == 0) { return -1; }
+        return 0;
+    }
+    if (e != KHANIJ_OK || c[0] != a[0] || alike(&c + 8, &a + 8, 6) == 0) { return -1; }
+    return 1;
+}
+
+# A material of dravya's as rock: as air().
+fn solid(): i64 {
+    var a: i64[9];                              # a name, its length and owner, and six numbers
+    var c: i64[7];
+    a[0] = "rock"; a[1] = 4; a[2] = 0;
+    if ((next() >> 1) % 8 == 0) { a[1] = next(); }
+    draw(&a, 3, 100000000000.0); draw(&a, 4, 0.5); draw(&a, 5, 20000000.0); draw(&a, 6, 200000000.0);
+    draw(&a, 7, 3000.0); draw(&a, 8, 0.00001);
+    mark(&c, 7);
+    var m: *DravyaMaterial = &a;
+    var nu: f64 = m.poisson_ratio;
+    var yields: f64 = m.yield_strength;
+    var tension: f64 = m.ultimate_tensile_strength;
+    var grows: f64 = m.thermal_expansion;
+    var can = positive(m.youngs_modulus) == 1 && positive(m.density) == 1 && nu > -1.0 && nu < 0.5;
+    can = can == 1 && yields >= 0.0 && tension >= yields && tension < F64_INFINITY;
+    can = can == 1 && grows > -F64_INFINITY && grows < F64_INFINITY && a[1] == 4;
+    var e = khanij_material_from_dravya(m, 1.0, &c);
+    if (can == 0) {
+        if (e != KHANIJ_ERR_DOMAIN || untouched(&c, 7) == 0) { return -1; }
+        return 0;
+    }
+    var one: f64 = 1.0;
+    if (e != KHANIJ_OK || c[0] != a[0] || c[1] != a[3] || c[2] != a[4] || c[3] != load64(&one)) { return -1; }
+    if (c[4] != a[6] || c[5] != a[7] || c[6] != a[8]) { return -1; }
+    return 1;
+}
+
+# Counts what `f` says in ROUNDS calls: 1 unless it said −1 once, or said yes, or no where `refuses`, too seldom.
+fn many(f, refuses, what: cstring): i64 {
+    var yes = 0;
+    var no = 0;
+    for (var i = 0; i < ROUNDS; i = i + 1) {
+        var r = fncall0(f);
+        if (r < 0) { print(what, strlen(what)); println(": went wrong on the way"); return 0; }
+        if (r == 1) { yes = yes + 1; } else { no = no + 1; }
+    }
+    if (yes < ROUNDS / 10 || (refuses == 1 && no < ROUNDS / 10)) {
+        print(what, strlen(what)); println(": one of the two answers is hardly asked for");
+        return 0;
+    }
+    return 1;
+}
+
+# Fuzzes, and ends with 0 when nothing broke.
+fn main(): i64 {
+    alloc_init();
+    if (many(&air, 1, "air") == 0 || many(&stress, 0, "a stress") == 0) { return 1; }
+    if (many(&rock, 1, "a rock") == 0 || many(&solid, 1, "a solid") == 0) { return 1; }
+    println("fuzz: states over the bridges and back");
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

@@ -1,0 +1,52 @@
+# together.tcyr — a program with all four bridges and what they stand on. That no name of one is another's is for
+# scripts/gates.sh to say, since the compiler does not refuse it.
+
+include "lib/hisab.cyr"
+include "lib/kimiya.cyr"
+include "lib/pravash.cyr"
+include "lib/dravya.cyr"
+include "lib/badal.cyr"
+include "dist/khanij.cyr"
+include "src/chemistry.cyr"
+include "src/fluids.cyr"
+include "src/mechanics.cyr"
+include "src/weather.cyr"
+
+# Calcite, groundwater, limestone and the air at 2 km, each over its bridge, and a cold night's stress in the limestone.
+fn main() {
+    alloc_init();
+    test_group("four bridges in one program");
+    var calcite: KhanijMineral;
+    var molecule: KmMolecule;
+    khanij_mineral_calcite(&calcite);
+    assert_eq(khanij_mineral_molecule(&calcite, &molecule), KHANIJ_OK, "calcite, for kimiya");
+
+    var water: KhanijFluid;
+    var fluid: PvFluidMaterial;
+    khanij_fluid_groundwater(&water);
+    assert_eq(khanij_fluid_material(&water, &fluid), KHANIJ_OK, "groundwater, for pravash");
+    assert(fluid.density == water.density, "... as dense");
+
+    var limestone: KhanijMaterial;
+    var solid: DravyaMaterial;
+    khanij_material_limestone(&limestone);
+    assert_eq(khanij_material_to_dravya(&limestone, &solid), KHANIJ_OK, "limestone, for dravya");
+    assert(solid.ultimate_tensile_strength == 5000000.0, "... as strong");
+
+    var sky: BadalAtmosphericState;
+    var air: KhanijAtmosphere;
+    badal_atmospheric_state_at_altitude(&sky, 2000.0);
+    assert_eq(khanij_atmosphere_from_badal(&sky, &air), KHANIJ_OK, "the air at 2 km, from badal");
+    assert(air.temperature_k == 275.15 && air.humidity_percent == 50.0, "... at 2 °C");
+    # a day that cools it by 20 K, in a rock that cannot move: E·α·ΔT of tension
+    var pull: DravyaStress;
+    var s: KhanijStress;
+    dravya_stress_uniaxial(&pull, dravya_material_thermal_stress(&solid, 20.0));
+    assert_eq(khanij_stress_from_dravya(&pull, &s), KHANIJ_OK, "a cold night's stress, from dravya");
+    assert(s.xx == 4800000.0 && s.xx < solid.ultimate_tensile_strength, "... which the rock just bears");
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

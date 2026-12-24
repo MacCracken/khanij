@@ -5,7 +5,7 @@ Thank you for your interest. khanij is written in Cyrius; `cyrius.cyml` pins the
 ## Set up
 
 1. Fork and clone the repository, and install the pinned [Cyrius](https://github.com/MacCracken/cyrius).
-2. `cyrius deps --features chemistry,fluids`
+2. `cyrius deps --features chemistry,fluids,mechanics,weather`
 3. `cyrius test`
 
 The full check, `bash scripts/gates.sh`, also needs Python 3, MPFR, qemu-aarch64 and wine. Its parts can run alone: `files`, `truth`,

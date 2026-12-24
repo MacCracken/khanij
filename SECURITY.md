@@ -4,7 +4,7 @@
 
 | Version | Supported |
 |---------|-----------|
-| 2.0.x   | Yes       |
+| 2.x     | Yes, in its latest release |
 | 1.x (Rust) | No: 1.1.1 is its final release |
 
 ## Reporting a Vulnerability
@@ -32,7 +32,7 @@ Include:
 ## Scope
 
 This policy covers the khanij library, its bundles and its published API. Vulnerabilities in the vendored
-libraries (the Cyrius standard library, hisab, kimiya and pravash) should be reported to their maintainers; we will
+libraries (the Cyrius standard library, hisab, kimiya, pravash, dravya and badal) should be reported to their maintainers; we will
 track and update our dependency pins as fixes become available.
 
 Security concerns for this library primarily involve:
@@ -43,7 +43,7 @@ Security concerns for this library primarily involve:
 - **Dependency vulnerabilities**: Issues in the vendored libraries in `lib/`
 - **The build**: anything that lets someone else change what CI builds or releases
 
-CI fuzzes the parsers, the numerical functions and the bridge to kimiya with bounds checks and poisoned memory, checks every
+CI fuzzes the parsers, the numerical functions and three of the bridges with bounds checks and poisoned memory, checks every
 vendored library in `lib/` against `cyrius.lock` and against the tags it came from, and holds the toolchain it downloads to a
 sha256 in the repository. Only the job that publishes a release has a token that writes.
 

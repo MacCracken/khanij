@@ -1,0 +1,131 @@
+# badal.tcyr — the bridge to badal, as a program has it: hisab's bundle, badal's, khanij's, then the bridge. The four
+# climates are those of Rust's tests of its `weather` feature.
+
+include "lib/hisab.cyr"
+include "lib/badal.cyr"
+include "dist/khanij.cyr"
+include "src/weather.cyr"
+
+# 1 for two doubles of the same bits.
+fn same(x: f64, y: f64): i64 { return load64(&x) == load64(&y); }
+# An answer, to the bit.
+fn is(x: f64, want: f64, what: cstring): i64 { return assert(same(x, want) == 1, what); }
+
+# khanij's state of badal's air at a temperature and a humidity, at sea level.
+fn air(out: *KhanijAtmosphere, temperature_k: f64, humidity_percent: f64): i64 {
+    var b: BadalAtmosphericState;
+    var e = badal_atmospheric_state_new(&b, temperature_k, 101325.0, humidity_percent, 0.0, 0);
+    assert_eq(e, BADAL_ERR_NONE, "badal's air");
+    return assert_eq(khanij_atmosphere_from_badal(&b, out), KHANIJ_OK, "... is khanij's");
+}
+
+# A state that neither takes. Its fields are written as they are, as a program can.
+fn neither(t: f64, p: f64, rh: f64, z: f64, what: cstring): i64 {
+    var a: KhanijAtmosphere;
+    var b: BadalAtmosphericState;
+    a.temperature_k = t; a.pressure_pa = p; a.humidity_percent = rh; a.altitude_m = z;
+    badal_atmospheric_state_sea_level(&b);
+    assert_eq(khanij_atmosphere_to_badal(&a, &b), KHANIJ_ERR_DOMAIN, what);
+    var sea: BadalAtmosphericState;
+    badal_atmospheric_state_sea_level(&sea);
+    assert_eq(badal_atmospheric_state_eq(&b, &sea), 1, "... leaves badal's as it was");
+    b.temperature_k = t; b.pressure_pa = p; b.humidity_percent = rh; b.altitude_m = z;
+    a.temperature_k = 1.0; a.pressure_pa = 2.0; a.humidity_percent = 3.0; a.altitude_m = 4.0;
+    assert_eq(khanij_atmosphere_from_badal(&b, &a), KHANIJ_ERR_DOMAIN, "... nor is badal's one of khanij's");
+    return assert(a.temperature_k == 1.0 && a.pressure_pa == 2.0 && a.humidity_percent == 3.0 && a.altitude_m == 4.0,
+        "... which stays as it was");
+}
+
+# A state that both take, there and back.
+fn both(t: f64, p: f64, rh: f64, z: f64, what: cstring): i64 {
+    var a: KhanijAtmosphere;
+    var back: KhanijAtmosphere;
+    var b: BadalAtmosphericState;
+    assert_eq(khanij_atmosphere_init(&a, t, p, rh, z), KHANIJ_OK, what);
+    assert_eq(khanij_atmosphere_to_badal(&a, &b), KHANIJ_OK, "... is badal's");
+    is(badal_atmospheric_state_temperature_k(&b), t, "... its temperature");
+    is(badal_atmospheric_state_pressure_pa(&b), p, "... its pressure");
+    is(badal_atmospheric_state_humidity_percent(&b), rh, "... its humidity");
+    is(badal_atmospheric_state_altitude_m(&b), z, "... its altitude");
+    assert_eq(khanij_atmosphere_from_badal(&b, &back), KHANIJ_OK, "... and khanij's again");
+    return assert(same(back.temperature_k, t) && same(back.pressure_pa, p) && same(back.humidity_percent, rh)
+        && same(back.altitude_m, z), "... as it was");
+}
+
+# The state of the air, both ways.
+fn test_states(): i64 {
+    test_group("the state of the air");
+    both(288.15, 101325.0, 50.0, 0.0, "the standard's sea level");
+    both(303.15, 100900.0, 85.0, 12.0, "a warm coast");
+    both(250.0, 0.0, 0.0, -400.0, "dry, in a vacuum, below the sea");
+    var least: f64 = 0.0;
+    store64(&least, 1);                         # 2^-1074
+    var most: f64 = 0x7FEFFFFFFFFFFFFF;
+    both(least, most, 100.0, -0.0, "the least warmth, the most pressure, all the water");
+
+    test_group("what is no air to either");
+    neither(0.0, 101325.0, 50.0, 0.0, "absolute zero");
+    neither(-1.0, 101325.0, 50.0, 0.0, "below it");
+    neither(F64_NAN, 101325.0, 50.0, 0.0, "a NaN of temperature");
+    neither(F64_INFINITY, 101325.0, 50.0, 0.0, "no end of it");
+    neither(288.15, -1.0, 50.0, 0.0, "a negative pressure");
+    neither(288.15, F64_NAN, 50.0, 0.0, "a NaN of pressure");
+    neither(288.15, F64_INFINITY, 50.0, 0.0, "no end of it");
+    neither(288.15, 101325.0, -1.0, 0.0, "a negative humidity");
+    neither(288.15, 101325.0, 100.00000000000001, 0.0, "more than all of it");
+    neither(288.15, 101325.0, F64_NAN, 0.0, "a NaN of humidity");
+    neither(288.15, 101325.0, 50.0, F64_NAN, "a NaN of altitude");
+    neither(288.15, 101325.0, 50.0, -F64_INFINITY, "no end of it");
+    return 0;
+}
+
+# Weathering under badal's air.
+fn test_climate(): i64 {
+    test_group("weathering under badal's air");
+    var tropical: KhanijAtmosphere;
+    var arid: KhanijAtmosphere;
+    var arctic: KhanijAtmosphere;
+    var periglacial: KhanijAtmosphere;
+    air(&tropical, 303.15, 85.0);
+    air(&arid, 313.15, 15.0);
+    air(&arctic, 263.15, 70.0);
+    air(&periglacial, 273.15, 80.0);
+    assert(khanij_chemical_weathering_from_climate(&tropical) > 0.3, "the tropics dissolve rock");
+    assert(khanij_chemical_weathering_from_climate(&arid) < 0.2, "a desert hardly does");
+    is(khanij_freeze_thaw_cycles(&periglacial), 1.6, "80 % humidity at 0 °C: 1.6 cycles a day");
+    assert(khanij_freeze_thaw_cycles(&arctic) < 1.6, "... fewer at −10 °C");
+    assert(khanij_freeze_thaw_cycles(&tropical) < 0.01, "... and none in the tropics");
+    assert(khanij_erosion_from_climate(&tropical, 15.0, 0.3) > khanij_erosion_from_climate(&arid, 15.0, 0.3),
+        "wet air carries more soil off");
+
+    test_group("up a mountain");
+    var b: BadalAtmosphericState;
+    var low: KhanijAtmosphere;
+    var high: KhanijAtmosphere;
+    badal_atmospheric_state_sea_level(&b);
+    assert_eq(khanij_atmosphere_from_badal(&b, &low), KHANIJ_OK, "the standard atmosphere at sea level");
+    is(low.temperature_k, 288.15, "... 15 °C");
+    badal_atmospheric_state_at_altitude(&b, 3000.0);
+    assert_eq(khanij_atmosphere_from_badal(&b, &high), KHANIJ_OK, "... and at 3 km");
+    is(high.temperature_k, 268.65, "... 6.5 K less a kilometre");
+    is(high.altitude_m, 3000.0, "... with its altitude");
+    assert(khanij_freeze_thaw_cycles(&high) > khanij_freeze_thaw_cycles(&low), "frost splits rock there");
+    assert(khanij_chemical_weathering_from_climate(&high) < khanij_chemical_weathering_from_climate(&low),
+        "... and less of it dissolves");
+    badal_atmospheric_state_at_altitude(&b, F64_NAN);
+    assert_eq(khanij_atmosphere_from_badal(&b, &high), KHANIJ_ERR_DOMAIN, "air at no altitude is refused");
+    is(high.altitude_m, 3000.0, "... and changes nothing");
+    return 0;
+}
+
+# Runs the groups and gives the number of failures.
+fn main() {
+    alloc_init();
+    test_states();
+    test_climate();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

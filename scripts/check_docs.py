@@ -17,8 +17,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / "build" / "docs"
-CHEMISTRY = ("lib/hisab.cyr", "lib/kimiya.cyr", "dist/khanij.cyr", "dist/khanij-chemistry.cyr")
-FLUIDS = ("lib/pravash.cyr", "dist/khanij.cyr", "dist/khanij-fluids.cyr")
+# What a block includes for the first of these patterns that it has: its bridge's libraries, the core and the bridge.
+BRIDGES = (
+    (r"\bKhanijSpecies\b|khanij_reaction_", ("lib/hisab.cyr", "lib/kimiya.cyr", "dist/khanij.cyr", "dist/khanij-chemistry.cyr")),
+    (r"\bPv[A-Z]", ("lib/pravash.cyr", "dist/khanij.cyr", "dist/khanij-fluids.cyr")),
+    (r"\bDravya[A-Z]", ("lib/dravya.cyr", "dist/khanij.cyr", "dist/khanij-mechanics.cyr")),
+    (r"\bBadal[A-Z]", ("lib/hisab.cyr", "lib/badal.cyr", "dist/khanij.cyr", "dist/khanij-weather.cyr")),
+    (r"", ("dist/khanij.cyr",)),
+)
 SHOWN = re.compile(r"(?m)^( *fmt_float\(.*;) +# (-?\d.*?) *$")
 NAME = re.compile(r"\b(?:khanij_[a-z]\w*|Khanij[A-Z]\w*|KHANIJ_[A-Z]\w*)\b(?!\*|_)")
 VERSION = (ROOT / "VERSION").read_text().strip()
@@ -87,7 +93,7 @@ def current():
 
 def run(name, block):
     """What is wrong with a block, or None. What each shown number's line prints is between two control characters."""
-    needs = CHEMISTRY if re.search(r"\bKhanijSpecies\b|khanij_reaction_", block) else FLUIDS if "Pv" in block else ("dist/khanij.cyr",)
+    needs = next(bundles for pattern, bundles in BRIDGES if re.search(pattern, block))
     source = WORK / (name + ".cyr")
     marked = SHOWN.sub(r'print("\\x02", 1); \1 print("\\x03", 1);', block)
     body = "".join("    " + l + "\n" for l in marked.splitlines())

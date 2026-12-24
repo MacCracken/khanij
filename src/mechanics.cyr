@@ -1,0 +1,72 @@
+# mechanics.cyr — the bridge to dravya, the material science: khanij's rocks and stresses as dravya's, and back. A
+# bundle of its own, dist/khanij-mechanics.cyr, included after dravya's and khanij's (part of Rust's `mechanics`
+# feature; the formulas of that feature are in rock_mechanics.cyr and need no dravya).
+
+# A rock as dravya's material, for its elasticity and thermal stress. A rock breaks and does not yield, so both of
+# dravya's strengths are the tensile one, as dravya has it for glass and concrete: it refuses an ultimate strength
+# below the yield strength and has no place for the compressive one, which stays behind. So everything in dravya that
+# goes by a strength, such as its von Mises and Tresca checks, takes the rock to be as weak in compression as in
+# tension. For a rock under pressure use khanij_mohr_coulomb_failure, and where any side is in tension also compare the
+# greatest of khanij_principal_stresses with the tensile strength: the envelope has no tension cut-off.
+#   The name stays the rock's own string, which has to outlive the material. `out` is taken to hold nothing, as by
+# dravya's own constructors: a name that it owns is lost, so a rock made of such a material goes into another one.
+#   KHANIJ_ERR_DOMAIN, with `out` left as it was, for a rock without a name and for one that dravya refuses: E and ρ
+# must be positive, −1 < ν < 0.5, the tensile strength not negative, and all of them and the expansion finite. The
+# compressive strength is not looked at.
+fn khanij_material_to_dravya(m: *KhanijMaterial, out: *DravyaMaterial): i64 {
+    if (m.name == 0) { return KHANIJ_ERR_DOMAIN; }
+    var strength: f64 = m.ultimate_tensile_strength;
+    var e = dravya_material_new(out, m.name, m.youngs_modulus, m.poisson_ratio, strength, strength, m.density,
+        m.thermal_expansion, 0);
+    if (e != DRAVYA_ERR_NONE) { return KHANIJ_ERR_DOMAIN; }
+    return KHANIJ_OK;
+}
+
+# 1 for a name that ends where its length says, and not before.
+#must_use
+fn _khanij_name_whole(name: cstring, length): i64 {
+    if (name == 0 || length < 0) { return 0; }
+    var i = 0;
+    while (i < length) {
+        if (load8(name + i) == 0) { return 0; }
+        i = i + 1;
+    }
+    return load8(name + length) == 0;
+}
+
+# A material of dravya's as rock, for its seismic waves, say. dravya does not know the strength in compression, so it is
+# given, in Pa: a NaN where it is not known, which the functions that read it refuse. The strength in tension is
+# dravya's ultimate one. Its yield strength stays behind, so a metal that went back to dravya would yield only where it
+# breaks.
+#   The name stays the material's own string, which has to outlive the rock: do not drop the material, or the table over
+# temperature, that owns it before.
+#   KHANIJ_ERR_DOMAIN, with `out` left as it was, for a compressive strength that is negative or infinite, a material
+# that dravya_material_new refuses, and a name that is 0, has a 0 in it or does not end with one.
+fn khanij_material_from_dravya(m: *DravyaMaterial, compressive_strength_pa: f64, out: *KhanijMaterial): i64 {
+    if (compressive_strength_pa < 0.0 || compressive_strength_pa == F64_INFINITY) { return KHANIJ_ERR_DOMAIN; }
+    if (_khanij_name_whole(m.name, m.name_len) == 0) { return KHANIJ_ERR_DOMAIN; }
+    var made: DravyaMaterial;
+    var e = dravya_material_new(&made, m.name, m.youngs_modulus, m.poisson_ratio, m.yield_strength,
+        m.ultimate_tensile_strength, m.density, m.thermal_expansion, 0);
+    if (e != DRAVYA_ERR_NONE) { return KHANIJ_ERR_DOMAIN; }
+    return _khanij_material_set(out, made.name, made.youngs_modulus, made.poisson_ratio,
+        _khanij_number(compressive_strength_pa), made.ultimate_tensile_strength, made.density, made.thermal_expansion);
+}
+
+# A stress state as dravya's. Both are in Pa and positive in tension, and khanij's zx is dravya's xz. A NaN stays one.
+fn khanij_stress_to_dravya(s: *KhanijStress, out: *DravyaStress): i64 {
+    dravya_stress_new(out, _khanij_number(s.xx), _khanij_number(s.yy), _khanij_number(s.zz), _khanij_number(s.xy),
+        _khanij_number(s.yz), _khanij_number(s.zx));
+    return KHANIJ_OK;
+}
+
+# dravya's stress state as khanij's, for khanij_mohr_coulomb_failure and khanij_mohr_coulomb_safety_factor.
+fn khanij_stress_from_dravya(s: *DravyaStress, out: *KhanijStress): i64 {
+    out.xx = _khanij_number(s.xx);
+    out.yy = _khanij_number(s.yy);
+    out.zz = _khanij_number(s.zz);
+    out.xy = _khanij_number(s.xy);
+    out.yz = _khanij_number(s.yz);
+    out.zx = _khanij_number(s.xz);
+    return KHANIJ_OK;
+}

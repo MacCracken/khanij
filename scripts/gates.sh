@@ -16,8 +16,8 @@
 #
 # cyrius steps run one at a time, since builds share lib/ and build/. The Python steps read only what no other step
 # writes, so they run beside each other and beside those, with at most JOBS processes in all. A bare `cyrius distlib`
-# ends with 1, because a bridge's bundle does not compile without the core's and its library's; the examples build both
-# bridges as a program does.
+# ends with 1, because a bridge's bundle does not compile without the core's and its library's; the examples build each
+# bridge as a program does.
 set -u
 cd "$(dirname "$0")/.." || exit 2
 ALL="files truth suites foreign last"
@@ -110,6 +110,18 @@ sources() {
     [ $bad -eq 0 ] && echo "sources: ${#files[@]} files, clean"
 }
 
+# No global name of a bundle, khanij's or one that a bridge stands on, is another's. The compiler is silent about a second
+# table of the same length, and the last one wins.
+names() {
+    awk '/^(fn|struct|enum|const|var) /{
+            name = $2; sub(/[^A-Za-z_0-9].*/, "", name)
+            if (name in at && at[name] != FILENAME) { print name ": in " at[name] " and in " FILENAME; bad = 1 }
+            at[name] = FILENAME
+        }
+        END{n = length(at); if (!bad && n > 0) print "names: " n ", each in one bundle"; exit bad || n == 0}' \
+        lib/{hisab,kimiya,pravash,dravya,badal}.cyr dist/khanij*.cyr
+}
+
 flags() { case $1 in aarch64) echo --aarch64 ;; pe) echo --win ;; esac; }
 runner() { case $1 in aarch64) echo qemu-aarch64 ;; pe) echo wine ;; esac; }
 
@@ -138,6 +150,7 @@ suites() { # suites <target> <options...>
     local t=$1
     shift
     step "suites-$t" "^$SUITES passed, 0 failed" cyrius test "$@"
+    ! grep -qE '^warning:.*(duplicate|redefined)' "$OUT/suites-$t.log" || fail "suites-$t (one name defined twice)"
     [ "$t" = x86_64 ] || diff <(told "$OUT/suites-x86_64.log") <(told "$OUT/suites-$t.log") > "$OUT/suites-$t.diff" \
         || fail "suites-$t (says something else than x86_64)" "$OUT/suites-$t.diff"
 }
@@ -145,14 +158,15 @@ suites() { # suites <target> <options...>
 if want files; then
     beside 1 mpfr 'published values, ok$' $PY scripts/oracle/mp.py
     beside 1 vendored '2 files and [1-9][0-9]* kernels, 0 not as recorded' $PY scripts/vendor_pramana.py --check
-    beside 1 cover ' 0 by neither' $TRUTH --cover dist/khanij.cyr dist/khanij-chemistry.cyr dist/khanij-fluids.cyr
+    beside 1 cover ' 0 by neither' $TRUTH --cover dist/khanij*.cyr
     beside 1 probe-core 'is current' $TRUTH --probe tests/probe_core.cyr --check
     beside 1 probe-bridge 'is current' $TRUTH --cases cases_chemistry --probe tests/probe_chemistry.cyr --check
     beside "$HALF" golden-core 'is current' $TRUTH --golden tests/golden_core.cyr --check -j "$HALF"
     beside 1 golden-bridge 'is current' $TRUTH --cases cases_chemistry --golden tests/golden_chemistry.cyr --check -j 1
     step lock '^[1-9][0-9]* verified, 0 failed' cyrius deps --verify
-    step tags 'exactly what the tags resolve' cyrius deps --locked --features chemistry,fluids
+    step tags 'exactly what the tags resolve' cyrius deps --locked --features chemistry,fluids,mechanics,weather
     step bundles 'current: dist/khanij.cyr' cyrius distlib --check
+    step names 'names: .*, each in one bundle' names
     step sources 'sources: .*, clean' sources
     step documents 'documents: ' $PY scripts/check_docs.py
     settle

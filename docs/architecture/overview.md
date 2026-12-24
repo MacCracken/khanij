@@ -2,7 +2,7 @@
 
 khanij is a library of functions over `f64`s and plain structs: nothing runs in the background and nothing is shared, but for the log level.
 Maps, columns and their views keep the caller's strings, not copies, so those must stay as they are for as long as the map or the column is used.
-The core is one bundle, `dist/khanij.cyr`; two bridges have a bundle each ([ADR 004](../adr/004-bridges.md)).
+The core is one bundle, `dist/khanij.cyr`; the four bridges have a bundle each ([ADR 004](../adr/004-bridges.md)).
 
 ## Modules
 
@@ -32,6 +32,8 @@ In the order of the bundle, where each may use those above it. The manifest's `[
 | `json` | every type of data to and from JSON |
 | `chemistry` (bridge) | reactions, polymorphs, lattice energy and ions, on kimiya |
 | `fluids` (bridge) | khanij's fluids and a surface-water run, for pravash |
+| `mechanics` (bridge) | rocks and stresses as dravya's materials and stresses, and back |
+| `weather` (bridge) | badal's state of the air as khanij's, and back |
 
 ## How a number is computed
 
@@ -51,6 +53,7 @@ In the order of the bundle, where each may use those above it. The manifest's `[
 - Soil horizons have depths counted down from the top of the soil, organic layers included.
 - Lengths are in the unit the parameter's name ends in: `_m`, `_km`, `_mm`, `_cm`. Angles are in degrees where the name says `deg` and in
   radians where it says `rad`.
+- A material's `yield_strength` is its strength in compression, which dravya's record has no place for: the bridge gives it the tensile one.
 - Stresses in a `KhanijStress` are positive in tension; a normal stress or confining pressure given as one number is positive in
   compression.
 - A struct has only 8-byte slots, so an array of them is an array of words; a pointer to a struct steps by whole structs (`p + 1`).
@@ -58,5 +61,4 @@ In the order of the bundle, where each may use those above it. The manifest's `[
 
 ## Who uses it
 
-kiran (terrain, textures), joshua (tectonics, erosion, eruptions), badal (weathering as a climate feedback), pravash (sediment), kimiya
-(mineral compositions).
+kiran (terrain, textures) and joshua (tectonics, erosion, eruptions). kimiya, pravash, dravya and badal are what the bridges stand on.

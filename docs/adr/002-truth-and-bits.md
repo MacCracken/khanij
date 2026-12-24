@@ -37,7 +37,8 @@ exact `f64_fmod`, `f64_floor` and `f64_round`. The processors make NaNs of diffe
 
 `tests/golden_core.cyr` keeps a few rows a case with their least and greatest allowed answers, so `cyrius test` checks the truth without
 Python. `truth.py --cover` asks for a case or a suite for every public function. Fuzzers give every function of the core and of the bridge to
-kimiya arbitrary bits, and check that it returns and that a code and a NaN go together.
+kimiya arbitrary bits, and check that it returns and that a code and a NaN go together. Another gives the bridges to dravya and badal materials,
+stresses and air of arbitrary numbers: each goes over as it was, or is refused and changes nothing.
 
 ## Consequences
 

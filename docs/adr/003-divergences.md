@@ -9,6 +9,7 @@ Accuracy wins over Rust 1.1.1, and each conflict is to be shown with both values
 1.1.1 documents though they are wrong or impossible, and followed it in constants whose source had been replaced. The owner of the library has
 settled those conflicts: accuracy wins there too. So the register has three columns of values: Rust 1.1.1, khanij 2.0.0, and the accurate answer,
 which khanij 2.0.1 gives. 35 substances of the bridge to kimiya were settled in 2.0.2; they have a table of their own at the end of E.
+The bridge to dravya, of 2.1.0, has one at the end of F.
 
 ## Decision
 
@@ -1129,6 +1130,20 @@ These were weighed and stay kimiya's:
 | the units of an age of `-1`: no age is negative; a NaN gives the same | a position with no units | `KHANIJ_OK`, no units | `KHANIJ_ERR_DOMAIN`, no units |
 | a reaction with −1 products | cannot be asked | the reactants alone | `KHANIJ_ERR_DOMAIN` |
 | the molecule of a formula whose counts were set to H₋₂O | cannot be asked | a lone O | `KHANIJ_ERR_DOMAIN` |
+
+The bridge to dravya came with 2.1.0. A rock breaks without yielding, and dravya 2.2.0 asks for such a solid's tensile strength in both places; Rust
+put the compressive strength in the first, and in the second a figure above it that is no rock's:
+
+| Yield and ultimate tensile strength of dravya's material | Rust 1.1.1 | khanij 2.1.0 |
+|---|---|---|
+| granite | 150, 170 MPa | 12, 12 MPa |
+| basalt | 200, 250 MPa | 14, 14 MPa |
+| limestone | 60, 80 MPa | 5, 5 MPa |
+| sandstone | 40, 50 MPa | 6, 6 MPa |
+| marble | 80, 100 MPa | 10, 10 MPa |
+| shale | 30, 40 MPa | 5, 5 MPa |
+| quartzite | 250, 300 MPa | 15, 15 MPa |
+| gneiss | 160, 200 MPa | 10, 10 MPa |
 
 ## Consequences
 

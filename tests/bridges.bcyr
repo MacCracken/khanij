@@ -1,0 +1,63 @@
+# bridges.bcyr — a rock, a stress and a state of the air over the bridges to dravya and badal and back. `bridge_floor`
+# is the loop with a call that does nothing.
+
+include "lib/hisab.cyr"
+include "lib/dravya.cyr"
+include "lib/badal.cyr"
+include "dist/khanij.cyr"
+include "src/mechanics.cyr"
+include "src/weather.cyr"
+
+const WINDOWS = 15;         # the least of them is the one to read on a busy computer
+
+var rock: i64[7];           # a KhanijMaterial
+var solid: i64[9];          # a DravyaMaterial
+var pressed: i64[6];        # a KhanijStress
+var stress: i64[6];         # a DravyaStress
+var air: i64[4];            # a KhanijAtmosphere
+var sky: i64[4];            # a BadalAtmosphericState
+
+# A call that does nothing.
+fn b_floor() { return 0; }
+# Granite to dravya.
+fn b_material_to() { return khanij_material_to_dravya(&rock, &solid); }
+# ... and back.
+fn b_material_from() { return khanij_material_from_dravya(&solid, 150000000.0, &rock); }
+# A stress to dravya.
+fn b_stress_to() { return khanij_stress_to_dravya(&pressed, &stress); }
+# ... and back.
+fn b_stress_from() { return khanij_stress_from_dravya(&stress, &pressed); }
+# Air to badal.
+fn b_air_to() { return khanij_atmosphere_to_badal(&air, &sky); }
+# ... and back.
+fn b_air_from() { return khanij_atmosphere_from_badal(&sky, &air); }
+
+# Times WINDOWS windows of 65536 calls of `fp`, which has to end with KHANIJ_OK.
+fn measure(name: cstring, fp): i64 {
+    if (fncall0(fp) != KHANIJ_OK) { return 1; }
+    var b = bench_new(name);
+    for (var w = 0; w < WINDOWS; w = w + 1) {
+        bench_batch_start(b);
+        for (var i = 0; i < 65536; i = i + 1) { fncall0(fp); }
+        bench_batch_stop(b, 65536);
+    }
+    bench_report(b);
+    return 0;
+}
+
+# Times each bench: 0, or 1 when a call refuses.
+fn main(): i64 {
+    alloc_init();
+    khanij_material_granite(&rock);
+    dravya_stress_new(&stress, -80000000.0, -20000000.0, -20000000.0, 5000000.0, 0.0, 0.0);
+    badal_atmospheric_state_sea_level(&sky);
+    khanij_stress_from_dravya(&stress, &pressed);
+    khanij_atmosphere_from_badal(&sky, &air);
+    var bad = measure("bridge_floor", &b_floor);
+    bad = bad | measure("material_to_dravya", &b_material_to) | measure("material_from_dravya", &b_material_from);
+    bad = bad | measure("stress_to_dravya", &b_stress_to) | measure("stress_from_dravya", &b_stress_from);
+    return bad | measure("atmosphere_to_badal", &b_air_to) | measure("atmosphere_from_badal", &b_air_from);
+}
+
+var r = main();
+sys_exit_group(r);

@@ -2,6 +2,34 @@
 
 All notable changes to khanij are documented in this file.
 
+## [2.1.0] - 2026-12-23
+
+Bridges to dravya and badal, which Rust 1.1.1 had as its features `mechanics` and `weather`. No function of 2.0.2 changes, nor any result.
+
+### Added
+
+- **`dist/khanij-mechanics.cyr`**, on dravya 2.2.0 (feature `mechanics`):
+  - `khanij_material_to_dravya`: a rock as a `DravyaMaterial`, for dravya's elasticity and thermal stress. Its tensile strength is both of
+    dravya's strengths, as dravya asks of what breaks without yielding: granite has 12 MPa. Rust's presets had 150 MPa, the compressive strength, as the
+    yield strength, and 170 MPa, which is no rock's, as the tensile strength ([the register](docs/adr/003-divergences.md#f-behaviour) has all eight).
+    So what dravya decides by a strength, such as its von Mises and Tresca checks, refuses a rock under pressure early: there use
+    `khanij_mohr_coulomb_failure`;
+  - `khanij_material_from_dravya`: a material of dravya's as rock, with the compressive strength as an argument, for the seismic velocities of hot rock
+    from a table over temperature, for example;
+  - `khanij_stress_to_dravya` and `khanij_stress_from_dravya`.
+- **`dist/khanij-weather.cyr`**, on badal 2.0.0 and hisab 3.6.0 (feature `weather`): `khanij_atmosphere_from_badal` and `khanij_atmosphere_to_badal`, for
+  weathering, frost and erosion under badal's air.
+- What one of them refuses is `KHANIJ_ERR_DOMAIN`, and changes nothing. A material takes 0.07 to 0.09 µs, a stress 0.02 to 0.03 and air 0.02
+  (x86_64, the least of 15 windows).
+- [The guide to the bridges](docs/guides/bridges.md) has both, what of badal's can take the place of a guess from the humidity, and why ushma needs no
+  bridge. An example of each: `docs/examples/mechanics.cyr` and `docs/examples/weather.cyr`.
+
+### Changed
+
+- To work on khanij, `cyrius deps --features chemistry,fluids,mechanics,weather` fills `lib/`.
+- `scripts/gates.sh` refuses a global name that two bundles have, khanij's or those that the bridges stand on: the compiler warns at most, and for a
+  table of the same length not even that.
+
 ## [2.0.2] - 2026-12-23
 
 The bridge to kimiya has its own numbers for 35 of the 76 substances, where kimiya's are of old evaluations. Nothing else changes a result but one

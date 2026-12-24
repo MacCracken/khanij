@@ -3,8 +3,8 @@
 khanij 2.0 is written in Cyrius. Every public item of the crate has a counterpart; what a call looks like has changed, and some results have, where
 1.1.1 was not accurate. The [register of divergences](../adr/003-divergences.md) has each of those with the values side by side.
 
-If you come from khanij 2.0.0 or 2.0.1, only the results have changed: read the last sections, [2.0.0 to 2.0.1](#from-200-to-201) and
-[2.0.1 to 2.0.2](#from-201-to-202).
+If you come from khanij 2.0.0 or 2.0.1, only the results have changed: read [2.0.0 to 2.0.1](#from-200-to-201) and
+[2.0.1 to 2.0.2](#from-201-to-202). From 2.0.2 nothing changes: 2.1.0 [adds two bridges](#from-202-to-210).
 
 [Getting started](getting-started.md) has the manifest and first calls.
 
@@ -22,7 +22,7 @@ If you come from khanij 2.0.0 or 2.0.1, only the results have changed: read the 
 | `RockType::Igneous` | `KHANIJ_ROCK_IGNEOUS`; other enums alike, by their module |
 | `format!("{:?}", rock_type)` | `khanij_to_json(KHANIJ_JSON_ROCK_TYPE, rock_type)`, the name in quotes |
 | `serde_json::to_string(&v)`, `from_str` | `khanij_to_json(type, v)`, `khanij_from_json(type, text, length)`; the documents are the same. A NaN or an infinity, which 1.1.1 wrote as null and could not read, is refused, and so is a map with a cell size that is not positive or a unit of negative age. An error has no document |
-| a Cargo feature | nothing to turn on: the formulas of `thermodynamics`, `fluids`, `mechanics`, `weather` and `soorat-compat` are in the core. What needs kimiya or pravash itself is a [bridge](bridges.md) |
+| a Cargo feature | nothing to turn on: the formulas of `thermodynamics`, `fluids`, `mechanics`, `weather` and `soorat-compat` are in the core. What needs a type of kimiya, pravash, dravya or badal is a [bridge](bridges.md) |
 | feature `logging`, `KHANIJ_LOG` | `-D KHANIJ_LOGGING`, a call of `khanij_log_init()` at the start, and `KHANIJ_LOG`: off, error, warn, info, debug or trace, or `khanij=` and one of them. `off` silences fatal events too; without `KHANIJ_LOG` the application's own level stays |
 | memory that Rust frees | what is allocated stays until its arena is reset ([memory](getting-started.md#memory)) |
 
@@ -47,7 +47,10 @@ are in the table. A constant is `KHANIJ_` and its name; one of a module of const
 | `MajorOxides::{total, is_valid, total_alkali, asi}` | `khanij_oxides_total`, `khanij_oxides_is_valid`, `khanij_oxides_total_alkali`, `khanij_oxides_asi` |
 | `MajorOxides::{tas_classification, shand_classification}` | `khanij_oxides_tas`, `khanij_oxides_shand` |
 | `MajorOxides::{mg_number, mg_number_total_iron}` | `khanij_oxides_mg_number`, `khanij_oxides_mg_number_total_iron` |
-| `Rock::new`, `granite_material()` and the like | `khanij_rock_init`, `khanij_material_granite` and the like |
+| `Rock::new`, `granite_material()` and the like | `khanij_rock_init`, `khanij_material_granite` and the like, which fill a `KhanijMaterial`; `khanij_material_to_dravya` makes dravya's of it |
+| a dravya `Material` for `p_wave_velocity`, `s_wave_velocity`, `weathered_material` and the others that take one | a `KhanijMaterial`, which `khanij_material_from_dravya` makes of dravya's; the compressive strength, which 1.1.1 read from its `yield_strength`, is an argument |
+| a dravya `StressTensor` for `mohr_coulomb_failure` and `mohr_coulomb_safety_factor` | a `KhanijStress`, which `khanij_stress_from_dravya` makes of dravya's |
+| a badal `AtmosphericState` for `weathering_intensity`, `freeze_thaw_cycles` and the three `*_from_climate` | a `KhanijAtmosphere`, which `khanij_atmosphere_from_badal` makes of badal's |
 | `brittle_ductile_transition_depth` | `khanij_brittle_ductile_depth` |
 | `OreDeposit::{new, contained_metal, gross_revenue, stripping_ratio}` | `khanij_ore_deposit_init`, `khanij_ore_contained_metal`, `khanij_ore_gross_revenue`, `khanij_ore_stripping_ratio` |
 | `SoilComposition::{new, texture}` | `khanij_soil_composition_init`, `khanij_soil_texture` |
@@ -89,7 +92,8 @@ are in the table. A constant is `KHANIJ_` and its name; one of a module of const
 - **Horizons** have depths counted down from the top of the soil. One noted from −5 to 0 cm is refused.
 - **Stored results** computed with 1.1.1 differ most in ages from small ratios, radiocarbon ages (0.52 %), Sm–Nd ages (0.25 %), glacier flow (up to
   1.1e-3), the conductivities and the available water of soils, hardness from Mohs 3 to 5 and every Knoop number, and the class of trachytes,
-  phonolites and rhyolites on the TAS diagram.
+  phonolites and rhyolites on the TAS diagram. A stored rock material keeps the tensile strength of its 1.1.1 preset, 170 MPa for granite, now 12: take the
+  preset again.
 
 ## From 2.0.0 to 2.0.1
 
@@ -104,3 +108,13 @@ Sn²⁺, which Shannon (1976) refuses to give.
 Nothing in the interface changes. The chemistry bridge gives other energies and entropies for 35 substances, calcite, lime, magnesite, hematite,
 methane and ammonia among them, and so for every reaction with one. The [changelog](../../CHANGELOG.md) has them side by side. A program that puts
 kimiya's own `lookup_thermochem` and khanij's functions into one sum should take all of its numbers from one of the two.
+
+## From 2.0.2 to 2.1.0
+
+Nothing that a program of 2.0.2 uses has changed. Two bundles are new, for dravya and badal ([the bridges](bridges.md)).
+
+If you come from Rust 1.1.1's `mechanics` feature: its presets put a rock's compressive strength where dravya has the yield strength, and a figure
+above it, which was no rock's, where dravya has the tensile strength. `khanij_material_to_dravya` gives the tensile strength for both, as dravya
+asks of what breaks without yielding: granite has 12 MPa there, and had 150 and 170. What dravya
+decides by a strength therefore refuses a rock under pressure far earlier: ask `khanij_mohr_coulomb_failure` there
+([more](bridges.md#mechanics-on-dravya)).

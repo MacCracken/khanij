@@ -1,0 +1,57 @@
+# mechanics.cyr — the bridge to dravya: a jointed granite that an intrusion heats between rock that holds it, as
+# dravya's material, and whether it breaks, as khanij's rock. It needs dravya:
+#
+#   cyrius deps --features mechanics
+#   cyrius build docs/examples/mechanics.cyr build/mechanics && ./build/mechanics
+
+include "lib/dravya.cyr"
+include "dist/khanij.cyr"
+include "dist/khanij-mechanics.cyr"
+
+const DEPTH = 1000.0;           # m
+const COHESION = 20000000.0;    # Pa
+const FRICTION = 0.5235987755982988;        # 30° in radians
+
+# Prints a C string.
+fn put(s: cstring): i64 { return print(s, strlen(s)); }
+
+# Prints x with `places` decimals.
+fn say(x: f64, places): i64 {
+    var text[400];
+    return print(&text, fmt_float_fixed_buf(load64(&x), &text, places));
+}
+
+# Runs the example: 0, or 1 when a call refuses.
+fn main() {
+    alloc_init();
+    var granite: KhanijMaterial;
+    var solid: DravyaMaterial;
+    khanij_material_granite(&granite);
+    if (khanij_material_to_dravya(&granite, &solid) != KHANIJ_OK) { return 1; }
+    put(solid.name); put(": shear modulus "); say(dravya_material_shear_modulus(&solid) / 1000000000.0, 0);
+    put(" GPa, S-waves "); say(khanij_s_wave_velocity(&granite), 0); put(" m/s, tensile strength ");
+    say(solid.ultimate_tensile_strength / 1000000.0, 0); println(" MPa");
+
+    var buried: DravyaStress;                   # the weight of the rock above, from all sides
+    var weight: f64 = khanij_lithostatic_pressure(granite.density, KHANIJ_STANDARD_GRAVITY, DEPTH);
+    dravya_stress_hydrostatic_state(&buried, -weight);
+    put("At 1 km "); say(weight / 1000000.0, 1); println(" MPa press it from every side");
+
+    for (var i = 1; i <= 3; i = i + 1) {
+        var warmer: f64 = 150.0 * f64_from(i);
+        var heat: DravyaStress;                 # it cannot grow along x
+        var both: DravyaStress;
+        dravya_stress_uniaxial(&heat, -dravya_material_thermal_stress(&solid, warmer));
+        dravya_stress_add(&buried, &heat, &both);
+        var s: KhanijStress;
+        if (khanij_stress_from_dravya(&both, &s) != KHANIJ_OK) { return 1; }
+        put("Warmer by "); say(warmer, 0); put(" K: "); say(-(s.xx) / 1000000.0, 1); put(" MPa along x, safety ");
+        say(khanij_mohr_coulomb_safety_factor(&s, COHESION, FRICTION), 2);
+        if (khanij_mohr_coulomb_failure(&s, COHESION, FRICTION) == 1) { println(", it breaks"); }
+        else { println(", it holds"); }
+    }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

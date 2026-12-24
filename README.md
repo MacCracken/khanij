@@ -12,7 +12,7 @@ arithmetic, and gives the same bits on every target.
 ```toml
 [deps.khanij]
 git = "https://github.com/MacCracken/khanij.git"
-tag = "2.0.2"
+tag = "2.1.0"
 modules = ["dist/khanij.cyr"]
 ```
 
@@ -61,16 +61,18 @@ What it does not promise: that a simplified model is right about a particular ro
 
 | Bundle | Needs | Has |
 |---|---|---|
-| `dist/khanij.cyr` | the standard library | everything but the two below |
+| `dist/khanij.cyr` | the standard library | everything but the bridges below |
 | `dist/khanij-chemistry.cyr` | kimiya, hisab | reactions, stable polymorphs, lattice energies, ionic radii |
 | `dist/khanij-fluids.cyr` | pravash | khanij's fluids and a surface-water run for the fluid simulation |
+| `dist/khanij-mechanics.cyr` | dravya | rocks and stresses as the material science has them, and back |
+| `dist/khanij-weather.cyr` | badal, hisab | the state of the air from the weather library, and back |
 
 The [overview](docs/architecture/overview.md) has the modules, and [the guide to the bridges](docs/guides/bridges.md) their manifests.
 
 ## Development
 
 ```sh
-cyrius deps --features chemistry,fluids
+cyrius deps --features chemistry,fluids,mechanics,weather
 cyrius test
 bash scripts/gates.sh        # everything CI runs: accuracy, three targets, fuzzing, benches, documents
 ```

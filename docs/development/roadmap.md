@@ -17,6 +17,7 @@ economics, sediment, tectonics, geothermal heat. It does not own:
 | 2.0.0 | the port to Cyrius under one error limit, with the same bits on three targets |
 | 2.0.1 | the conflicts with Rust's documentation settled for accuracy; the [audit](../audit/2026-12-23-audit.md); every function right over all of binary64 |
 | 2.0.2 | the bridge to kimiya: energies and entropies of its own for 35 of 76 substances, from later evaluations |
+| 2.1.0 | bridges to dravya (materials and stresses) and badal (the state of the air), which were L2 and L3 of section 4 |
 
 2.0.0 also closed these items of 1.1.1's backlog: a "none" for every classifier; W(u) by series and continued fraction; private or checked access to
 grids; JSON both ways for every type; the crystal system as an enum; the honest name of the ice surface velocity; fuzzing of the formula parser.
@@ -66,9 +67,6 @@ Names and years in the last column are leads: read the paper before writing the 
 What is copied or stood in for here until a library has it ([ADR 004](../adr/004-bridges.md)):
 
 - [ ] **L1** ganita: correctly rounded erf and erfc. Then `src/special.cyr` and `src/special_data.cyr` go.
-- [ ] **L2** a bridge to dravya, in Cyrius from 2.0: its material and stress tensor. It refuses a tensile strength below the yield strength, so
-      the bridge converts. Principal stresses without cancellation should go to dravya.
-- [ ] **L3** a bridge to badal, in Cyrius from 2.0.0: `BadalAtmosphericState` has the fields of `KhanijAtmosphere`.
 - [ ] **L4** pravash: a named standard gravity for its four literals of 9.81, the 2-D water preset's among them. Nothing here waits for it: khanij sets
       the preset's field itself. Filed in pravash as `docs/development/issues/2026-12-23-no-standard-gravity-constant.md`.
 - [ ] **L5** kimiya, four issues in its `docs/development/issues/`:
@@ -98,6 +96,8 @@ What is copied or stood in for here until a library has it ([ADR 004](../adr/004
 - [ ] Quartz in the bridge to kimiya, −910.7 ± 1.0 kJ/mol: the Active Thermochemical Tables have −911.65, by way of aqueous HF, whose gas khanij has
       from them since 2.0.2. HBr, once its measurements agree better than to 0.4 kJ/mol. PCl₃, −287.0: Gurvich et al. (1989) have −289.5 ± 2.0, and
       their reasons were not read
+- [ ] The elastic moduli of the 15 minerals, each from its source: then a rock's stiffness and velocities follow from its minerals by the bounds of
+      Hashin and Shtrikman, which dravya has (`dravya_mixture_hashin_shtrikman`)
 - [ ] Specific heat by temperature: granite takes up about 950 J/(kg·K) at 200 °C
 - [ ] The elastic presets against one handbook: sandstone's ν of 0.2 and marble's of 0.25 lie outside some published ranges
 - [ ] More minerals (15 → 50) and rocks (13 → 30)
@@ -117,6 +117,3 @@ fossils and biostratigraphy, geostatistics. Mohs number → yield strength; oxid
 |---|---|
 | kiran | terrain from rock and soil types, mineral textures |
 | joshua | tectonics, erosion, eruptions |
-| badal | weathering as a climate feedback, glaciers |
-| pravash | properties of sediment |
-| kimiya | mineral compositions |

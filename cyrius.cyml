@@ -20,8 +20,8 @@ dce = true
 [deps]
 stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "math", "ganita", "fnptr", "result", "atomic", "bayan", "float_text", "freelist", "sakshi"]
 
-# What the two bridges stand on (ADR 004), at released tags. The core needs none of them: they are resolved here only when a feature
-# asks, `cyrius deps --features chemistry,fluids`. A program that uses a bridge lists kimiya and hisab, or pravash, itself.
+# What the bridges stand on (ADR 004), at released tags. The core needs none of them: they are resolved here only when a feature asks,
+# `cyrius deps --features chemistry,fluids,mechanics,weather`. A program that uses a bridge lists its libraries itself.
 [deps.hisab]
 git = "https://github.com/MacCracken/hisab.git"
 tag = "3.6.0"
@@ -38,6 +38,18 @@ optional = true
 git = "https://github.com/MacCracken/pravash.git"
 tag = "2.0.1"
 modules = ["dist/pravash.cyr"]
+optional = true
+
+[deps.dravya]
+git = "https://github.com/MacCracken/dravya.git"
+tag = "2.2.0"
+modules = ["dist/dravya.cyr"]
+optional = true
+
+[deps.badal]
+git = "https://github.com/MacCracken/badal.git"
+tag = "2.0.0"
+modules = ["dist/badal.cyr"]
 optional = true
 
 # The core bundle, dist/khanij.cyr, in dependency order; no src/ file includes another. special_data.cyr and special.cyr
@@ -77,17 +89,25 @@ modules = [
     "src/json.cyr",
 ]
 
-# The bridges, a bundle each: dist/khanij-chemistry.cyr and dist/khanij-fluids.cyr, included after the core's.
+# The bridges, a bundle each, included after the core's: dist/khanij-chemistry.cyr, -fluids, -mechanics and -weather.
 [lib.chemistry]
 modules = ["src/chemistry.cyr"]
 
 [lib.fluids]
 modules = ["src/fluids.cyr"]
 
+[lib.mechanics]
+modules = ["src/mechanics.cyr"]
+
+[lib.weather]
+modules = ["src/weather.cyr"]
+
 [features]
 default = []
 chemistry = ["kimiya", "hisab"]
 fluids = ["pravash"]
+mechanics = ["dravya"]
+weather = ["badal", "hisab"]
 
 [test]
 stdlib = ["assert", "bench"]

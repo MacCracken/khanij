@@ -1591,6 +1591,8 @@ case("formula_molecular_weight", """var f: KhanijFormula;
 ELSEWHERE = {f: "tests/%s.tcyr" % suite for suite, functions in {
     "ages": """
         classify_age epoch_name era_name period_name""",
+    "badal": """
+        atmosphere_from_badal atmosphere_to_badal""",
     "chemistry": """
         formula_to_molecule mineral_molecule""",
     "classify": """
@@ -1599,6 +1601,8 @@ ELSEWHERE = {f: "tests/%s.tcyr" % suite for suite, functions in {
         grid_fill grid_get grid_new grid_set grid_view miller_index_write symmetry_order unit_cell_calcite
         unit_cell_cubic unit_cell_diamond unit_cell_halite unit_cell_hexagonal unit_cell_orthorhombic unit_cell_quartz
         unit_cell_rhombohedral""",
+    "dravya": """
+        material_from_dravya material_to_dravya stress_from_dravya stress_to_dravya""",
     "fluids": """
         fluid_material surface_water_config water_particle""",
     "json": """

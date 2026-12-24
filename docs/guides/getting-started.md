@@ -10,14 +10,14 @@ stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "math", "gan
 
 [deps.khanij]
 git = "https://github.com/MacCracken/khanij.git"
-tag = "2.0.2"
+tag = "2.1.0"
 modules = ["dist/khanij.cyr"]
 ```
 
 `cyrius deps` puts the bundle in `lib/`, and `include "lib/khanij.cyr"` takes it. For khanij's
 warnings, add `"sakshi"` to the list, build with `-D KHANIJ_LOGGING`, and call `khanij_log_init()` once, after `alloc_init()` and before
-starting threads; nothing is logged before it. The level is `warn` unless the environment has `KHANIJ_LOG`. The [bridges](bridges.md) to kimiya
-and pravash are two more bundles.
+starting threads; nothing is logged before it. The level is `warn` unless the environment has `KHANIJ_LOG`. The [bridges](bridges.md) to kimiya,
+pravash, dravya and badal are bundles of their own.
 
 ## Call it
 
@@ -114,7 +114,7 @@ for (var i = 0; i < 1000; i = i + 1) {
 ## Work on it
 
 ```sh
-cyrius deps --features chemistry,fluids    # lib/, with the bridges' libraries
+cyrius deps --features chemistry,fluids,mechanics,weather    # lib/, with the bridges' libraries
 cyrius test                                # the suites
 bash scripts/gates.sh                      # everything CI runs; needs python3, MPFR, qemu-aarch64 and wine
 ```
